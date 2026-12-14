@@ -6,13 +6,14 @@
 
 <img src="assets/readme/nyx-ready.svg" alt="NyxLink night spirit" width="105">
 
-**One API for Lavalink v4 and NodeLink.**
+<p align="center"><img alt="One player API. Two backends. / Your next track starts here." src="https://readme-typing-svg.demolab.com/?font=Fira+Code&amp;size=19&amp;duration=2600&amp;pause=1000&amp;color=64c7c1&amp;center=true&amp;vCenter=true&amp;width=520&amp;height=42&amp;lines=One%20player%20API.%20Two%20backends.;Your%20next%20track%20starts%20here."></p>
 
 Players · queues · node routing · recovery · backend capabilities
 
 <a href="https://www.npmjs.com/package/nyxlink"><img alt="npm version" src="https://img.shields.io/npm/v/nyxlink?style=flat-square&logo=npm&label=npm&color=8b5cf6"></a>
 
 [Install](#-installation) · [Play a track](#-search-and-play) · [Backends](#-backend-support) · [API](docs/api-reference.md) · [Español](https://github.com/nyxora-labs/NyxLink/blob/dev/docs/readme-es.md)
+<p align="center"><a href="https://www.npmjs.com/package/nyxlink"><img alt="NyxLink npm version" src="https://img.shields.io/npm/v/nyxlink?style=flat-square&logo=npm&label=version&color=6c64be"></a> <img alt="NyxLink monthly downloads" src="https://img.shields.io/npm/dm/nyxlink?style=flat-square&label=downloads%2Fmonth&color=347d83"> <img alt="Licencia OSL 3.0" src="https://img.shields.io/badge/license-OSL--3.0-6c64be?style=flat-square"></p>
 </div>
 
 ## 🎧 What NyxLink does
