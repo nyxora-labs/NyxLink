@@ -4,6 +4,8 @@
 
 # ✦ NyxLink
 
+◈ ʀᴏᴜᴛᴇ · ʀᴇᴄᴏᴠᴇʀ · ʀᴇᴘʟᴀʏ ◈
+
 <img src="assets/readme/nyx-ready.svg" alt="NyxLink night spirit" width="105">
 
 <p align="center"><img alt="One player API. Two backends. / Your next track starts here." src="https://readme-typing-svg.demolab.com/?font=Fira+Code&amp;size=19&amp;duration=2600&amp;pause=1000&amp;color=64c7c1&amp;center=true&amp;vCenter=true&amp;width=520&amp;height=42&amp;lines=One%20player%20API.%20Two%20backends.;Your%20next%20track%20starts%20here."></p>
