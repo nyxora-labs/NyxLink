@@ -1,54 +1,44 @@
-<p align="center"><img src="assets/readme-hero.svg" width="100%" alt="NyxLink routes a Discord bot to Lavalink or NodeLink"></p>
-
+<p align="center"><img src="assets/nyxlink_banner.png" width="100%" alt="NyxLink — cliente de audio para bots de Discord"></p>
 <div align="center">
-
-<h1>✦ NYXLINK</h1>
-
-<sub>◈ ʀᴏᴜᴛᴇ　/　ʀᴇᴄᴏᴠᴇʀ　/　ʀᴇᴘʟᴀʏ ◈</sub>
-
-<h3>One player API. Two audio engines.</h3>
-
-<p><img src="assets/readme/nyx-ready.svg" width="96" alt="NyxLink mascot ready to play"></p>
-
-<p><img alt="Connect a node. Search a track. Keep playing." src="https://readme-typing-svg.demolab.com?font=Fira+Code&size=18&pause=1000&color=64C7C1&center=true&vCenter=true&width=530&height=42&lines=Connect+a+node.;Search+a+track.;Keep+playing."></p>
-
-<p><a href="https://www.npmjs.com/package/nyxlink"><img alt="npm version" src="https://img.shields.io/npm/v/nyxlink?style=for-the-badge&label=npm&color=6c64be"></a> <img alt="monthly npm downloads" src="https://img.shields.io/npm/dm/nyxlink?style=for-the-badge&label=downloads%2Fmonth&color=347d83"> <img alt="OSL-3.0 license" src="https://img.shields.io/badge/license-OSL--3.0-6c64be?style=for-the-badge"></p>
-
-<a href="#install">INSTALL ↓</a>　·　<a href="#play">PLAY A TRACK ↓</a>　·　<a href="#backends">BACKENDS ↓</a>　·　<a href="docs/api-reference.md">API ↗</a>　·　<a href="https://github.com/nyxora-labs/NyxLink/blob/dev/docs/readme-es.md">ESPAÑOL ↗</a>
-
+<h1>✦ NyxLink</h1>
+<p><strong>Give your Discord bot a player that knows where the music lives.</strong></p>
+<p><a href="https://www.npmjs.com/package/nyxlink"><img src="https://img.shields.io/npm/v/nyxlink?style=flat-square&color=6c64be" alt="npm version"></a> <img src="https://img.shields.io/npm/dm/nyxlink?style=flat-square&color=347d83" alt="monthly downloads"> <img src="https://img.shields.io/badge/Lavalink-v4-5a7eb6?style=flat-square" alt="Lavalink v4"> <img src="https://img.shields.io/badge/NodeLink-supported-3a9990?style=flat-square" alt="NodeLink supported"></p>
+<p><a href="#install">Install</a> · <a href="#connect">Connect</a> · <a href="#play">Play a track</a> · <a href="#backends">Backends</a> · <a href="docs/api-reference.md">API reference</a> · <a href="docs/readme-es.md">Español</a></p>
 <sub><a href="https://github.com/nyxora-labs">Part of Nyxora Labs</a></sub>
-
 </div>
 
-## 00 — From a command to sound
+---
 
-A Discord music bot sends a search. NyxLink chooses a node, manages the queue and player, and forwards playback to Lavalink v4 or NodeLink. The audio server does the decoding and voice delivery.
+### ▶ 30 seconds to understand NyxLink
 
-| `01 / QUERY` | `02 / ROUTE` | `03 / PLAY` |
-| :-- | :-- | :-- |
-| Your bot asks for a song. | NyxLink finds a connected audio node. | The server delivers audio to the voice channel. |
+Your Discord bot asks for a song. NyxLink manages the player, queue and node connection. Lavalink or NodeLink resolves the track and delivers audio to Discord voice. **You provide the audio server.**
 
-**Try the path:** [install](#install) → [connect](#connect) → [search and play](#play). The runnable helpers live in [`examples/discordjs.cjs`](examples/discordjs.cjs).
+<p align="center"><img src="assets/nyxlink-architecture.svg" width="100%" alt="Discord bot, NyxLink, then Lavalink or NodeLink"></p>
 
-## ✦ What you get
+```js
+const result = await manager.search({ query: 'your song or URL', requester: userId });
+const track = result.tracks[0];
+if (track) player.queue.add(track);
+```
 
-NyxLink is a TypeScript client between your Discord bot and an external audio server. Your server handles audio; NyxLink manages the player, queue, searches, playback state and connections. The same application can target Lavalink v4 or NodeLink.
+<sub>This is the core interaction, not a standalone program. The working Discord.js setup is below and in <a href="examples/discordjs.cjs">examples/discordjs.cjs</a>.</sub>
 
-| For playback | For operations | For integration |
-| :--- | :--- | :--- |
-| Queue, play, pause, skip, seek, volume, repeat and autoplay. | Eligible node selection, reconnection and state storage. | Discord.js connector and optional backend extensions. |
+### ◈ Pick your starting point
+
+| I want to… | Go to |
+| :-- | :-- |
+| Add music to a Discord.js bot | [Install](#install) → [Connect](#connect) → [Play](#play) |
+| Check backend capabilities | [Compatibility record](docs/backend-compatibility.md) |
+| Migrate from Moonlink.js | [Migration guide](docs/migrating-from-moonlink.md) |
+| Inspect the public API | [API reference](docs/api-reference.md) |
+
+<p align="center"><img src="assets/nyxlink-wave.svg" width="76%" alt="NyxLink audio wave illustration"></p>
 
 > [!NOTE]
-> A connected node does not guarantee that a music provider or plugin is configured. [Check the backend matrix](docs/backend-compatibility.md) and your server configuration.
-
-## ◈ Where it fits
-
-<p align="center"><img src="assets/nyxlink-architecture.svg" alt="Discord bot → NyxLink → Lavalink or NodeLink audio server" width="100%"></p>
-
-Your Discord application sends voice events through a connector. NyxLink owns the player and node connection; the backend resolves sources and sends audio. Redis or local storage is optional for state. You supply the node and configure any provider plugins on that server.
+> Search sources depend on the selected backend and its plugins. A connected node does not confirm that a provider can play a particular track.
 
 <a id="install"></a>
-## 01 — Installation
+## Installation
 
 Node.js 22.12+ and a running Lavalink v4 or NodeLink server are required. Install the Discord.js peer dependency for this example:
 
@@ -57,7 +47,7 @@ npm install nyxlink discord.js@14
 ```
 
 <a id="connect"></a>
-## 02 — Connect a Discord bot
+## Connect a Discord bot
 
 Supply your bot token and audio node password through environment variables. Replace `localhost`, port and TLS setting with those of your server:
 
@@ -95,7 +85,7 @@ client.login(token);
 Register the connector before `client.login()`. Wait for `nodeReady` before sending playback commands. The [full Discord.js example](examples/discordjs.cjs) exports `createMusicClient` and `queueTrack`; a [TypeScript example](examples/discordjs.ts) is also available.
 
 <a id="play"></a>
-## 03 — Search and play
+## Search and play
 
 After your bot has a guild ID and the voice channel ID of the requesting member, the helper in [`examples/discordjs.cjs`](examples/discordjs.cjs) does this:
 
