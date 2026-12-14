@@ -45,6 +45,10 @@ Create a Discord client and configure the node connection with your server's hos
 const { Client, GatewayIntentBits } = require('discord.js');
 const { Manager, Connectors } = require('nyxlink');
 
+const token = process.env.BOT_TOKEN;
+const password = process.env.AUDIO_NODE_PASSWORD;
+if (!token || !password) throw new Error('Set BOT_TOKEN and AUDIO_NODE_PASSWORD.');
+
 const client = new Client({
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates],
 });
@@ -52,10 +56,10 @@ const client = new Client({
 const manager = new Manager({
   nodes: [{
     identifier: 'main',
-    host: process.env.AUDIO_NODE_HOST,
-    port: Number(process.env.AUDIO_NODE_PORT),
-    password: process.env.AUDIO_NODE_PASSWORD,
-    secure: process.env.AUDIO_NODE_SECURE === 'true',
+    host: 'localhost', // Replace with your audio server host.
+    port: 3000, // Replace with your audio server port.
+    password,
+    secure: false, // Set true when the server uses TLS.
   }],
   options: {
     database: { type: 'memory' },
@@ -65,7 +69,7 @@ const manager = new Manager({
 
 manager.use(new Connectors.DiscordJs(), client);
 manager.on('nodeReady', node => console.log(`Connected: ${node.identifier}`));
-client.login(process.env.BOT_TOKEN);
+client.login(token);
 ```
 
 Register the connector before logging in, and wait for `nodeReady` before sending playback commands. See the [working Discord.js example](examples/discordjs.cjs) for a complete setup and [the TypeScript example](examples/discordjs.ts) if you use TypeScript.
@@ -77,8 +81,10 @@ Lavalink and NodeLink share a protocol foundation, but their plugins and native 
 | | Lavalink | NodeLink |
 | --- | --- | --- |
 | Core playback | ✓ | ✓ |
-| Search and metadata | Plugins | Native features and plugins |
-| Lyrics and extended audio | Plugins | Native extensions when available |
+| Search | LavaSearch + provider plugins | Native search modifiers |
+| Track metadata | LavaSrc plugin | Holo Tracks and native pluginInfo |
+| Lyrics | LavaLyrics plugin | Native lyrics and subscriptions |
+| Extended audio | Plugins, depending on configuration | Native extensions when available |
 | Routing and recovery | NyxLink | NyxLink |
 
 See [the compatibility record](docs/backend-compatibility.md) for tested versions and exact feature limits.
