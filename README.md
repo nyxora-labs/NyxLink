@@ -12,11 +12,15 @@
 
 Players · queues · node routing · recovery · backend capabilities
 
-<a href="https://www.npmjs.com/package/nyxlink"><img alt="npm version" src="https://img.shields.io/npm/v/nyxlink?style=flat-square&logo=npm&label=npm&color=8b5cf6"></a>
-
 [Install](#-installation) · [Play a track](#-search-and-play) · [Backends](#-backend-support) · [API](docs/api-reference.md) · [Español](https://github.com/nyxora-labs/NyxLink/blob/dev/docs/readme-es.md)
 <p align="center"><a href="https://www.npmjs.com/package/nyxlink"><img alt="NyxLink npm version" src="https://img.shields.io/npm/v/nyxlink?style=flat-square&logo=npm&label=version&color=6c64be"></a> <img alt="NyxLink monthly downloads" src="https://img.shields.io/npm/dm/nyxlink?style=flat-square&label=downloads%2Fmonth&color=347d83"> <img alt="Licencia OSL 3.0" src="https://img.shields.io/badge/license-OSL--3.0-6c64be?style=flat-square"></p>
 </div>
+
+## 🎧 One player API. Two audio backends.
+
+A Discord music bot sends a search. NyxLink chooses a node, manages the queue and player, and forwards playback to Lavalink v4 or NodeLink. The audio server does the decoding and voice delivery.
+
+**Try the path:** [install](#-installation) → [connect](#-connect-a-discord-bot) → [search and play](#-search-and-play). The runnable helpers live in [`examples/discordjs.cjs`](examples/discordjs.cjs).
 
 ## 🎧 What NyxLink does
 
@@ -139,6 +143,10 @@ Check the provider or plugin on the selected backend. Protocol connectivity and 
 Verify the bot joined the intended voice channel, the audio server is sending voice traffic and the selected track is playable. A successful REST response alone is not an audible playback check.
 
 </details>
+
+## 🧪 Develop and contribute
+
+Install dependencies with `pnpm install`, then run `pnpm typecheck` and `pnpm build`. The [examples](examples/) show integration patterns; the [API reference](docs/api-reference.md) records the public surface. Changes to node routing should state which backend was exercised and whether playback was actually audible. See [NOTICE](NOTICE.md) for upstream attribution.
 
 ## 🧭 More guides
 
