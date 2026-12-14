@@ -4,6 +4,8 @@
 
 # ✦ NyxLink
 
+<img src="assets/readme/nyx-ready.svg" alt="NyxLink night spirit" width="105">
+
 **One API for Lavalink v4 and NodeLink.**
 
 Players · queues · node routing · recovery · backend capabilities
@@ -23,6 +25,12 @@ NyxLink is a TypeScript client between your Discord bot and an external audio se
 
 > [!NOTE]
 > A connected node does not guarantee that a music provider or plugin is configured. [Check the backend matrix](docs/backend-compatibility.md) and your server configuration.
+
+## 🧭 Where it fits
+
+<p align="center"><img src="assets/nyxlink-architecture.svg" alt="Discord bot → NyxLink → Lavalink or NodeLink audio server" width="100%"></p>
+
+Your Discord application sends voice events through a connector. NyxLink owns the player and node connection; the backend resolves sources and sends audio. Redis or local storage is optional for state. You supply the node and configure any provider plugins on that server.
 
 ## 📦 Installation
 
@@ -90,6 +98,12 @@ if (!player.playing && !player.paused) await player.play();
 
 Use the actual Discord interaction data for `userId`, `guildId` and `voiceChannelId`. See the helper for the voice-channel ownership check and error handling. Search sources depend on your node and its plugins.
 
+## 🎛️ Connection and state
+
+The `nodeReady` event tells you when a server is connected. Keep your credentials outside your source code, use `secure: true` for TLS nodes and inspect node errors when connection fails. The starter example uses memory storage and disables resume so the first setup is predictable.
+
+For longer-lived state, see [Redis storage](docs/redis-storage.md). To tune selection or failover across multiple nodes, read [node routing](docs/node-selection.md). Aurora adds optional structured logs and telemetry; start with [its installation guide](docs/aurora-installation.md).
+
 ## ◈ Backend support
 
 | | Lavalink v4 | NodeLink |
@@ -99,6 +113,29 @@ Use the actual Discord interaction data for `userId`, `guildId` and `voiceChanne
 | Node selection and recovery | NyxLink | NyxLink |
 
 Read the [verified compatibility record](docs/backend-compatibility.md) for version-specific limits. Audio acceptance and provider availability are tracked separately from protocol checks.
+
+## 🧯 Troubleshooting
+
+<details>
+<summary><strong>The bot connects to Discord, but not the audio node</strong></summary>
+
+Check host, port, password, `secure` and whether the Lavalink/NodeLink process is running. Watch the `nodeReady` event and node error logs. The audio node must be reachable from the bot host.
+
+</details>
+
+<details>
+<summary><strong>A search returns no track</strong></summary>
+
+Check the provider or plugin on the selected backend. Protocol connectivity and source availability are separate; consult the [compatibility record](docs/backend-compatibility.md).
+
+</details>
+
+<details>
+<summary><strong>A track is queued but there is no sound</strong></summary>
+
+Verify the bot joined the intended voice channel, the audio server is sending voice traffic and the selected track is playable. A successful REST response alone is not an audible playback check.
+
+</details>
 
 ## 🧭 More guides
 
