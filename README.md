@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/nyxlink_banner.png" alt="NyxLink" width="100%">
+  <img src="assets/readme-hero.svg" alt="NyxLink" width="100%">
 </p>
 
 <h1 align="center">NyxLink</h1>
