@@ -3,7 +3,7 @@
 <h1>✦ NyxLink</h1>
 <p><strong>Give your Discord bot a player that knows where the music lives.</strong></p>
 <p><a href="https://www.npmjs.com/package/nyxlink"><img src="https://img.shields.io/npm/v/nyxlink?style=flat-square&color=6c64be" alt="npm version"></a> <img src="https://img.shields.io/npm/dm/nyxlink?style=flat-square&color=347d83" alt="monthly downloads"> <img src="https://img.shields.io/badge/Lavalink-v4-5a7eb6?style=flat-square" alt="Lavalink v4"> <img src="https://img.shields.io/badge/NodeLink-supported-3a9990?style=flat-square" alt="NodeLink supported"></p>
-<p><a href="#install">Install</a> · <a href="#connect">Connect</a> · <a href="#play">Play a track</a> · <a href="#backends">Backends</a> · <a href="docs/api-reference.md">API reference</a> · <a href="docs/readme-es.md">Español</a></p>
+<p><a href="#install">Install</a> · <a href="#connect">Connect</a> · <a href="#play">Play a track</a> · <a href="#backends">Backends</a> · <a href="docs/api-reference.md">API reference</a> · <a href="https://github.com/nyxora-labs/NyxLink/blob/dev/docs/readme-es.md">Español</a></p>
 <sub><a href="https://github.com/nyxora-labs">Part of Nyxora Labs</a></sub>
 </div>
 
