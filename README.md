@@ -1,40 +1,40 @@
 <p align="center"><img src="assets/readme-hero.svg" alt="NyxLink — audio routing" width="100%"></p>
 <div align="center">
-<a href="https://github.com/nyxora-labs"><img src="https://img.shields.io/badge/Part%20of-Nyxora%20Labs-33255d?style=flat-square&logo=github&logoColor=white" alt="Part of Nyxora Labs"></a>
+<a href="https://github.com/nyxora-labs"><img alt="Part of Nyxora Labs" src="https://img.shields.io/badge/Part%20of-Nyxora%20Labs-33255d?style=flat-square&logo=github&logoColor=white"></a>
 
 # ✦ NyxLink
 
-**One player interface. Two audio backends.**
+**One API for Lavalink v4 and NodeLink.**
 
-TypeScript client for Lavalink v4 and NodeLink, built for Discord music applications.
+Players · queues · node routing · recovery · backend capabilities
 
-<a href="https://www.npmjs.com/package/nyxlink"><img alt="npm release" src="https://img.shields.io/npm/v/nyxlink?style=flat-square&logo=npm&label=release&color=8b5cf6"></a> <a href="https://github.com/nyxora-labs/NyxLink/actions/workflows/pr.yml"><img alt="Development CI" src="https://github.com/nyxora-labs/NyxLink/actions/workflows/pr.yml/badge.svg?branch=dev"></a>
+<a href="https://www.npmjs.com/package/nyxlink"><img alt="npm version" src="https://img.shields.io/npm/v/nyxlink?style=flat-square&logo=npm&label=npm&color=8b5cf6"></a>
 
-[Get started](#quick-start)　·　[API](docs/api-reference.md)　·　[Compatibility](docs/backend-compatibility.md)　·　[Español](https://github.com/nyxora-labs/NyxLink/blob/dev/docs/readme-es.md)
+[Install](#-installation) · [Play a track](#-search-and-play) · [Backends](#-backend-support) · [API](docs/api-reference.md) · [Español](https://github.com/nyxora-labs/NyxLink/blob/dev/docs/readme-es.md)
 </div>
 
----
+## 🎧 What NyxLink does
 
-## ✦ From a node to a music experience
+NyxLink is a TypeScript client between your Discord bot and an external audio server. Your server handles audio; NyxLink manages the player, queue, searches, playback state and connections. The same application can target Lavalink v4 or NodeLink.
 
-NyxLink connects your Discord application to an audio server and handles players, queues, playback state and node recovery. Your server processes the audio; NyxLink gives your bot a consistent way to control it.
-
-| Playback | Routing | Extensions |
+| For playback | For operations | For integration |
 | :--- | :--- | :--- |
-| Search, queue, seek, volume, repeat and autoplay. | Select eligible nodes and recover after failures. | Use supported NodeLink features and Lavalink plugins. |
+| Queue, play, pause, skip, seek, volume, repeat and autoplay. | Eligible node selection, reconnection and state storage. | Discord.js connector and optional backend extensions. |
 
-Choose in-memory, local or Redis-backed state. Aurora adds optional structured logging and observability. NyxLink is independently maintained from Moonlink.js; [lineage and attribution](NOTICE.md).
+> [!NOTE]
+> A connected node does not guarantee that a music provider or plugin is configured. [Check the backend matrix](docs/backend-compatibility.md) and your server configuration.
 
+## 📦 Installation
 
-## Quick start
-
-You'll need Node.js 22.12+, a Discord application and an accessible Lavalink v4 or NodeLink server.
+Node.js 22.12+ and a running Lavalink v4 or NodeLink server are required. Install the Discord.js peer dependency for this example:
 
 ```bash
 npm install nyxlink discord.js@14
 ```
 
-Create a Discord client and configure the node connection with your server's host, port and password:
+## ⚡ Connect a Discord bot
+
+Supply your bot token and audio node password through environment variables. Replace `localhost`, port and TLS setting with those of your server:
 
 ```js
 const { Client, GatewayIntentBits } = require('discord.js');
@@ -67,14 +67,41 @@ manager.on('nodeReady', node => console.log(`Connected: ${node.identifier}`));
 client.login(token);
 ```
 
-Register the connector before logging in, and wait for `nodeReady` before sending playback commands. See the [working Discord.js example](examples/discordjs.cjs) for a complete setup and [the TypeScript example](examples/discordjs.ts) if you use TypeScript.
+Register the connector before `client.login()`. Wait for `nodeReady` before sending playback commands. The [full Discord.js example](examples/discordjs.cjs) exports `createMusicClient` and `queueTrack`; a [TypeScript example](examples/discordjs.ts) is also available.
 
-## ◈ Choose your backend
+## ▶ Search and play
 
-**Lavalink v4** offers core playback and optional plugins. **NodeLink** adds native capabilities. NyxLink checks what the connected server supports; see the [compatibility record](docs/backend-compatibility.md) for exact limits.
+After your bot has a guild ID and the voice channel ID of the requesting member, the helper in [`examples/discordjs.cjs`](examples/discordjs.cjs) does this:
 
-## ↗ Explore
+```js
+const result = await manager.search({
+  query: "your song or URL",
+  requester: userId,
+  signal: AbortSignal.timeout(10000),
+});
+const track = result.tracks[0];
+if (!track) return;
+const player = manager.players.get(guildId) ?? manager.players.create({
+  guildId, voiceChannelId, volume: 50,
+});
+player.queue.add(track);
+if (!player.playing && !player.paused) await player.play();
+```
 
-[API reference](docs/api-reference.md) · [Lavalink](docs/lavalink.md) · [NodeLink](docs/nodelink.md) · [Routing](docs/node-selection.md) · [Redis](docs/redis-storage.md) · [Extensions](docs/extensions.md) · [Changelog](CHANGELOG.md)
+Use the actual Discord interaction data for `userId`, `guildId` and `voiceChannelId`. See the helper for the voice-channel ownership check and error handling. Search sources depend on your node and its plugins.
 
-<sub>Distributed under <a href="LICENSE">OSL-3.0</a>. See <a href="NOTICE.md">NOTICE</a> for upstream attribution.</sub>
+## ◈ Backend support
+
+| | Lavalink v4 | NodeLink |
+| :--- | :--- | :--- |
+| Core playback | Supported | Supported |
+| Search, lyrics, metadata | Depends on installed plugins and providers | Depends on native extensions and providers |
+| Node selection and recovery | NyxLink | NyxLink |
+
+Read the [verified compatibility record](docs/backend-compatibility.md) for version-specific limits. Audio acceptance and provider availability are tracked separately from protocol checks.
+
+## 🧭 More guides
+
+[API reference](docs/api-reference.md) · [Lavalink](docs/lavalink.md) · [NodeLink](docs/nodelink.md) · [Routing](docs/node-selection.md) · [Redis storage](docs/redis-storage.md) · [Extensions](docs/extensions.md) · [Migration from Moonlink.js](docs/migrating-from-moonlink.md)
+
+NyxLink is distributed under [OSL-3.0](LICENSE). See [NOTICE](NOTICE.md) for upstream attribution and changes.
