@@ -106,14 +106,14 @@ if (!player.playing && !player.paused) await player.play();
 
 Use the actual Discord interaction data for `userId`, `guildId` and `voiceChannelId`. See the helper for the voice-channel ownership check and error handling. Search sources depend on your node and its plugins.
 
-## 04 — Connection and state
+## Connection and state
 
 The `nodeReady` event tells you when a server is connected. Keep your credentials outside your source code, use `secure: true` for TLS nodes and inspect node errors when connection fails. The starter example uses memory storage and disables resume so the first setup is predictable.
 
 For longer-lived state, see [Redis storage](docs/redis-storage.md). To tune selection or failover across multiple nodes, read [node routing](docs/node-selection.md). Aurora adds optional structured logs and telemetry; start with [its installation guide](docs/aurora-installation.md).
 
 <a id="backends"></a>
-## 05 — Backend support
+## Backend support
 
 | | Lavalink v4 | NodeLink |
 | :--- | :--- | :--- |
@@ -123,7 +123,7 @@ For longer-lived state, see [Redis storage](docs/redis-storage.md). To tune sele
 
 Read the [verified compatibility record](docs/backend-compatibility.md) for version-specific limits. Audio acceptance and provider availability are tracked separately from protocol checks.
 
-## 06 — Troubleshooting
+## Troubleshooting
 
 <details>
 <summary><strong>The bot connects to Discord, but not the audio node</strong></summary>
@@ -146,11 +146,11 @@ Verify the bot joined the intended voice channel, the audio server is sending vo
 
 </details>
 
-## 07 — Develop and contribute
+## Develop and contribute
 
 Install dependencies with `pnpm install`, then run `pnpm typecheck` and `pnpm build`. The [examples](examples/) show integration patterns; the [API reference](docs/api-reference.md) records the public surface. Changes to node routing should state which backend was exercised and whether playback was actually audible. See [NOTICE](NOTICE.md) for upstream attribution.
 
-## 08 — More guides
+## More guides
 
 [API reference](docs/api-reference.md) · [Lavalink](docs/lavalink.md) · [NodeLink](docs/nodelink.md) · [Routing](docs/node-selection.md) · [Redis storage](docs/redis-storage.md) · [Extensions](docs/extensions.md) · [Migration from Moonlink.js](docs/migrating-from-moonlink.md)
 
