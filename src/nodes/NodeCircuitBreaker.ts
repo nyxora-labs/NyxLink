@@ -1,3 +1,4 @@
+import { isGuildAdmissionRejection } from '../backends/NodeLinkAdmission';
 import { HttpError } from '../errors/HttpError';
 import { CircuitOpenError } from '../errors/CircuitOpenError';
 
@@ -32,7 +33,7 @@ export class NodeCircuitBreaker {
     public get retryAt(): number { return this.nextProbe; }
 
     private serverDelay(error: unknown): number | undefined {
-        return error instanceof HttpError && [429, 503].includes(error.statusCode) ? error.retryAfterMs : undefined;
+        return error instanceof HttpError && !isGuildAdmissionRejection(error) && [429, 503].includes(error.statusCode) ? error.retryAfterMs : undefined;
     }
 
     private open(error?: unknown): void {
@@ -42,7 +43,7 @@ export class NodeCircuitBreaker {
     }
 
     private failure(error: unknown): boolean {
-        if (error instanceof HttpError) return error.retryable;
+        if (error instanceof HttpError) return error.retryable && !isGuildAdmissionRejection(error);
         const code = (error as NodeJS.ErrnoException)?.code;
         return ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE', 'ERR_STREAM_PREMATURE_CLOSE'].includes(code ?? '');
     }
@@ -72,9 +73,9 @@ export class NodeCircuitBreaker {
                 if (this.status === 'half-open') {
                     const cancelled = (error as Error)?.name === 'AbortError' ||
                         (error as NodeJS.ErrnoException)?.code === 'ABORT_ERR';
-                    if (cancelled) {
-                        // Cancellation supplies no evidence of node failure. Release the
-                        // probe slot without lengthening the existing cooldown.
+                    if (cancelled || isGuildAdmissionRejection(error)) {
+                        // Cancellation or a confirmed guild-only rejection does not
+                        // establish node health. Release the probe without extending cooldown.
                         this.status = 'open';
                         this.generation++;
                     } else this.open(error);

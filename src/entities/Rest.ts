@@ -28,6 +28,7 @@ import { Node } from "./Node";
 import type { Player } from "./Player";
 import { IRESTLoadTracks, IRESTGetLyrics, IRESTGetPlayers, ITrack, INodeStats, IRoutePlannerStatus } from "../typings/Interfaces";
 import { playbackGuard } from '../players/PlaybackGuard';
+import { observeGuildAdmission } from '../backends/NodeLinkAdmission';
 import { prepareSessionPatch, validateLoadStreamRange, normalizeBackendStats } from '../backends/ReleasedApiContracts';
 import { validateNodeLinkStreamResponse } from '../backends/NodeLinkStreamResponse';
 import { assertClientPcmSeekPosition, createClientPcmSeekStream } from '../backends/ClientPCMSeek';
@@ -164,6 +165,7 @@ export class Rest {
                 }, 10000, 0, 1000, 0);
             } catch (error) {
                 if (!current()) throw new Error('Backend extension context changed');
+                observeGuildAdmission(error, backend, params.guildId, new URL(this.url + route.path).pathname);
                 this.featureError(feature, error, backend, current);
             }
         });
@@ -419,12 +421,23 @@ export class Rest {
         const session = this.node.sessionId;
 
         try {
-            const res = await this.node.circuit.run(() => this.request<unknown>(`${this.url}${playerPath(session, guildId)}?${params.toString()}`, {
-                method: "PATCH",
-                headers: this.jsonHeaders,
-                body: payload,
-                throwOnError: true
-            }, undefined, 0));
+            const pathname = playerPath(session, guildId);
+            const res = await this.node.circuit.run(async () => {
+                try {
+                    return await this.request<unknown>(`${this.url}${pathname}?${params.toString()}`, {
+                        method: "PATCH",
+                        headers: this.jsonHeaders,
+                        body: payload,
+                        throwOnError: true
+                    }, undefined, 0);
+                } catch (error) {
+                    if (!this.node.destroyed && this.node.sessionId === requestSession &&
+                        this.node.backend === requestBackend && this.node.socket === requestSocket) {
+                        observeGuildAdmission(error, requestBackend, guildId, pathname);
+                    }
+                    throw error;
+                }
+            });
             if (this.node.destroyed || this.node.sessionId !== requestSession ||
                 this.node.backend !== requestBackend || this.node.socket !== requestSocket) throw new Error('Player update session changed');
             if (res === undefined || res === null) return null;

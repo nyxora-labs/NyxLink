@@ -76,3 +76,23 @@ The following 33 TypeScript files under the pinned `src/api/` tree are the start
 ## Release gates
 
 Preserve existing regression, package and generated reference checks; run per-version protocol/extension/plugin tests, Redis, security/static analysis, endurance and authorized real Discord voice/listening tests. Record failure and untested cases explicitly. Release candidates and stable publication remain separately authorized; see [runbook](release-5.4-runbook.md). Public API expansion follows evidence, not speculative endpoint names.
+
+## P0 progress — admission and gateway contracts
+
+Source checkpoint: NodeLink 3.10.0 [router admission](https://github.com/PerformanC/NodeLink/blob/c7769333e72a57d287de7fe7c3e7a9b98cd7ab10/src/api/index.ts), [admission decisions](https://github.com/PerformanC/NodeLink/blob/c7769333e72a57d287de7fe7c3e7a9b98cd7ab10/src/managers/admissionManager.ts), [gateway constants](https://github.com/PerformanC/NodeLink/blob/c7769333e72a57d287de7fe7c3e7a9b98cd7ab10/src/constants.ts), [gateway session](https://github.com/PerformanC/NodeLink/blob/c7769333e72a57d287de7fe7c3e7a9b98cd7ab10/src/server/wsSession.ts), [player events and filters](https://github.com/PerformanC/NodeLink/blob/c7769333e72a57d287de7fe7c3e7a9b98cd7ab10/src/playback/player.ts).
+
+| Gateway family | SDK handling / remaining |
+| --- | --- |
+| ready, playerUpdate, stats | Existing REST/WS session and stats parity; real lab checks |
+| TrackStart, TrackEnd, TrackStuck, TrackException, WebSocketClosed | Existing lifecycle; reject unknown end reason from queue/autoplay, raw still observable; audible transitions pending |
+| PlayerCreated, PlayerDestroyed, PlayerReconnecting, PlayerConnected, ConnectionStatus, Seek, Pause, VolumeChanged, FiltersChanged | Existing handlers; now project nested filters and validate volume; real filter gateway acceptance added |
+| MixStarted, MixEnded | Validate identity, started track/volume and end reason shape before emitting; real layered playback pending |
+| EternalBoxInfo, EternalBoxJump, StreamMetadata | Existing raw forwarding; native field typing/authorized provider acceptance remain |
+| SponsorBlockSegmentsLoaded, SponsorBlockSegmentSkipped | Existing normalized events; real skipping pending |
+| SourceHealthSnapshot, SourceHealthChange | Existing node-scoped health monitor; real provider conditions pending |
+| LyricsFound, LyricsLine, LyricsNotFound | Existing raw and normalized readers; provider subscription and seek acceptance pending |
+| WorkerFailed, voice receiver, live chat, custom plugin events | Separate extension and recovery contracts; review actual opt-in service schemas |
+
+NodeLink 3.10.0 returns JSON 429 with message, path and Retry-After, but no structured scope. On verified guild routes only, exact official guild rate-limit/quarantine/concurrency messages do not open or extend the entire node circuit; the originating call still fails with its original HttpError and Retry-After, without automatic retry. IP/session/global/unknown messages and other versions retain conservative behavior. A half-open guild rejection releases the probe without declaring recovery. Deterministic HTTP tests are not evidence of real admission load; a restricted isolated-server rate-limit profile is still required.
+
+NodeLink's nested filter state exposes equalizer bands and transition/disabled markers. NyxLink now projects recognized SDK fields, strips transition metadata from replayable state, clears only explicit disabled/null settings, ignores malformed or unknown fields and preserves raw events for callers. No remote data may overwrite the Filters instance's methods or internal ownership. Native gateway event coverage is added to the release CI profile; actual DSP signal and Discord listening remain separate.

@@ -57,6 +57,26 @@ let seekMetadataProbe = { status: 'not-run' };
         assert.ok(ack);
         await node.rest.updatePlayer(guild,{crossfade:{enabled:false}});
         checks.push('crossfade PATCH accepted (not audible mixing evidence)');
+        if (version === '3.10.0') {
+          const {projectFilterEvent}=require('../dist/src/backends/FilterEventProjection');
+          let detach, timer;
+          const observed=new Promise((resolve,reject)=>{
+            detach=manager.on('nodeRaw',(_node,payload)=>{
+              if(payload.op==='event'&&payload.type==='FiltersChangedEvent'&&payload.guildId===guild)resolve(payload.filters);
+            });
+            timer=setTimeout(()=>reject(new Error('Native FiltersChangedEvent was not received')),8000);
+          });
+          try{
+            const [,native]=await Promise.all([
+              node.rest.updatePlayer(guild,{filters:{equalizer:[{band:1,gain:0.2}],timescale:{speed:1.1}}}),
+              observed,
+            ]);
+            const projected=projectFilterEvent(native);
+            assert.deepEqual(projected.equalizer,[{band:1,gain:0.2}]);
+            assert.equal(projected.timescale.speed,1.1);
+            checks.push('official 3.10 native gateway filter event projected to replayable bands and timescale');
+          }finally{clearTimeout(timer);detach?.();}
+        }
         const loaded = await node.rest.loadTracks(lab.mediaUrl);
         assert.equal(loaded.loadType,'track');
         // These assertions process actual bytes streamed by a pinned NodeLink

@@ -1,5 +1,8 @@
 import type { NodeLinkMediaLookup, NodeLinkMediaLookupResult } from '../backends/NodeLinkMediaLookup';
 import { isSessionId } from '../backends/SessionPath';
+import { projectFilterEvent } from '../backends/FilterEventProjection';
+import { requireMixId, requireMixVolume } from '../backends/NodeLinkMixContracts';
+import { validateTrackResponse } from '../backends/ProtocolValidation';
 import { normalizeBackendStats } from '../backends/ReleasedApiContracts';
 import { readNodeLinkLyricsEvent } from '../backends/NodeLinkLyricsEvents';
 import { readLavaLyricsEvent, hasLavaLyricsPlugin } from '../backends/LavaLyricsContracts';
@@ -1388,6 +1391,9 @@ export class Node {
 
   private async handleTrackEnd(player: any, payload: TrackEndEvent): Promise<void> {
     const { reason } = payload;
+    // Unknown future reasons remain observable through nodeRaw but must not
+    // advance the queue or trigger autoplay without reviewed semantics.
+    if (!['finished','loadFailed','stopped','replaced','cleanup','gapless','crossfading'].includes(reason)) return;
     const isCrossfadeTransition = reason === "crossfading";
     const isGaplessTransition = reason === "gapless";
     if (reason === "replaced") {
@@ -1637,11 +1643,21 @@ export class Node {
 
   private handleMixStarted(player: any, payload: MixStartedEvent): void {
     const trackData = payload.track;
+    try {
+        requireMixId(payload.mixId);
+        requireMixVolume(payload.volume);
+        validateTrackResponse(trackData, 'mix start event');
+    } catch {
+        this.manager.emit('debug', `NyxLink > Node > Rejected invalid mix start event from ${this.identifier}.`);
+        return;
+    }
     const mixTrack = new (Structure.get("Track"))(trackData, trackData?.userData?.requester, undefined, this.manager.options.trackPartial ?? []);
     this.manager.emit("mixStart", player, payload.mixId, mixTrack, payload.volume, payload);
   }
 
   private handleMixEnded(player: any, payload: MixEndedEvent): void {
+    try { requireMixId(payload.mixId); } catch { return; }
+    if (typeof payload.reason !== 'string') return;
     this.manager.emit("mixEnd", player, payload.mixId, payload.reason, payload);
   }
 
@@ -1668,7 +1684,7 @@ export class Node {
   }
 
   private handleVolumeChanged(player: any, payload: VolumeChangedEvent): void {
-    if (typeof payload.volume === "number") {
+    if (typeof payload.volume === "number" && Number.isFinite(payload.volume) && payload.volume >= 0 && payload.volume <= 1000) {
       const oldVolume = player.volume;
       player.volume = payload.volume;
       player.updateData("volume", player.volume);
@@ -1677,8 +1693,9 @@ export class Node {
   }
 
   private handleFiltersChanged(player: any, payload: FiltersChangedEvent): void {
-    const filtersPayload = (payload.filters as any)?.filters ?? payload.filters;
-    if (filtersPayload && typeof filtersPayload === "object") {
+    const filtersPayload = projectFilterEvent(payload.filters);
+    if (!filtersPayload) return;
+    if (Object.keys(filtersPayload).length) {
       Object.assign(player.filters, filtersPayload);
       void player.updateData("filters", player.filters.toJSON());
     }
