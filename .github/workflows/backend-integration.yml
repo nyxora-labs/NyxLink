@@ -14,6 +14,8 @@ on:
       - 'src/**'
       - 'tests/**'
       - 'scripts/test-backends.cjs'
+      - 'scripts/test-nodelink-modern.cjs'
+      - 'scripts/test-nodelink-admission.cjs'
       - 'scripts/test-extensions.cjs'
       - 'scripts/test-lavalink-plugins.cjs'
       - 'package.json'
@@ -134,6 +136,9 @@ jobs:
       - name: Released NodeLink extensions and local PCM
         if: always()
         run: node scripts/test-nodelink-modern.cjs
+      - name: Released NodeLink isolated guild admission
+        if: always()
+        run: node scripts/test-nodelink-admission.cjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -141,5 +146,6 @@ jobs:
           path: |
             .runtime/integration/latest-report.json
             .runtime/extensions/modern-report.json
+            .runtime/extensions/admission-report.json
           include-hidden-files: true
           if-no-files-found: warn
