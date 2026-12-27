@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { SearchService } = require('../dist/src/search/SearchService');
-const { sourcePrefix, disabledSource, requiresNodeLink } = require('../dist/src/search/SourceRouting');
+const { sourcePrefix, sourceProvider, disabledSource, requiresNodeLink } = require('../dist/src/search/SourceRouting');
 const { BackendDetector } = require('../dist');
 const empty = { loadType: 'empty', data: {} };
 
@@ -57,5 +57,29 @@ test('upstream provider errors are not reinterpreted as empty search results', a
         const result = await f.service.search({ query: 'song', source: 'soundcloud' });
         assert.equal(result.loadType, 'error');
         assert.deepEqual(f.calls, ['scsearch:song']);
+    } finally { f.service.close(); }
+});
+
+// NodeLink v3.10.0 sourceCatalog: exact release c7769333e72a57d287de7fe7c3e7a9b98cd7ab10.
+test('NodeLink 3.10 international search aliases preserve routing and disabled-provider policy', async () => {
+    const f = fixture({ search: { sourceHealth: true } });
+    const cases = [
+        ['Chzzk', 'chsearch', 'chzzk'], ['chzzksearch', 'chzzksearch', 'chzzk'],
+        ['ZingMP3', 'zmsearch', 'zingmp3'], ['zing', 'zmsearch', 'zingmp3'],
+        ['zingsearch', 'zingsearch', 'zingmp3'], ['qq', 'qqsearch', 'qqmusic'],
+        ['QQMusic', 'qqsearch', 'qqmusic']
+    ];
+    try {
+        for (const [alias, prefix, provider] of cases) {
+            assert.equal(sourcePrefix(alias), prefix);
+            assert.equal(sourceProvider(alias), provider);
+            assert.ok(requiresNodeLink(alias));
+            assert.ok(disabledSource(alias, [provider]));
+            assert.ok(disabledSource(provider, [alias]));
+            await f.service.search({ query: 'fixture', source: alias });
+            assert.equal(f.calls.at(-1), prefix + ':fixture');
+            assert.equal(f.selections.at(-1).backend, 'nodelink');
+            assert.equal(f.selections.at(-1).preferSource, provider);
+        }
     } finally { f.service.close(); }
 });

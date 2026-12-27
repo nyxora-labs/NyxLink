@@ -110,3 +110,36 @@ jobs:
           path: .runtime/lavalink-plugins/latest-report.json
           include-hidden-files: true
           if-no-files-found: warn
+
+  released-backends:
+    name: Lavalink 4.3.0 / NodeLink 3.10.0
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      NYXLINK_CONTAINER_ENGINE: docker
+      NYXLINK_NODELINK_PROFILE: release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - name: Released backend protocol regression
+        run: node scripts/test-backends.cjs
+      - name: Released NodeLink extensions and local PCM
+        if: always()
+        run: node scripts/test-nodelink-modern.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: released-backend-evidence
+          path: |
+            .runtime/integration/latest-report.json
+            .runtime/extensions/modern-report.json
+          include-hidden-files: true
+          if-no-files-found: warn

@@ -7,7 +7,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { createContainerCommand, ensureContainerImage } = require('./container-command.cjs');
 const pinnedImages = require('../integration/backend-servers.json');
 const profile = process.env.NYXLINK_NODELINK_PROFILE || 'baseline';
-if (!['baseline', 'modern', 'patched'].includes(profile)) throw new Error('Unknown NodeLink test profile');
+if (!['baseline', 'modern', 'patched', 'release'].includes(profile)) throw new Error('Unknown NodeLink test profile');
 // The patched profile ONLY targets the explicit locally built CI image; it
 // cannot silently replace an immutable baseline or modern production image.
 const patchedImage = {
@@ -15,8 +15,9 @@ const patchedImage = {
   commit: 'a283f2f4e2f16e856a0da315a946fad2bfb9989d'
 };
 const images = {
-  lavalink: pinnedImages.lavalink,
+  lavalink: profile === 'release' ? pinnedImages.lavalinkRelease : pinnedImages.lavalink,
   nodelink: profile === 'patched' ? patchedImage :
+    profile === 'release' ? pinnedImages.nodelinkRelease :
     profile === 'modern' ? pinnedImages.nodelinkModern : pinnedImages.nodelink
 };
 
@@ -128,9 +129,12 @@ async function withBackendLab(run, options = {}) {
         const logs = await command(['logs', '--tail', '25', name]).catch(error => ({ stdout: error.message }));
         throw new Error(redact(`${kind} failed to start: ${logs.stdout}`));
       }
-      if (kind === 'nodelink') {
+      if (images[kind].version && info.version?.semver !== images[kind].version) {
+        throw new Error(`${kind} server version does not match pinned profile`);
+      }
+      if (images[kind].commit) {
         const revision = await command(['inspect', '--format', '{{ index .Config.Labels "org.opencontainers.image.revision" }}', name]);
-        if (revision.stdout.trim() !== images[kind].commit) throw new Error('NodeLink container revision does not match pinned profile');
+        if (revision.stdout.trim() !== images[kind].commit) throw new Error(`${kind} container revision does not match pinned profile`);
       }
       backends.push({ kind, host: '127.0.0.1', port, password, secure: false, identifier: `lab-${kind}`, version: info.version.semver, image: images[kind].image });
     }

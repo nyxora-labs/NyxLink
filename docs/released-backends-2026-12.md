@@ -1,0 +1,29 @@
+# December 2026 released-backend refresh
+
+NyxLink 5.4 development is not a released candidate. This refresh keeps the historical 4.2.2 and NodeLink baseline/modern profiles intact while adding a separate `release` profile.
+
+| Backend | Release and immutable source | Official image manifest evidence |
+| --- | --- | --- |
+| Lavalink | [4.3.0](https://github.com/lavalink-devs/Lavalink/releases/tag/4.3.0), `cb2b3b4ad3a302f2c0f511d5ec04788657e2d133` | [Ubuntu image job](https://github.com/lavalink-devs/Lavalink/actions/runs/48903759880/job/150405591993), digest `sha256:8fa81eeb4d7599536a4dfc2a4f1faab1b963280f63ae8c96805bc48672a85a8d` |
+| NodeLink | [3.10.0](https://github.com/PerformanC/NodeLink/releases/tag/v3.10.0), `c7769333e72a57d287de7fe7c3e7a9b98cd7ab10` | [Official image job](https://github.com/PerformanC/NodeLink/actions/runs/49433187607/job/152163276823), digest `sha256:f06901939a2408d07f94eb7450f7ddb2225875969dd37e2d4e71ce21b4976174` |
+
+The release profile validates server versions and image revision labels; image digests were taken from upstream's successful manifest-push logs. Run on an isolated Linux Docker host:
+
+```sh
+pnpm run build
+NYXLINK_CONTAINER_ENGINE=docker NYXLINK_NODELINK_PROFILE=release node scripts/test-backends.cjs
+NYXLINK_CONTAINER_ENGINE=docker NYXLINK_NODELINK_PROFILE=release node scripts/test-nodelink-modern.cjs
+```
+
+The backend protocol workflow now schedules both of those checks separately from the older profiles. The proposal workflow also checks released NodeLink's committed JavaScript modules for advanced lyrics (including TTML), audio visualization and collection normalization, using only synthetic input. The experimental fork and older merged-module jobs remain historical comparisons, not proof of release compatibility.
+
+## Client-side changes
+
+NodeLink 3.10.0's [source catalog](https://github.com/PerformanC/NodeLink/blob/c7769333e72a57d287de7fe7c3e7a9b98cd7ab10/src/managers/sourceManager.ts) declares Chzzk `chsearch`/`chzzksearch`, Zing MP3 `zmsearch`/`zingsearch`, and QQ Music `qqsearch`. Canonical names and aliases now route to the proper NodeLink source, respect disabled-provider configuration, and reject explicit Lavalink selection instead of sending unsupported prefixes. This does not assert that a provider is enabled or can play every track.
+
+## Remaining work
+
+- Confirm CI on the exact new revision; the updated released images have not yet been run in this workspace.
+- Audit NodeLink 3.10 admission/429 semantics, streaming and HLS, seek, audio preference and event contracts against the official release and later dev fixes.
+- Check Lavalink 4.3.0 plugin compatibility (especially the existing XM native incident), voice endpoints with paths, session resumption and timeout handling.
+- Retain 5.3 public API compatibility, package/Redis/soak gates and actual Discord listening acceptance. No version bump, Git tag, registry publication or stable branch modification is part of this refresh.

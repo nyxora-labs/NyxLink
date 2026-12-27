@@ -385,7 +385,7 @@ test('NodeLink-only canonical sources are blocked on an explicit Lavalink node',
   const { manager, node } = fixture(t);
   let calls = 0;
   node.rest.loadTracks = async () => { calls++; return { loadType: 'empty', data: {} }; };
-  for (const source of ['qqmusic', 'netease', 'anghami']) {
+  for (const source of ['qqmusic', 'netease', 'anghami', 'chzzk', 'chzzksearch', 'zingmp3', 'zingsearch', 'qq']) {
     await assert.rejects(manager.search({ query: 'Song', source, node: node.identifier }), /unavailable/i);
   }
   assert.equal(calls, 0);

@@ -5,7 +5,8 @@ const prefixes: Readonly<Record<string, string>> = Object.freeze({
     amazonmusic: 'azsearch', lastfm: 'lfsearch', shazam: 'shsearch', songlink: 'slsearch',
     qqmusic: 'qqsearch', netease: 'ntsearch', jiosaavn: 'jssearch', qobuz: 'qbsearch',
     yandexmusic: 'ymsearch', vkmusic: 'vksearch', bandcamp: 'bcsearch',
-    audiomack: 'admsearch', anghami: 'agsearch'
+    audiomack: 'admsearch', anghami: 'agsearch',
+    chzzk: 'chsearch', zingmp3: 'zmsearch', zing: 'zmsearch', qq: 'qqsearch'
 });
 const providers: Readonly<Record<string, string>> = Object.freeze({
     ytsearch: 'youtube', ytmsearch: 'youtube', scsearch: 'soundcloud',
@@ -14,9 +15,10 @@ const providers: Readonly<Record<string, string>> = Object.freeze({
     azsearch: 'amazonmusic', lfsearch: 'lastfm', shsearch: 'shazam', szsearch: 'shazam',
     slsearch: 'songlink', local: 'local', qqsearch: 'qqmusic', ntsearch: 'netease',
     jssearch: 'jiosaavn', qbsearch: 'qobuz', qbisrc: 'qobuz', ymsearch: 'yandexmusic',
-    vksearch: 'vkmusic', bcsearch: 'bandcamp', admsearch: 'audiomack', agsearch: 'anghami'
+    vksearch: 'vkmusic', bcsearch: 'bandcamp', admsearch: 'audiomack', agsearch: 'anghami',
+    chsearch: 'chzzk', chzzksearch: 'chzzk', zmsearch: 'zingmp3', zingsearch: 'zingmp3'
 });
-const nodeLinkOnly = new Set(['azsearch', 'lfsearch', 'shsearch', 'szsearch', 'slsearch', 'tdrec', 'ytrec', 'dzrec', 'qqsearch', 'ntsearch', 'agsearch']);
+const nodeLinkOnly = new Set(['azsearch', 'lfsearch', 'shsearch', 'szsearch', 'slsearch', 'tdrec', 'ytrec', 'dzrec', 'qqsearch', 'ntsearch', 'agsearch', 'chsearch', 'chzzksearch', 'zmsearch', 'zingsearch']);
 export function sourcePrefix(source: string): string {
     const key = source.toLowerCase();
     return Object.hasOwn(prefixes, key) ? prefixes[key] : key;

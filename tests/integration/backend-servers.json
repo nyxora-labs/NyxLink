@@ -27,5 +27,15 @@
         "sha256": "9150ee91b7ba0096a52ee29f041f25bc5d25f7577ba78fc8074a10c657d68db4"
       }
     ]
+  },
+  "lavalinkRelease": {
+    "image": "ghcr.io/lavalink-devs/lavalink@sha256:8fa81eeb4d7599536a4dfc2a4f1faab1b963280f63ae8c96805bc48672a85a8d",
+    "version": "4.3.0",
+    "commit": "cb2b3b4ad3a302f2c0f511d5ec04788657e2d133"
+  },
+  "nodelinkRelease": {
+    "image": "ghcr.io/performanc/nodelink@sha256:f06901939a2408d07f94eb7450f7ddb2225875969dd37e2d4e71ce21b4976174",
+    "version": "3.10.0",
+    "commit": "c7769333e72a57d287de7fe7c3e7a9b98cd7ab10"
   }
 }

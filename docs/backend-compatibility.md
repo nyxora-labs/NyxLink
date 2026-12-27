@@ -1,5 +1,9 @@
 # Backend compatibility matrix — verified baseline
 
+## December release refresh — pending validation
+
+Additional isolated profiles target official Lavalink **4.3.0** and NodeLink **3.10.0**, pinned to upstream-published image digests and checked against their exact version/revision. Older accepted profiles remain unchanged. See [the December release audit](released-backends-2026-12.md) for provenance, tests and remaining gaps. No new release compatibility or Discord voice claim until the checks complete.
+
 ## Latest verified development checkpoint — 2026-11-29
 
 At `a1ba25a2ab7362dd4f0a8db63b235c219dd870a8`, all seven triggered workflows completed successfully: [validation (Node 22/24, package and pinned plugins)](https://github.com/SebasLoadJs/NyxLink/actions/runs/46238015622), [protocol integration](https://github.com/SebasLoadJs/NyxLink/actions/runs/46238015629), [Redis](https://github.com/SebasLoadJs/NyxLink/actions/runs/46238015647), [CodeQL](https://github.com/SebasLoadJs/NyxLink/actions/runs/46238015679), [local endurance](https://github.com/SebasLoadJs/NyxLink/actions/runs/46238015645), [extended endurance](https://github.com/SebasLoadJs/NyxLink/actions/runs/46238015637), and [eight proposal/merged-module jobs](https://github.com/SebasLoadJs/NyxLink/actions/runs/46238015695). PRs 266 and 267 were independently checked against official NodeLink `e7a7b1644cfa5f97e08c48494a88d8ac544f0453` in addition to the six isolated proposals. The [public npm development package acceptance](https://github.com/SebasLoadJs/NyxLink/actions/runs/46235477614) passed on Node 22 and 24 at the earlier SDK revision `e38c914f4fe59e0ff1a919237a65a08f1d4acf78`; it does not certify a later artifact. The expanded Lavalink matrix was not triggered for `a1ba25a`; XM remains incompatible on the tested runtime. No live voice or continuous 24–72 hour soak is certified.

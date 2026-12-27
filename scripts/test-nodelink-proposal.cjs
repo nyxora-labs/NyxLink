@@ -18,7 +18,10 @@ const revisions = Object.freeze({
   "269": "7df140312bf06214366b07c8a2a93acc93c76712",
   "270": "017c6cc7ae341ba105849647711fc90d552b1d76",
   "266-merged": "e7a7b1644cfa5f97e08c48494a88d8ac544f0453",
-  "267-merged": "e7a7b1644cfa5f97e08c48494a88d8ac544f0453"
+  "267-merged": "e7a7b1644cfa5f97e08c48494a88d8ac544f0453",
+  "266-release": "c7769333e72a57d287de7fe7c3e7a9b98cd7ab10",
+  "267-release": "c7769333e72a57d287de7fe7c3e7a9b98cd7ab10",
+  "collection-release": "c7769333e72a57d287de7fe7c3e7a9b98cd7ab10"
 });
 const moduleAt = file => import(pathToFileURL(path.join(root,'dist','src',file)).href);
 function tone(ms, amplitude = 0.4, floating = false) {
@@ -50,6 +53,7 @@ test('pinned NodeLink proposal module interoperability (no live Discord or provi
       assert.equal(m.credits[0].role,'composer');
       break;
     }
+    case '266-release':
     case '266-merged':
     case '266': {
       const {buildPlaybackLyrics,activeLyricsIndices}=await moduleAt('modules/playbackLyrics.js');
@@ -82,6 +86,7 @@ test('pinned NodeLink proposal module interoperability (no live Discord or provi
       }
       break;
     }
+    case '267-release':
     case '267-merged':
     case '267': {
       const {AudioVisualization}=await moduleAt('playback/processing/AudioVisualization.js');
@@ -90,6 +95,28 @@ test('pinned NodeLink proposal module interoperability (no live Discord or provi
       const result=sdk.readNodeLinkPlayerTelemetry({visualization:transform.snapshot()})?.visualization;
       assert.ok(result); assert.equal(result.sampleRate,48000);assert.equal(result.waveform.length,32);
       assert.equal(result.spectrum.length,8); assert.ok(result.rms[0]>0);assert.equal(result.rms[0],result.rms[1]);
+      break;
+    }
+    case 'collection-release': {
+      const { normalizePlaylistResult } = await moduleAt('utils/playlistNormalizer.js');
+      const track = { encoded:'fixture', info:{ identifier:'track', isSeekable:true, author:'Fixture artist',
+        length:1000, isStream:false, position:0, title:'Fixture', uri:'https://example.com/track',
+        artworkUrl:null, isrc:null, sourceName:'spotify' }, pluginInfo:{}, userData:{} };
+      const raw = normalizePlaylistResult({loadType:'album',data:{
+        info:{name:'Fixture album',selectedTrack:-1,totalTracks:10},
+        pluginInfo:{type:'album',author:'Fixture artist'},tracks:[track,structuredClone(track)]}},
+        {sourceName:'spotify',url:'https://open.spotify.com/album/fixture'});
+      const observed = new sdk.SearchResult(raw, undefined, 1);
+      assert.equal(observed.loadType,'playlist');
+      assert.equal(observed.tracks.length,1);
+      assert.equal(observed.playlistInfo.duration,2000);
+      assert.equal(observed.playlistMetadata.totalTracks,10);
+      assert.equal(observed.playlistMetadata.loadedTracks,2);
+      assert.equal(observed.playlistMetadata.loadedDuration,2000);
+      assert.equal(observed.playlistMetadata.totalDuration,null);
+      assert.equal(observed.playlistMetadata.isPartial,true);
+      assert.equal(observed.playlistMetadata.isAlbum,true);
+      assert.equal(observed.playlistMetadata.author,'Fixture artist');
       break;
     }
     case '268': {

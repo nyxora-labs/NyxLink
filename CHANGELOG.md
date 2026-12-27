@@ -4,6 +4,9 @@ This changelog documents published releases and unreleased development changes.
 
 ## [Unreleased — planned 5.4.0-rc.1]
 
+- Add independent, digest-pinned Lavalink 4.3.0 and NodeLink 3.10.0 release protocol/extension checks alongside historical baselines; add official released NodeLink module interoperability checks for lyrics, visualization and collection metadata. Results are pending CI. See [the December refresh](docs/released-backends-2026-12.md).
+- Route Chzzk, Zing MP3 and QQ Music aliases to NodeLink and consistently enforce disabled-source and backend-selection policies.
+
 - Revalidate the Advanced Lyrics and AudioVisualization modules against the official NodeLink dev revision after upstream merges, in addition to the six isolated proposal checks. All eight proposal/merged-module jobs passed at `a1ba25a2ab7362dd4f0a8db63b235c219dd870a8` ([CI evidence](https://github.com/SebasLoadJs/NyxLink/actions/runs/46238015695)), including the official NodeLink revision `e7a7b1644cfa5f97e08c48494a88d8ac544f0453`. This validates module interoperability, not live audio or a new npm release. No RC publication claimed.
 
 ## [5.4.0-dev.1] — 2026-11-29
