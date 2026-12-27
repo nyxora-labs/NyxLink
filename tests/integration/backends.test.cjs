@@ -89,6 +89,15 @@ for (const backend of lab.backends) {
     await t.test('reconnect resumes a confirmed session without issuing playback', async () => {
       const enabled = await node.rest.updateSession(true, 30);
       assert.equal(enabled.resuming, true);
+      if (backend.kind === 'lavalink' && backend.version === '4.3.0') {
+        const disabled = await node.rest.updateSession(false, 0);
+        assert.deepEqual(disabled, {resuming:false,timeout:30});
+        assert.deepEqual(await node.rest.updateSession(true, 29.5), {resuming:true,timeout:30});
+      } else if (backend.kind === 'nodelink' && backend.version === '3.10.0') {
+        const disabled = await node.rest.updateSession(false, 0);
+        assert.deepEqual(disabled, {resuming:false,timeout:0});
+        assert.deepEqual(await node.rest.updateSession(true, 30), {resuming:true,timeout:30});
+      }
       const session = node.sessionId;
       const resumed = event(manager, 'nodeReady', 15000);
       // Simulate a network cut rather than a deliberate clean shutdown.

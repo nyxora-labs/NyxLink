@@ -96,6 +96,7 @@ let seekMetadataProbe = { status: 'not-run' };
         // explicit, independently inspectable probe; do not advertise seek as
         // verified, and do not hide regression in the supported PCM checks.
         let longerEncoded;
+        let knownRangeEncoded;
         let longerTrackInfo;
         let longerDurationMs;
         try {
@@ -161,6 +162,7 @@ let seekMetadataProbe = { status: 'not-run' };
                 },
               }]);
               assert.ok(Array.isArray(encodedKnown) && typeof encodedKnown[0] === 'string');
+              knownRangeEncoded = encodedKnown[0];
               const knownRange = await probeLoadStream(backend, node.sessionId, encodedKnown[0],
                 { name:'raw-range-known-duration', format:'raw', position:0, range:'bytes=96000-' });
               const knownPosition = await probeLoadStream(backend, node.sessionId, encodedKnown[0],
@@ -200,6 +202,29 @@ let seekMetadataProbe = { status: 'not-run' };
         assert.equal(trimmedPcm.data.length, expected.length, 'Client seek must preserve the remaining decoded frames');
         // Do not conflate backend seekEvidence (still failed) with client mode.
         checks.push('explicit client PCM seek: 500 ms removed, non-silent tail, backend native seek still unresolved');
+        if (version === '3.10.0') {
+          assert.equal(typeof knownRangeEncoded, 'string', 'Known finite-duration fixture required for Range checks');
+          const readRange = async (format, range) => {
+            const response = await node.rest.loadStream({encodedTrack:knownRangeEncoded,format},{range});
+            const chunks=[];let bytes=0;
+            for await(const chunk of response.stream){
+              bytes+=chunk.length;
+              if(bytes>1920) throw new Error('Range response exceeded test byte budget');
+              chunks.push(chunk);
+            }
+            assert.equal(response.statusCode,206);
+            return {data:Buffer.concat(chunks),headers:response.headers};
+          };
+          const wavHeader=await readRange('wav','bytes=0-43');
+          assert.equal(wavHeader.data.length,44);
+          assert.equal(wavHeader.data.toString('ascii',0,4),'RIFF');
+          assert.equal(wavHeader.data.toString('ascii',8,12),'WAVE');
+          assert.match(wavHeader.headers['content-range'],/^bytes 0-43\/\d+$/);
+          const rawRange=await readRange('raw','bytes=0-1919');
+          assert.equal(rawRange.data.length,1920);
+          assert.match(rawRange.headers['content-range'],/^bytes 0-1919\/\d+$/);
+          checks.push('official 3.10 decoded WAV header and raw PCM byte ranges with actual 206 responses');
+        }
         const lyrics = await node.rest.loadLyrics(loaded.data.encoded,{type:'onlyCaptions',source:'youtube',lang:'es'});
         assert.ok(lyrics && ['empty','error','lyrics'].includes(lyrics.loadType));
         checks.push('captions request with disabled providers');

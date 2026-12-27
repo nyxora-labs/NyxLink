@@ -28,6 +28,7 @@ import { Node } from "./Node";
 import type { Player } from "./Player";
 import { IRESTLoadTracks, IRESTGetLyrics, IRESTGetPlayers, ITrack, INodeStats, IRoutePlannerStatus } from "../typings/Interfaces";
 import { playbackGuard } from '../players/PlaybackGuard';
+import { prepareSessionPatch, validateLoadStreamRange } from '../backends/ReleasedApiContracts';
 import { validateNodeLinkStreamResponse } from '../backends/NodeLinkStreamResponse';
 import { assertClientPcmSeekPosition, createClientPcmSeekStream } from '../backends/ClientPCMSeek';
 import { mixCreateBody, requireMixId, requireMixVolume, validateMixCreated, validateMixLayers, type MixLayerCreated, type MixLayersResponse } from '../backends/NodeLinkMixContracts';
@@ -612,10 +613,7 @@ export class Rest {
         const res = await this.request<unknown>(`${this.url}${sessionPath(this.node.sessionId)}`, {
             method: "PATCH",
             headers: this.jsonHeaders,
-            body: {
-                resuming,
-                timeout
-            }
+            body: prepareSessionPatch(this.node.backend?.kind, this.node.backend?.version, resuming, timeout)
         });
         if (res === undefined || res === null) return null;
         validateSessionResponse(res);
@@ -1577,10 +1575,6 @@ export class Rest {
         if (payload.itag !== undefined && (!passthrough || !Number.isSafeInteger(payload.itag) || payload.itag <= 0)) {
             throw new TypeError('itag is only valid for passthrough and must be positive');
         }
-        if (options.range !== undefined && (!passthrough ||
-            !/^bytes=(?:\d+-\d*|-\d+)$/.test(options.range) || options.range.length > 64)) {
-            throw new TypeError('HTTP Range requires passthrough and a valid single byte range');
-        }
         if (payload.volume !== undefined && (!Number.isFinite(payload.volume) || payload.volume < 0 || payload.volume > 1000) ||
             payload.position !== undefined && (!Number.isFinite(payload.position) || payload.position < 0) ||
             payload.filters !== undefined && (!payload.filters || typeof payload.filters !== 'object' || Array.isArray(payload.filters))) {
@@ -1590,13 +1584,14 @@ export class Rest {
             throw new TypeError('LoadStream seekMode must be server or pcm-trim');
         }
         const clientTrim = options.seekMode === 'pcm-trim';
+        validateLoadStreamRange(options.range, clientTrim);
         if (clientTrim) {
             if (payload.format !== undefined && !['raw', 'pcm'].includes(payload.format)) throw new TypeError('Client PCM seeking supports raw/pcm only; original bytes cannot be trimmed as PCM');
             assertClientPcmSeekPosition(payload.position ?? 0);
         }
         const requestPayload = clientTrim
             ? { ...payload, position: 0, format: 'raw' as const }
-            : payload.format === 'pcm' ? { ...payload, format: 'raw' as const }
+            : payload.format === 'pcm' || payload.format === undefined ? { ...payload, format: 'raw' as const }
             : passthrough ? { ...payload, format: 'passthrough' as const } : payload;
         const route = this.extensionRoute('loadstream');
         const backend = this.node.backend;

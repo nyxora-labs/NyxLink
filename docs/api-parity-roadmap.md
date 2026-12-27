@@ -1,0 +1,78 @@
+# NyxLink — dual-backend API parity and innovation roadmap
+
+## Baseline and acceptance
+
+Official sources: [Lavalink 4.3.0](https://github.com/lavalink-devs/Lavalink/tree/cb2b3b4ad3a302f2c0f511d5ec04788657e2d133), [NodeLink 3.10.0](https://github.com/PerformanC/NodeLink/tree/c7769333e72a57d287de7fe7c3e7a9b98cd7ab10). See [release profiles](released-backends-2026-12.md) and [existing inventory](backend-api-coverage.md). Do not conflate source presence, SDK support, simulated tests, real endpoint acceptance, provider access and audio heard in Discord.
+
+For every operation track method/path, request options, response variants, HTTP status, auth/config requirements, backend/plugin version, WebSocket schema, capability policy, unit test and pinned integration result. Preserve public 5.3 signatures unless a deliberate SemVer decision is approved. No automatic publishing.
+
+## P0 — protocol and API parity
+
+| Official contract family | Next acceptance work |
+| --- | --- |
+| Lavalink tracks, players, sessions, info, version, stats, route planner | Versioned request/response audit, empty result envelopes, frame statistics, voice endpoints, session timeout, real contract tests |
+| Lavalink WebSocket ready, playerUpdate, stats, event (track start/end/exception/stuck, voice WS closed) | Event schema and sequencing; reconnect, shutdown, stale session fencing |
+| NodeLink core tracks, encode/decode, sessions, route planner, info/stats/version | Native shape/metadata, detailed stats, source prefixes, pagination/limits and rate limiting |
+| NodeLink loadStream/trackstream/HLS | Raw/WAV/original/formats, byte ranges, 416/429, cancellation, unknown-duration native seek, HLS segments and lifetime |
+| NodeLink groups and player extensions | Crossfade, AutoMix, mixer, preloading, audio track preferences; native events and cleanup |
+| NodeLink lyrics, chapters, meaning, SponsorBlock, subscription | Optional source controls, payload variants, lifecycle, provider tests |
+| NodeLink connection, metrics, workers, source health, YouTube configuration/OAuth | Privileged transport boundaries, disabled/config-dependent behavior, bounded payloads, redaction |
+| NodeLink profiler | Only explicitly supported administrative operations; raw file/UI/inspector access is not normal playback SDK functionality |
+| NodeLink WebSocket | Inventory actual released ops, event fields, voice receiver/live chat opt-in; extension event compatibility |
+
+### Released NodeLink source inventory
+
+The following 33 TypeScript files under the pinned `src/api/` tree are the starting inventory, not a certification of every route or HTTP method. Routing, aliases and methods must be checked in the handler and router. Experimental proposals must be tracked separately from officially released APIs.
+
+- `src/api/connection.ts`
+- `src/api/decodeTrack.ts`
+- `src/api/decodeTracks.ts`
+- `src/api/encodeTrack.ts`
+- `src/api/encodedTracks.ts`
+- `src/api/hls.ts`
+- `src/api/index.ts`
+- `src/api/info.ts`
+- `src/api/loadChapters.ts`
+- `src/api/loadLyrics.ts`
+- `src/api/loadStream.ts`
+- `src/api/loadTracks.ts`
+- `src/api/meaning.ts`
+- `src/api/metrics.ts`
+- `src/api/profiler.file.ts`
+- `src/api/profiler.socket.ts`
+- `src/api/profiler.ts`
+- `src/api/profiler.ui.ts`
+- `src/api/routeplanner.ts`
+- `src/api/sessions.id.groups.ts`
+- `src/api/sessions.id.players.id.lyrics.subscribe.ts`
+- `src/api/sessions.id.players.id.mix.id.ts`
+- `src/api/sessions.id.players.id.mix.ts`
+- `src/api/sessions.id.players.id.sponsorblock.ts`
+- `src/api/sessions.id.players.ts`
+- `src/api/sessions.id.ts`
+- `src/api/sources.health.ts`
+- `src/api/stats.ts`
+- `src/api/trackstream.ts`
+- `src/api/version.ts`
+- `src/api/workers.ts`
+- `src/api/youtube.config.ts`
+- `src/api/youtube.oauth.ts`
+
+## P1 — plugins, sources and shared architecture
+
+- Audit the official Lavalink plugin catalog (YouTube Source, LavaSrc, LavaSearch, LavaLyrics, Lyrics.kt, Java Timed Lyrics, SponsorBlock, LavaDSPX, DuncteBot, Google Cloud TTS, XM). Pin exact artifacts and separate installation, protocol and authorized provider tests. Preserve the existing XM native crash incident; do not bypass it.
+- Inventory NodeLink sources, search modifiers, extension routes, metadata, version and configuration gates.
+- Improve current backend adapters and capability registry; prefer native APIs where contracts differ. No Native Voice, no forced framework, no fabricated fallback.
+- Extend existing routing/recovery (eligibility, source health, regions, admission, drain, ownership and rollback); prove migration with both backends.
+- Extend current track resolution, normalized metadata (artwork, ISRC, authorized motion artwork and lyrics where exposed), queue and playback state/timeline. Never retrieve protected provider media to reconstruct it.
+
+## P2 — own features and ecosystem
+
+- Evaluate competing clients for developer experience, reliability, performance and API design; implement original solutions.
+- Extend Aurora logging, diagnostics, metrics, bounded telemetry and host-managed observability without a mandatory dashboard or server.
+- Improve extension hooks for adapters, resolvers, storage, node selection, queue policy, autoplay, telemetry and connectors; preserve lightweight default.
+- Add upstream release/contract monitoring, additive types, fixtures, changelog and documented API capability matrix.
+
+## Release gates
+
+Preserve existing regression, package and generated reference checks; run per-version protocol/extension/plugin tests, Redis, security/static analysis, endurance and authorized real Discord voice/listening tests. Record failure and untested cases explicitly. Release candidates and stable publication remain separately authorized; see [runbook](release-5.4-runbook.md). Public API expansion follows evidence, not speculative endpoint names.
