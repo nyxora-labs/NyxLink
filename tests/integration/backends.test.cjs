@@ -39,6 +39,11 @@ for (const backend of lab.backends) {
       const stats = await node.rest.getStats();
       assert.equal(typeof stats.players, 'number');
       assert.ok(Number.isFinite(stats.cpu.systemLoad));
+      if (backend.kind === 'nodelink' && backend.version === '3.10.0') {
+        assert.ok(Number.isFinite(stats.cpu.nodelinkLoad));
+        assert.equal(stats.cpu.lavalinkLoad,stats.cpu.nodelinkLoad);
+        assert.ok(stats.detailedStats?.api && stats.detailedStats?.sources && stats.detailedStats?.playback);
+      }
       checks.push('ready/info/stats');
     });
     let track;

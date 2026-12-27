@@ -1,3 +1,4 @@
+import type { INodeStats } from '../typings/Interfaces';
 import type { BackendKind } from './BackendAdapter';
 
 type SessionPatch = { resuming: boolean; timeout?: number };
@@ -43,4 +44,14 @@ export function validateLoadStreamRange(range: string | undefined, clientTrim: b
         (end !== '' && (!Number.isSafeInteger(Number(end)) || Number(end) < Number(start)))) {
         throw new TypeError('Invalid HTTP byte range bounds');
     }
+}
+
+/** NodeLink reports nodelinkLoad rather than lavalinkLoad. Keep the legacy SDK
+ * field usable without losing the original native metrics or changing Lavalink.
+ * Never synthesize a measurement when the server did not send a finite value.
+ */
+export function normalizeBackendStats(kind: BackendKind | undefined, stats: INodeStats): INodeStats {
+    if (kind !== 'nodelink' || !stats?.cpu || stats.cpu.lavalinkLoad !== undefined ||
+        typeof stats.cpu.nodelinkLoad !== 'number' || !Number.isFinite(stats.cpu.nodelinkLoad)) return stats;
+    return { ...stats, cpu: { ...stats.cpu, lavalinkLoad: stats.cpu.nodelinkLoad } };
 }

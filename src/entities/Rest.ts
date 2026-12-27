@@ -28,7 +28,7 @@ import { Node } from "./Node";
 import type { Player } from "./Player";
 import { IRESTLoadTracks, IRESTGetLyrics, IRESTGetPlayers, ITrack, INodeStats, IRoutePlannerStatus } from "../typings/Interfaces";
 import { playbackGuard } from '../players/PlaybackGuard';
-import { prepareSessionPatch, validateLoadStreamRange } from '../backends/ReleasedApiContracts';
+import { prepareSessionPatch, validateLoadStreamRange, normalizeBackendStats } from '../backends/ReleasedApiContracts';
 import { validateNodeLinkStreamResponse } from '../backends/NodeLinkStreamResponse';
 import { assertClientPcmSeekPosition, createClientPcmSeekStream } from '../backends/ClientPCMSeek';
 import { mixCreateBody, requireMixId, requireMixVolume, validateMixCreated, validateMixLayers, type MixLayerCreated, type MixLayersResponse } from '../backends/NodeLinkMixContracts';
@@ -581,7 +581,7 @@ export class Rest {
                     throw new TypeError('Invalid node statistics');
                 }
             }
-            return stats;
+            return stats ? normalizeBackendStats(this.node.backend?.kind ?? (this.node.isNodeLink ? 'nodelink' : undefined), stats) : stats;
         });
         return res || null;
     }

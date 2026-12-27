@@ -1,5 +1,6 @@
 import type { NodeLinkMediaLookup, NodeLinkMediaLookupResult } from '../backends/NodeLinkMediaLookup';
 import { isSessionId } from '../backends/SessionPath';
+import { normalizeBackendStats } from '../backends/ReleasedApiContracts';
 import { readNodeLinkLyricsEvent } from '../backends/NodeLinkLyricsEvents';
 import { readLavaLyricsEvent, hasLavaLyricsPlugin } from '../backends/LavaLyricsContracts';
 import { readSponsorBlockEvent } from '../backends/SponsorBlockEvents';
@@ -1032,7 +1033,7 @@ export class Node {
         break;
       case "stats":
         delete payload.op;
-        this.stats = payload as INodeStats;
+        this.stats = normalizeBackendStats(this.backend?.kind ?? (this.isNodeLink ? 'nodelink' : undefined), payload as INodeStats);
         this.statsReceivedAt = Date.now();
         if (
           !this.lastStats ||

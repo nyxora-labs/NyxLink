@@ -2161,6 +2161,26 @@ export interface INodeStats {
         cores: number;
         systemLoad: number;
         lavalinkLoad: number;
+        nodelinkLoad?: number;
+    };
+    frameStats?: {
+        sent: number;
+        nulled: number;
+        deficit: number;
+        expected?: number;
+    } | null;
+    detailedStats?: {
+        api: {
+            requests: Record<string, number | undefined>;
+            errors: Record<string, number | undefined>;
+        };
+        sources: Record<string, {
+            success: number;
+            failure: number;
+        }>;
+        playback: {
+            events: Record<string, number>;
+        };
     };
 }
 ```

@@ -312,7 +312,25 @@ export interface INodeStats {
   cpu: {
     cores: number;
     systemLoad: number;
+    /** Compatibility alias for NodeLink's native nodelinkLoad. */
     lavalinkLoad: number;
+    nodelinkLoad?: number;
+  };
+  /** Lavalink REST may omit this field; WebSocket and NodeLink may return null. */
+  frameStats?: {
+    sent: number;
+    nulled: number;
+    deficit: number;
+    expected?: number;
+  } | null;
+  /** Native NodeLink REST counters, absent from Lavalink and most WS snapshots. */
+  detailedStats?: {
+    api: {
+      requests: Record<string, number | undefined>;
+      errors: Record<string, number | undefined>;
+    };
+    sources: Record<string, { success: number; failure: number }>;
+    playback: { events: Record<string, number> };
   };
 }
 
