@@ -164,3 +164,9 @@ Safety and compatibility:
 
 For production use, prioritize fixing the server's seeking behavior
 and verifying the audio route under a real Discord voice connection.
+
+## Official NodeLink 3.10.0 reproducibility — 2026-12-27
+
+The [release integration job](https://github.com/nyxora-labs/NyxLink/actions/runs/52173753220/job/161334721124) on `c211a4b0` observed the same failure against the published official image. The synthetic 3-second HTTP WAV returned length -1. Native WAV position 500ms returned only 44 header bytes then aborted; native raw position reset before headers. Both HTTP Range requests against unknown-duration metadata returned complete full-track 200 responses, not sought audio. Test-only known-duration encoding still returned ECONNRESET for nonzero raw byte range and a 44-byte truncated WAV response with declared Content-Length 480044.
+
+The same job passed the explicit NyxLink client-side 500ms PCM crop, non-silent tail, and known-duration *prefix* WAV-header/raw PCM ranges with 206. Prefix ranges do not exercise nonzero native seek. Official dev `496ae64a9013c4e4f5044f5da4a93f47ac5fefd9` is 36 commits ahead of the release; its compare shows formatting-only changes in loadStream and streamProcessor in those files, not evidence of a repair. Do not assert native seek is fixed by updating to dev. Production fix requires an independently verified upstream patch and frequency/byte assertions.

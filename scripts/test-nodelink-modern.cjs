@@ -6,6 +6,17 @@ const { withBackendLab } = require('../tests/helpers/backend-lab.cjs');
 const { streamAudio } = require('../tests/helpers/pcm-evidence.cjs');
 const { probeLoadStream } = require('../tests/helpers/stream-seek-probe.cjs');
 const checks = [];
+function fixtureFrequency(pcm) {
+  const frames=Math.min(12000,Math.floor(pcm.length/4));
+  assert.ok(frames>=4800,'Not enough fixture PCM to measure frequency');
+  let edges=0,previous=pcm.readInt16LE(0);
+  for(let i=1;i<frames;i++){
+    const sample=pcm.readInt16LE(i*4);
+    if(previous<=0&&sample>0)edges++;
+    previous=sample;
+  }
+  return edges/(frames/48000);
+}
 const guild = '923456789012345678';
 const other = '923456789012345679';
 let version;
@@ -220,8 +231,11 @@ let seekMetadataProbe = { status: 'not-run' };
           'Client-seek tail must contain actual non-silent audio');
         const expected = baselinePcm.data.subarray(removed);
         assert.equal(trimmedPcm.data.length, expected.length, 'Client seek must preserve the remaining decoded frames');
+        const beforeHz=fixtureFrequency(baselinePcm.pcm),afterHz=fixtureFrequency(trimmedPcm.pcm);
+        assert.ok(beforeHz>410&&beforeHz<470,'Expected 440Hz before crop, got '+beforeHz);
+        assert.ok(afterHz>820&&afterHz<940,'Expected 880Hz after crop, got '+afterHz);
         // Do not conflate backend seekEvidence (still failed) with client mode.
-        checks.push('explicit client PCM seek: 500 ms removed, non-silent tail, backend native seek still unresolved');
+        checks.push('explicit client PCM seek: 500 ms removed, '+beforeHz+'Hz -> '+afterHz+'Hz fixture transition, backend native seek still unresolved');
         if (version === '3.10.0') {
           assert.equal(typeof knownRangeEncoded, 'string', 'Known finite-duration fixture required for Range checks');
           const readRange = async (format, range) => {
@@ -245,6 +259,51 @@ let seekMetadataProbe = { status: 'not-run' };
           assert.match(rawRange.headers['content-range'],/^bytes 0-1919\/\d+$/);
           checks.push('official 3.10 decoded WAV header and raw PCM byte ranges with actual 206 responses');
         }
+        if (version === '3.10.0') {
+          // The local WAV is the generated three-second fixture mounted read-only
+          // inside the isolated container. Local WAV metadata is unknown length;
+          // create a separate finite test-only encoding, not a production rewrite.
+          const local = await node.rest.loadTracks('/fixtures/seek-tone.wav');
+          assert.equal(local.loadType,'track');
+          assert.equal(local.data.info.sourceName,'local');
+          const open = await node.rest.createHlsSession(local.data.encoded,{segmentDuration:1});
+          assert.equal(open.complete,false);assert.equal(open.segmentCount,0);
+          const finite = await node.rest.encodeTracksRemote([{encoded:local.data.encoded,info:{
+            ...local.data.info,length:3000,isStream:false,position:0,details:[]
+          }}]);
+          assert.ok(Array.isArray(finite)&&typeof finite[0]==='string');
+          const vod=await node.rest.createHlsSession(finite[0],{segmentDuration:1});
+          assert.equal(vod.complete,true);assert.equal(vod.segmentCount,3);assert.equal(vod.durationMs,3000);
+          assert.notEqual(vod.sessionId,open.sessionId);
+          assert.deepEqual(await node.rest.getHlsPlaylist(vod.sessionId),vod);
+          const init=await node.rest.getHlsInitSegment(vod.sessionId);
+          assert.equal(init.toString('ascii',4,8),'ftyp');
+          const first=await node.rest.getHlsSegment(vod.sessionId,0);
+          const second=await node.rest.getHlsSegment(vod.sessionId,1);
+          const third=await node.rest.getHlsSegment(vod.sessionId,2);
+          // The native muxer may emit one synthetic Opus silence packet after EOF.
+          // Require substantial mdat content on each advertised fixture fragment;
+          // this measures transport and packetization, not audible codec quality.
+          function mediaPayloadBytes(value){
+            let offset=0;
+            while(offset<value.length){
+              const size=value.readUInt32BE(offset);
+              if(value.toString('ascii',offset+4,offset+8)==='mdat')return size-8;
+              offset+=size;
+            }
+            return 0;
+          }
+          for(const fragment of [first,second,third]){
+            assert.equal(fragment.toString('ascii',4,8),'styp');
+            assert.ok(mediaPayloadBytes(fragment)>300,'Expected populated media payload, not single silence packet');
+          }
+          assert.notDeepEqual(first,second);
+          await assert.rejects(node.rest.getHlsInitSegment('missing-fixture-session'),{statusCode:404});
+          await assert.rejects(node.rest.getHlsPlaylist('missing-fixture-session'),{statusCode:400});
+          assert.equal(node.backend.featureStatus('hls'),'available');
+          assert.deepEqual(await node.rest.getHlsInitSegment(vod.sessionId),init);
+          checks.push('official 3.10 open/VOD HLS manifests, fMP4 init and three populated media fragments, missing session isolation');
+        }
         const lyrics = await node.rest.loadLyrics(loaded.data.encoded,{type:'onlyCaptions',source:'youtube',lang:'es'});
         assert.ok(lyrics && ['empty','error','lyrics'].includes(lyrics.loadType));
         checks.push('captions request with disabled providers');
@@ -255,7 +314,7 @@ let seekMetadataProbe = { status: 'not-run' };
           }
         } finally {await manager.shutdown();}
       }
-    },{streaming:true,mix:true});
+    },{streaming:true,mix:true,hls:process.env.NYXLINK_NODELINK_PROFILE==='release'});
   } catch(error) {failure=error instanceof Error?error.message:String(error);}
   const report={scope:'modern NodeLink isolated API; no Discord audio',version,image,checks,seekEvidence,seekWireProbes,seekMetadataProbe,passed:!failure,...(failure?{error:failure}:{})};
   await fs.mkdir('.runtime/extensions',{recursive:true});

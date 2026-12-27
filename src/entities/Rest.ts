@@ -2,7 +2,7 @@ import { readNodeLinkOAuthTokens, type NodeLinkOAuthTokens, nodeLinkMediaQuery, 
 import { javaTimedLyricsSearchPath, lyricsKtVideoPath, lyricsKtSearchPath, lyricsKtTimeout, readLyricsKtResult, readLyricsKtSearch, type LyricsKtOptions, type LyricsKtResult, type LyricsKtSearchTrack } from '../backends/LyricsKtContracts';
 import { assertNodeLinkAdmin, readNodeLinkYoutubeConfig, nodeLinkYoutubeConfigBody, readNodeLinkYoutubeConfigAcknowledgement, nodeLinkWorkerTerminationBody, readNodeLinkWorkerTermination, type NodeLinkAdminOptions, type NodeLinkYoutubeConfig, type NodeLinkYoutubeConfigUpdate, type NodeLinkYoutubeConfigAcknowledgement, type NodeLinkWorkerTarget, type NodeLinkWorkerTerminationOptions, type NodeLinkWorkerTermination } from '../backends/NodeLinkAdminContracts';
 import { profilerCommandBody, readProfilerCommandResult, type NodeLinkProfilerCommandOptions, type NodeLinkProfilerCommandResult, profilerQuery, diagnosticsTimeout, readNodeLinkProfilerSnapshot, readNodeLinkWorkerSnapshots, type NodeLinkProfilerOptions, type NodeLinkProfilerSnapshot, type NodeLinkWorkerSnapshot } from '../backends/NodeLinkDiagnostics';
-import { hlsCreateQuery, hlsReadQuery, hlsTimeout, validateHlsManifest, type NodeLinkHlsOptions, type NodeLinkHlsReadOptions, type NodeLinkHlsManifest } from '../backends/NodeLinkHlsContracts';
+import { hlsCreateQuery, hlsReadQuery, hlsTimeout, validateHlsManifest, validateHlsFragment, type NodeLinkHlsOptions, type NodeLinkHlsReadOptions, type NodeLinkHlsManifest } from '../backends/NodeLinkHlsContracts';
 import { assertYoutubeAdmin, youtubeTimeout, youtubeConfig, youtubeConfigBody, youtubeOAuthPath, youtubeOAuthToken, youtubeStreamPath, type LavalinkYoutubeAdminOptions, type LavalinkYoutubeConfig, type LavalinkYoutubeConfigUpdate, type LavalinkYoutubeOAuthToken, type LavalinkYoutubeStreamOptions, type LavalinkYoutubeStream } from '../backends/LavalinkYoutubeContracts';
 import { renderBackendPluginPath, type BackendPluginRoute, type BackendPluginRequest, type BackendPluginBinaryResponse } from '../backends/BackendPluginRoutes';
 import { mediaLookupQuery, validateMediaLookup, type NodeLinkMediaLookup, type NodeLinkMediaLookupResult } from '../backends/NodeLinkMediaLookup';
@@ -1506,9 +1506,10 @@ export class Rest {
                 }
                 signal.throwIfAborted();
                 if (!current()) throw new Error('HLS session changed');
-                if (!size) throw new ProtocolResponseError('NodeLink HLS', 'empty response');
+                if (!size || !stream.complete || (Number.isFinite(length) && length !== size)) throw new ProtocolResponseError('NodeLink HLS', 'incomplete response');
                 const result = Buffer.concat(chunks);
                 if (operation === 'hls:playlist') validateHlsManifest(result.toString('utf8'), query.get('sessionId')!);
+                else validateHlsFragment(result, operation === 'hls:init' ? 'init' : 'segment');
                 backend?.recordFeature(route.feature, 'available');
                 return result;
             } finally {
@@ -1522,12 +1523,12 @@ export class Rest {
     public async createHlsSession(encodedTrack: string, options: NodeLinkHlsOptions = {}): Promise<NodeLinkHlsManifest> {
         const { sessionId, query } = hlsCreateQuery(encodedTrack, options);
         const bytes = await this.hlsBytes('hls:playlist', query, options);
-        return { sessionId, playlist: bytes.toString('utf8') };
+        return validateHlsManifest(bytes.toString('utf8'), sessionId);
     }
 
     public async getHlsPlaylist(sessionId: string, options: NodeLinkHlsReadOptions = {}): Promise<NodeLinkHlsManifest> {
         const bytes = await this.hlsBytes('hls:playlist', hlsReadQuery(sessionId), options);
-        return { sessionId, playlist: bytes.toString('utf8') };
+        return validateHlsManifest(bytes.toString('utf8'), sessionId);
     }
 
     public getHlsInitSegment(sessionId: string, options: NodeLinkHlsReadOptions = {}): Promise<Buffer> {

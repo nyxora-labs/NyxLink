@@ -3569,6 +3569,9 @@ export declare const nodeLinkDiscoveryTypes: readonly [
 export interface NodeLinkHlsManifest {
     sessionId: string;
     playlist: string;
+    complete?: boolean;
+    segmentCount?: number;
+    durationMs?: number;
 }
 ```
 
