@@ -1,6 +1,7 @@
 import type { Player } from '../entities/Player';
 import type { Track } from '../entities/Track';
 import type { QueuePreloadOptions } from '../backends/NodeLinkContracts';
+import { isDisabledSource } from '../tracks/SourcePolicy';
 
 /** Pure eligibility policy; player owns reservations and backend acknowledgments. */
 export function desiredPreload(player: Player, options: QueuePreloadOptions | undefined, crossfadeEnabled: boolean): Track | undefined {
@@ -9,7 +10,8 @@ export function desiredPreload(player: Player, options: QueuePreloadOptions | un
     if (!player.node.isNodeLink || player.node.backend?.kind === 'lavalink' ||
         player.node.backend?.featureStatus('crossfade') === 'unavailable' || player.node.backend?.featureStatus('nextTrack') === 'unavailable' ||
         !options?.enabled || !crossfadeEnabled || player.loop !== 'off' || !player.playing ||
-        !current || !next || next === current || next.encoded === current.encoded) return undefined;
+        !current || !next || next === current || next.encoded === current.encoded ||
+        isDisabledSource(next.getInfo().sourceName, player.manager.options.sources?.disabledSources)) return undefined;
     const info = current.getInfo();
     const remaining = info.length - info.position;
     if (info.isStream || !Number.isFinite(remaining) || remaining <= 0 || remaining > (options.leadMs ?? 35000)) return undefined;

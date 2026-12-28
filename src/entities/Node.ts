@@ -1330,6 +1330,7 @@ export class Node {
     if (started === 'preloaded') {
       player.consumePreloadedTrack();
       player.current = new (Structure.get("Track"))(trackData, trackData.userData?.requester ?? player.current?.requester, undefined, this.manager.options.trackPartial ?? []);
+      player.current.backend = this.backend?.kind;
       player.updateData('current', TrackCodec.serialize(player.current));
     }
     const trackTitle = trackData?.info?.title ?? player.current?.title ?? "Unknown";

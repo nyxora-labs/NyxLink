@@ -100,3 +100,25 @@ test('enabling automatic preload after the crossfade is configured requires no e
  player.setQueuePreload({enabled:true});await settle(player);
  assert.equal(requests.filter(x=>x.payload.nextTrack?.encoded===next.encoded).length,1);
 });
+
+
+test('automatic precaching does not dispatch after a socket replacement during resolution',async t=>{
+ const {player,node,requests}=await setup(t);
+ const next=createTrack('socket-next');next.backend='lavalink';
+ player.queue.add(next);const entered=deferred(),release=deferred();
+ node.rest.loadTracks=async()=>{entered.resolve();await release.promise;return {loadType:'track',data:{...next.toJSON(),encoded:'resolved-next'}};};
+ player.setQueuePreload({enabled:true});
+ await entered.promise;node.socket=null; // original helper socket is undefined
+ release.resolve();await settle(player);
+ assert.equal(requests.some(r=>r.payload.nextTrack?.encoded==='resolved-next'),false);
+ assert.deepEqual(player.queue.tracks,[next]);
+});
+
+test('automatic preload leaves disabled sources in the queue without reserving them',async t=>{
+ const {player,manager,requests}=await setup(t);
+ manager.options.sources.disabledSources=['ytmusic'];
+ const next=createTrack('blocked-auto');next.sourceName='youtubemusic';
+ player.queue.add(next);player.setQueuePreload({enabled:true});await settle(player);
+ assert.deepEqual(player.queue.tracks,[next]);
+ assert.equal(requests.some(r=>r.payload.nextTrack?.encoded===next.encoded),false);
+});

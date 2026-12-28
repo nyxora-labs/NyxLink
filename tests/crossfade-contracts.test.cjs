@@ -63,3 +63,15 @@ test('crossfade status distinguishes retained NodeLink intent from Lavalink supp
  node.backend.recordFeature('crossfade','unavailable');
  assert.equal(player.getCrossfadeStatus(),'suspended');
 });
+
+
+test('late crossfade setting acknowledgement cannot overwrite configuration for a replacement session',async t=>{
+ const {player,node}=createPlayer(t);setup(node);
+ await player.setCrossfade({enabled:true,duration:1000});
+ const entered=deferred(),release=deferred();
+ node.rest.updatePlayer=async(_g,payload)=>{entered.resolve();await release.promise;return payload;};
+ const pending=player.setCrossfade({enabled:true,duration:2000});
+ const rejected=assert.rejects(pending,{code:'PLAYER_OPERATION_CANCELLED'});
+ await entered.promise;node.sessionId='new-session';release.resolve();await rejected;
+ assert.equal(player.getCrossfade().duration,1000);
+});

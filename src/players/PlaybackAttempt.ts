@@ -7,7 +7,7 @@ import { playbackGuard } from './PlaybackGuard';
 const markerKey = '__nyxlinkPlaybackAttempt';
 type TrackData = { encoded?: string; userData?: Record<string, any> };
 type Marker = { version: 1; id: string; hadValue: boolean; value?: unknown };
-type Attempt = { id: string; encoded: string; node: Node; ticket: number; started: boolean; ended: boolean; waitForStart: boolean; wire: boolean; restoring?: boolean };
+type Attempt = { id: string; encoded: string; node: Node; session: string; socket: Node['socket']; backend: Node['backend']; ticket: number; started: boolean; ended: boolean; waitForStart: boolean; wire: boolean; restoring?: boolean };
 
 function marker(track: TrackData): Marker | undefined {
     const value = track.userData?.[markerKey];
@@ -32,7 +32,8 @@ export class PlaybackAttempt {
 
     private create(node: Node, encoded: string): Attempt {
         return {
-            id: randomUUID(), encoded, node, ticket: playbackGuard(this.player).ticket,
+            id: randomUUID(), encoded, node, session: node.sessionId, socket: node.socket, backend: node.backend,
+            ticket: playbackGuard(this.player).ticket,
             started: false, ended: false, wire: true,
             waitForStart: this.current?.ended === true && this.current.encoded === encoded,
         };
@@ -70,6 +71,11 @@ export class PlaybackAttempt {
         };
     }
 
+    private matchesPreloadContext(attempt: Attempt, node: Node): boolean {
+        return attempt.node === node && attempt.session === node.sessionId &&
+            attempt.socket === node.socket && attempt.backend === node.backend;
+    }
+
     public preload<T extends TrackData>(node: Node, track: T | null) {
         const previous = this.preloaded;
         const ticket = playbackGuard(this.player).ticket;
@@ -78,11 +84,11 @@ export class PlaybackAttempt {
         return {
             track: track ? this.decorate(track, attempt!) : null,
             // A TrackStart may promote this attempt before PATCH returns.
-            pending: () => !!attempt && this.preloaded === attempt && !attempt.started,
+            pending: () => !!attempt && this.preloaded === attempt && !attempt.started && this.matchesPreloadContext(attempt, node),
             rollback: () => {
                 if (this.preloaded === attempt) {
-                    this.preloaded = previous;
-                    if (previous && previous.node === this.player.node && playbackGuard(this.player).isCurrent(ticket)) previous.ticket = ticket;
+                    this.preloaded = previous && this.matchesPreloadContext(previous, this.player.node) ? previous : undefined;
+                    if (this.preloaded && playbackGuard(this.player).isCurrent(ticket)) this.preloaded.ticket = ticket;
                 }
             },
         };
@@ -109,7 +115,7 @@ export class PlaybackAttempt {
     public start(node: Node, track: TrackData): 'current' | 'preloaded' | false {
         const pending = this.preloaded;
         const identity = marker(track);
-        if (pending && pending.node === node && pending.ticket === playbackGuard(this.player).ticket &&
+        if (pending && this.matchesPreloadContext(pending, node) && pending.ticket === playbackGuard(this.player).ticket &&
             this.player.node === node && !this.player.destroyed && pending.encoded === track.encoded &&
             (identity ? identity.id === pending.id : this.player.current?.encoded !== track.encoded)) {
             this.current = pending;
@@ -143,7 +149,7 @@ export class PlaybackAttempt {
     public retain(ticket: number): void {
         if (this.player.destroyed || !playbackGuard(this.player).isCurrent(ticket)) return;
         if (this.current?.node === this.player.node) this.current.ticket = ticket;
-        if (this.preloaded?.node === this.player.node) this.preloaded.ticket = ticket;
+        if (this.preloaded && this.matchesPreloadContext(this.preloaded, this.player.node)) this.preloaded.ticket = ticket;
     }
 
     /** A rejected migration may have received a start before its HTTP acknowledgement failed. */

@@ -22,6 +22,7 @@ import { VoiceReceiver, VoiceReceiverOptions } from "./VoiceReceiver";
 import { PlayerSnapshotCodec, recordRevision, type PlayerSnapshot } from '../database/PlayerSnapshot';
 import { mixCreateBody, validateMixCreated, validateMixLayers, type MixCreateOptions, type MixLayerCreated, type MixLayersResponse } from '../backends/NodeLinkMixContracts';
 import { PlayerOperationCancelledError } from '../errors/PlayerOperationCancelledError';
+import { isDisabledSource } from '../tracks/SourcePolicy';
 import { desiredPreload, QueuePreloadScheduler } from '../players/QueuePreload';
 
 export class Player {
@@ -66,8 +67,9 @@ export class Player {
     private fading?: IFadingOptions;
     private crossfade?: CrossfadeOptions;
     private nextTrack?: { encoded: string; userData?: Record<string, any> };
+    private nextTrackContext?: { current: () => boolean };
     private preloadOptions?: QueuePreloadOptions;
-    private queuePreload?: { track: Track; node: Node; session: string };
+    private queuePreload?: { track: Track; node: Node; session: string; socket: Node['socket']; backend: Node['backend'] };
     private readonly preloadScheduler = new QueuePreloadScheduler();
     private get preloadJob(): Promise<void> | undefined { return this.preloadScheduler.pending; }
     private audioTrackId?: string;
@@ -331,8 +333,19 @@ export class Player {
         throw new Error("Invalid track input. Provide a Track instance or encoded string.");
     }
 
+    private captureAudioContext() {
+        const node = this.node, session = node.sessionId, socket = node.socket, backend = node.backend;
+        const registered = this.manager.nodes.nodes.get(node.identifier);
+        const current = () => !this.destroyed && !this.manager.destroyed && !node.destroyed &&
+            this.node === node && node.sessionId === session && node.socket === socket && node.backend === backend &&
+            this.manager.nodes.nodes.get(node.identifier) === registered;
+        return { node, session, socket, backend, current };
+    }
+
     private async sendPlayerUpdate(payload: PlayerUpdatePayload, noReplace?: boolean, reservedTrack?: Track): Promise<any> {
+        const context = payload.nextTrack !== undefined ? this.captureAudioContext() : undefined;
         await this.manager.guildOwnership?.assertCurrent(this.guildId);
+        if (context && !context.current()) throw new PlayerOperationCancelledError('nextTrack');
         const finalPayload = this.node.backend
             ? this.node.backend.preparePlayerUpdate(payload, this.voiceChannelId)
             : preparePlayerUpdate(this.node.isNodeLink ? 'nodelink' : 'unknown', payload, this.voiceChannelId);
@@ -343,22 +356,38 @@ export class Player {
         const preload = typeof payload.nextTrack?.encoded === 'string' || payload.nextTrack === null ? attempts.preload(this.node, payload.nextTrack) : undefined;
         if (preload) finalPayload.nextTrack = preload.track;
         const previousReservation = this.queuePreload;
-        const reservation = reservedTrack ? { track: reservedTrack, node: this.node, session: this.node.sessionId } : undefined;
+        const reservation = reservedTrack ? { track: reservedTrack, node: this.node, session: this.node.sessionId,
+            socket: this.node.socket, backend: this.node.backend } : undefined;
         if (preload) this.queuePreload = reservation;
         let acknowledged = false;
         try {
             const response = await this.node.rest.updatePlayer(this.guildId, finalPayload, noReplace);
             if (response == null) throw new Error("Backend did not acknowledge player update");
             acknowledged = true;
+            if (context && !context.current()) throw new PlayerOperationCancelledError('nextTrack');
             if (attempt && !attempt.accepted(response)) throw new Error("Backend did not accept the requested track");
             if (preload && !this.destroyed) {
-                if (payload.nextTrack === null) this.nextTrack = undefined;
-                else if (preload.pending() && payload.nextTrack) this.nextTrack = structuredClone(payload.nextTrack);
+                if (payload.nextTrack === null) {
+                    this.nextTrack = undefined;
+                    this.nextTrackContext = undefined;
+                } else if (preload.pending() && payload.nextTrack) {
+                    this.nextTrack = structuredClone(payload.nextTrack);
+                    this.nextTrackContext = context;
+                }
             }
             return response;
         } catch (error) {
             attempt?.rollback();
-            if (!acknowledged) {
+            if (preload && context && !context.current()) {
+                // An acknowledgement (or failure) from a detached session cannot
+                // restore its old reservation into the replacement session.
+                if (this.queuePreload === reservation) {
+                    this.queuePreload = undefined;
+                    this.nextTrack = undefined;
+                    this.nextTrackContext = undefined;
+                    attempts.preload(context.node, null);
+                }
+            } else if (!acknowledged) {
                 const restoreReservation = preload && this.queuePreload === reservation && (!reservation || preload.pending());
                 preload?.rollback();
                 if (restoreReservation) this.queuePreload = previousReservation;
@@ -562,7 +591,7 @@ export class Player {
         projectAdvancedAudio(payload, this.node, {
             audioTrackId, fading: this.fading, crossfade: this.crossfade,
             loudnessNormalizer: this.loudnessNormalizer,
-            nextTrack: this.queuePreload ? null : this.nextTrack
+            nextTrack: this.queuePreload ? null : this.getNextTrack()
         });
 
         this.manager.emit("playerTriggeredPlay", this, this.current);
@@ -622,10 +651,8 @@ export class Player {
         return this.mixCommand('mix:add', async (node, assertActive, signal) => {
             // A Track may carry a foreign backend encoding or be metadata-only.
             // Raw encoded strings deliberately retain their low-level semantics.
-            const canonical = (name: string) => name.toLowerCase() === 'ytmusic' ? 'youtubemusic' : name.toLowerCase();
             const assertSourceAllowed = (candidate: Track) => {
-                const source = candidate.getInfo().sourceName;
-                if (source && this.manager.options.sources?.disabledSources?.some(name => canonical(name) === canonical(source))) {
+                if (isDisabledSource(candidate.getInfo().sourceName, this.manager.options.sources?.disabledSources)) {
                     throw new Error('Mix track uses a disabled track source');
                 }
             };
@@ -796,7 +823,9 @@ export class Player {
         return this.commands.enqueue(async () => {
             if (this.destroyed) throw new Error("Cannot update a destroyed player");
             this.assertNodeLinkFeature("crossfade");
+            const context = this.captureAudioContext();
             await observeOperation(this.manager, 'nyxlink.crossfade', () => this.sendPlayerUpdate({ crossfade: config }));
+            if (!context.current()) throw new PlayerOperationCancelledError('crossfade');
             if (!this.destroyed) {
                 this.crossfade = config;
                 this.requestQueuePreload();
@@ -812,11 +841,38 @@ export class Player {
     /** NodeLink-only feature. See https://github.com/PerformanC/NodeLink */
     public async setNextTrack(track: Track | string, userData?: Record<string, any>): Promise<this> {
         const encoded = this.resolveEncodedTrack(track);
+        const guard = playbackGuard(this), ticket = guard.ticket, signal = guard.signal;
         return this.commands.enqueue(async () => {
             if (this.destroyed) throw new Error("Cannot update a destroyed player");
             this.assertNodeLinkFeature("nextTrack");
-            const nextTrack = { encoded, userData: userData ?? (track instanceof Track ? track.userData : undefined) };
+            const context = this.captureAudioContext();
+            const active = () => context.current() && guard.isCurrent(ticket);
+            const assertActive = () => { if (!active()) throw new PlayerOperationCancelledError('nextTrack'); };
+            assertActive();
+            const assertSourceAllowed = (candidate: Track) => {
+                if (isDisabledSource(candidate.getInfo().sourceName, this.manager.options.sources?.disabledSources)) {
+                    throw new Error('Preload track uses a disabled track source');
+                }
+            };
+            let resolved: Track | undefined;
+            if (track instanceof Track) {
+                assertSourceAllowed(track);
+                try { resolved = await TrackResolver.resolve(track, context.node, undefined, signal); }
+                catch (error) { assertActive(); throw error; }
+                assertActive();
+                assertSourceAllowed(resolved);
+            }
+            const nextTrack = { encoded: resolved?.encoded ?? encoded, userData: userData ?? resolved?.userData };
             await this.sendPlayerUpdate({ nextTrack });
+            if (!active()) {
+                // If the PATCH was acknowledged before a newer intent won, clear
+                // the specific pending reservation only in the same live context.
+                if (context.current() && this.nextTrack?.encoded === nextTrack.encoded) {
+                    try { await this.sendPlayerUpdate({ nextTrack: null }); }
+                    catch { /* later stop/play can still reconcile the pending reservation */ }
+                }
+                throw new PlayerOperationCancelledError('nextTrack');
+            }
             return this;
         });
     }
@@ -833,7 +889,7 @@ export class Player {
 
     /** Last acknowledged pending preload; consumed tracks are no longer returned. */
     public getNextTrack(): { encoded: string; userData?: Record<string, unknown> } | undefined {
-        return this.nextTrack ? structuredClone(this.nextTrack) : undefined;
+        return this.nextTrack && (!this.nextTrackContext || this.nextTrackContext.current()) ? structuredClone(this.nextTrack) : undefined;
     }
 
     /** Optional queue-aware preparation; enabled explicitly after configuring crossfade. */
@@ -854,18 +910,20 @@ export class Player {
     /** @internal Coalesces queue/position changes into the existing player command queue. */
     public requestQueuePreload(): void {
         if (this.destroyed || this.manager.destroyed || (!this.preloadOptions?.enabled && !this.queuePreload)) return;
-        const ticket = playbackGuard(this).ticket;
-        const node = this.node;
-        const session = node.sessionId;
-        const active = () => !this.destroyed && !this.manager.destroyed && this.node === node &&
-            node.connected && !node.destroyed && node.sessionId === session && playbackGuard(this).isCurrent(ticket);
+        const guard = playbackGuard(this), ticket = guard.ticket, signal = guard.signal;
+        const context = this.captureAudioContext();
+        const { node, session, socket, backend } = context;
+        const active = () => context.current() && node.connected && guard.isCurrent(ticket);
         const desired = (): Track | undefined => active() ? desiredPreload(this, this.preloadOptions, !!this.crossfade?.enabled) : undefined;
         this.preloadScheduler.request(operation => this.commands.enqueue(operation), async () => {
             if (!active()) return;
             const reservation = this.queuePreload;
-            if (reservation && (reservation.node !== node || reservation.session !== session)) {
+            if (reservation && (reservation.node !== node || reservation.session !== session ||
+                reservation.socket !== socket || reservation.backend !== backend)) {
                 this.queuePreload = undefined;
                 this.nextTrack = undefined;
+                this.nextTrackContext = undefined;
+                playbackAttempt(this).preload(node, null);
             }
             if (!node.isNodeLink) return;
             let candidate = desired();
@@ -874,10 +932,11 @@ export class Player {
                 await this.sendPlayerUpdate({ nextTrack: null });
                 candidate = desired();
             }
-            if (!candidate || this.paused || this.nextTrack) return;
+            if (!candidate || this.paused || this.getNextTrack()) return;
             const current = this.current;
-            const resolved = await TrackResolver.resolve(candidate, node, undefined, playbackGuard(this).signal);
-            if (this.current !== current || desired() !== candidate || this.paused || this.nextTrack) return;
+            const resolved = await TrackResolver.resolve(candidate, node, undefined, signal);
+            if (this.current !== current || desired() !== candidate || this.paused || this.getNextTrack() ||
+                isDisabledSource(resolved.getInfo().sourceName, this.manager.options.sources?.disabledSources)) return;
             await this.sendPlayerUpdate({ nextTrack: { encoded: resolved.encoded, userData: resolved.userData } }, undefined, candidate);
         }, () => {
             this.manager.emit('debug', 'NyxLink > Queue preload request failed');
@@ -889,6 +948,7 @@ export class Player {
     public completeAudioMigration(): boolean {
         const manualPreloadDiscarded = !!this.nextTrack && !this.queuePreload;
         this.nextTrack = undefined;
+        this.nextTrackContext = undefined;
         this.queuePreload = undefined;
         playbackAttempt(this).preload(this.node, null);
         this.requestQueuePreload();
@@ -899,15 +959,19 @@ export class Player {
         const reservation = this.queuePreload;
         this.queuePreload = undefined;
         this.nextTrack = undefined;
-        if (reservation && reservation.node === this.node && reservation.session === this.node.sessionId) {
+        this.nextTrackContext = undefined;
+        if (reservation && reservation.node === this.node && reservation.session === this.node.sessionId &&
+            reservation.socket === this.node.socket && reservation.backend === this.node.backend) {
             const index = this.queue.tracks.indexOf(reservation.track);
             if (index !== -1) this.queue.remove(index);
-            if (this.current) {
-                this.previous.push(this.current);
-                const limit = this.manager.options.queue?.historyLimit ?? this.historySize;
-                if (this.previous.length > limit) this.previous.shift();
-                this.updateData('previous', this.previous.map(track => TrackCodec.serialize(track)));
-            }
+        }
+        // Both manual and automatic confirmed handoffs finish the preceding
+        // playback. Only automatic reservations may consume a queue entry.
+        if (this.current) {
+            this.previous.push(this.current);
+            const limit = this.manager.options.queue?.historyLimit ?? this.historySize;
+            if (this.previous.length > limit) this.previous.shift();
+            this.updateData('previous', this.previous.map(track => TrackCodec.serialize(track)));
         }
     }
 
@@ -1456,7 +1520,7 @@ export class Player {
                 audioTrackId: this.audioTrackId, fading: this.fading, crossfade: this.crossfade,
                 loudnessNormalizer: this.loudnessNormalizer,
                 // A source-node preload is not a valid reservation on the destination.
-                nextTrack: options[migrationRestart] ? undefined : this.queuePreload ? null : this.nextTrack
+                nextTrack: options[migrationRestart] ? undefined : this.queuePreload ? null : this.getNextTrack()
             }, options.suspendedFeatures);
 
             const restored = await run(async () => {
