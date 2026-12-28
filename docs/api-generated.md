@@ -3734,9 +3734,11 @@ export interface NodeLinkEternalBoxMetadata {
 [Source declaration](../src/backends/ProtocolContracts.ts)
 
 ```ts
-export type NodeLinkExtendedPlayerUpdate = Omit<NodeLinkPlayerUpdate, 'filters' | 'fading'> & {
+export type NodeLinkExtendedPlayerUpdate = Omit<NodeLinkPlayerUpdate, 'filters' | 'fading' | 'nextTrack'> & {
     filters?: NodeLinkFilterPayload;
     fading?: NodeLinkFadingOptions;
+    startTime?: number;
+    nextTrack?: NodeLinkNextTrackUpdate | null;
 } & Record<string, unknown>;
 ```
 
@@ -4230,6 +4232,24 @@ export interface NodeLinkPlaybackLyricLine {
     words: NodeLinkLyricWord[];
     plugin: NodeLinkLyricAnnotation;
 }
+```
+
+## NodeLinkNextTrackUpdate
+
+[Source declaration](../src/backends/ProtocolContracts.ts)
+
+```ts
+export type NodeLinkNextTrackUpdate = ({
+    encoded: string | null;
+    identifier?: never;
+} | {
+    identifier: string;
+    encoded?: never;
+}) & {
+    userData?: Record<string, unknown>;
+    audioTrackId?: string | null;
+    language?: string | null;
+};
 ```
 
 ## NodeLinkPlayerTelemetry

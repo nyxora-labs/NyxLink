@@ -449,3 +449,10 @@ const backendSinglePlayer: Promise<import('../../dist').BackendPlayerSnapshot> =
 const backendPlayers: Promise<import('../../dist').BackendPlayerSnapshot[]> = node.rest.getPlayerSnapshots();
 const partialSession: Promise<import('../../dist').SessionUpdateResponse> = node.rest.patchSession({resuming:true});
 void [backendSinglePlayer,backendPlayers,partialSession];
+
+const nextTrackSelector: import('../../dist').NodeLinkNextTrackUpdate = {identifier:'fixture'};
+const extendedTrackUpdate: import('../../dist').NodeLinkExtendedPlayerUpdate = {startTime:10,nextTrack:nextTrackSelector};
+void node.rest.updatePlayer('123456789012345678',extendedTrackUpdate);
+// @ts-expect-error nextTrack selectors cannot be combined
+const invalidNextTrack: import('../../dist').NodeLinkNextTrackUpdate = {encoded:'fixture',identifier:'fixture'};
+void invalidNextTrack;

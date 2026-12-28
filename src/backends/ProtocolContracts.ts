@@ -1,4 +1,5 @@
 import type { IFilters, IFadingOptions, NodeLinkFilterPayload, NodeLinkFadingOptions } from '../typings/Interfaces';
+import { normalizePlayerPatchFields } from './PlayerPatchFields';
 import { validateNodeLinkFading } from './NodeLinkFading';
 import { validateFilterTransitions } from './NodeLinkFilterTransitions';
 import { FeatureUnavailableError } from '../errors/FeatureUnavailableError';
@@ -40,9 +41,17 @@ export interface NodeLinkPlayerUpdate extends CommonPlayerUpdate {
 }
 /** The extensible boundary preserves plugin fields and legacy raw payload callers. */
 export type PlayerUpdatePayload = NodeLinkPlayerUpdate & Record<string, unknown>;
-export type NodeLinkExtendedPlayerUpdate = Omit<NodeLinkPlayerUpdate, 'filters' | 'fading'> & {
+export type NodeLinkNextTrackUpdate = ({ encoded: string | null; identifier?: never } | { identifier: string; encoded?: never }) & {
+    userData?: Record<string, unknown>;
+    audioTrackId?: string | null;
+    language?: string | null;
+};
+export type NodeLinkExtendedPlayerUpdate = Omit<NodeLinkPlayerUpdate, 'filters' | 'fading' | 'nextTrack'> & {
     filters?: NodeLinkFilterPayload;
     fading?: NodeLinkFadingOptions;
+    /** Native NodeLink alias; normalized to position before transport. */
+    startTime?: number;
+    nextTrack?: NodeLinkNextTrackUpdate | null;
 } & Record<string, unknown>;
 export type SessionUpdateResponse = { resuming: boolean; timeout: number };
 /** Player updates may return a complete player or a partial acknowledgment. */
@@ -64,8 +73,9 @@ export function preparePlayerUpdate<T extends NodeLinkExtendedPlayerUpdate>(
     channelId?: string,
     unavailable?: (feature: string) => boolean,
 ): T {
-    const extensions: string[] = extensionFields.filter(field => payload[field] !== undefined);
-    const audioTracks = [payload.track, payload.nextTrack];
+    const result = normalizePlayerPatchFields(backend, payload);
+    const extensions: string[] = extensionFields.filter(field => result[field] !== undefined);
+    const audioTracks = [result.track, payload.nextTrack];
     if (audioTracks.some(track => track?.audioTrackId !== undefined || track?.language !== undefined)) extensions.push('audioTrackId');
     for (const feature of extensions) {
         if (backend !== 'nodelink' || unavailable?.(feature)) throw new FeatureUnavailableError(feature, backend);
@@ -77,7 +87,6 @@ export function preparePlayerUpdate<T extends NodeLinkExtendedPlayerUpdate>(
     }
     validateFilterTransitions(payload.filters, backend, unavailable);
     if (payload.fading !== undefined) validateNodeLinkFading(payload.fading);
-    const result = { ...payload };
     if (payload.crossfade !== undefined) result.crossfade = normalizeCrossfade(payload.crossfade);
     if (payload.voice) {
         const voice = { ...payload.voice };

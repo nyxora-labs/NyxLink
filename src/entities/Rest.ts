@@ -517,6 +517,7 @@ export class Rest {
 
     private async updatePlayerRequest(guildId: string, data: NodeLinkExtendedPlayerUpdate, noReplace: boolean): Promise<PlayerUpdateAcknowledgement | null> {
         requireGuildId(guildId);
+        if (typeof noReplace !== 'boolean') throw new TypeError('Invalid noReplace query flag');
         const requestSession = this.node.sessionId;
         const requestBackend = this.node.backend;
         const requestSocket = this.node.socket;

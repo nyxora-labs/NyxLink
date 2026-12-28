@@ -80,3 +80,82 @@ test('direct REST calls apply the same adapter policy before issuing HTTP',async
   assert.throws(()=>backend.preparePlayerUpdate({nextTrack:{encoded:'next',audioTrackId:'es'}}),{code:'FEATURE_UNAVAILABLE'});
   assert.throws(()=>adapter('lavalink').preparePlayerUpdate(patch),{code:'FEATURE_UNAVAILABLE'});
 });
+
+
+test('legacy track selectors are canonicalized without mutating caller objects',()=>{
+  for(const kind of ['lavalink','nodelink']){
+    const backend=adapter(kind);
+    const patch={encodedTrack:'fixture',startTime:10,customPlugin:{enabled:true}};
+    assert.deepEqual(backend.preparePlayerUpdate(patch),{track:{encoded:'fixture'},position:10,customPlugin:{enabled:true}});
+    assert.equal(patch.encodedTrack,'fixture');
+    assert.equal(patch.startTime,10);
+    assert.deepEqual(backend.preparePlayerUpdate({encodedTrack:null}),{track:{encoded:null}});
+    assert.deepEqual(backend.preparePlayerUpdate({identifier:'fixture',startTime:10,position:20}),{track:{identifier:'fixture'},position:20});
+    for(const invalid of [{encodedTrack:'a',identifier:'b'},{track:{encoded:'a'},encodedTrack:null},{track:{encoded:'a',identifier:'b'}},{track:null},{track:{userData:[]}},{track:{encoded:''}},{track:{identifier:null}},{position:-1},{position:NaN},{volume:1001},{paused:'false'},{filters:[]}]){
+      assert.throws(()=>backend.preparePlayerUpdate(invalid));
+    }
+  }
+});
+
+test('numeric and preload semantics reflect the selected backend',()=>{
+  const ll=adapter('lavalink'),nl=adapter('nodelink');
+  assert.throws(()=>ll.preparePlayerUpdate({position:1.5}),RangeError);
+  assert.throws(()=>ll.preparePlayerUpdate({volume:1.5}),RangeError);
+  assert.throws(()=>ll.preparePlayerUpdate({endTime:0}),RangeError);
+  assert.deepEqual(nl.preparePlayerUpdate({position:1.5,volume:1.5,endTime:0}),{position:1.5,volume:1.5,endTime:0});
+  assert.deepEqual(nl.preparePlayerUpdate({nextTrack:{encoded:null}}),{nextTrack:null});
+  assert.deepEqual(nl.preparePlayerUpdate({nextTrack:{identifier:'fixture'}}),{nextTrack:{identifier:'fixture'}});
+  assert.throws(()=>nl.preparePlayerUpdate({nextTrack:{}}),TypeError);
+  assert.throws(()=>nl.preparePlayerUpdate({nextTrack:{encoded:'a',identifier:'b'}}),TypeError);
+  assert.throws(()=>ll.preparePlayerUpdate({nextTrack:{identifier:'fixture'}}),{code:'FEATURE_UNAVAILABLE'});
+});
+
+test('Player tracks canonicalized legacy play and rejects uncorrelated native preloads',async t=>{
+  const {player,node,requests}=createPlayer(t);
+  node.backend=adapter('nodelink');
+  await player.updatePlayer({encodedTrack:'fixture'});
+  assert.equal(requests[0].payload.track.encoded,'fixture');
+  assert.equal(requests[0].payload.encodedTrack,undefined);
+  await player.updatePlayer({nextTrack:{encoded:null}});
+  assert.equal(requests[1].payload.nextTrack,null);
+  await assert.rejects(player.updatePlayer({nextTrack:{identifier:'fixture'}}),/low-level REST/);
+  assert.equal(requests.length,2);
+});
+
+test('player update is cancelled when the session changes during ownership validation',async t=>{
+  const {player,node,manager,requests}=createPlayer(t);
+  const {deferred}=require('./helpers/player.cjs');
+  const gate=deferred(),entered=deferred();
+  const old=manager.guildOwnership;
+  manager.guildOwnership={assertCurrent:()=>{entered.resolve();return gate.promise;}};
+  node.sessionId='old-session';
+  try {
+    const pending=player.updatePlayer({volume:50});
+    await entered.promise;
+    node.sessionId='new-session';
+    gate.resolve();
+    await assert.rejects(pending,{code:'PLAYER_OPERATION_CANCELLED'});
+    assert.equal(requests.length,0);
+  } finally { manager.guildOwnership=old; }
+});
+
+test('low-level REST accepts identifier preload and validates noReplace before transport',async t=>{
+  const {node,player}=createPlayer(t);
+  const bodies=[];
+  const server=http.createServer(async(req,res)=>{
+    let body='';for await(const part of req) body+=part;
+    bodies.push(JSON.parse(body));
+    res.setHeader('content-type','application/json');res.end(body);
+  });
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>{server.closeAllConnections();return new Promise(resolve=>server.close(resolve));});
+  node.port=server.address().port;
+  node.sessionId='protocol-fixture-session';
+  node.backend=adapter('nodelink');
+  const rest=new Rest(node);
+  await assert.rejects(rest.updatePlayer(player.guildId,{volume:20},'false'),TypeError);
+  assert.equal(bodies.length,0);
+  await rest.updatePlayer(player.guildId,{nextTrack:{identifier:'fixture'}});
+  await rest.updatePlayer(player.guildId,{encodedTrack:null});
+  assert.deepEqual(bodies,[{nextTrack:{identifier:'fixture'}},{track:{encoded:null}}]);
+});

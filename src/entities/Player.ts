@@ -348,17 +348,22 @@ export class Player {
     }
 
     private async sendPlayerUpdate(payload: NodeLinkExtendedPlayerUpdate, noReplace?: boolean, reservedTrack?: Track, audioSelection?: AudioSelection): Promise<any> {
-        const context = payload.nextTrack !== undefined ? this.captureAudioContext() : undefined;
+        const context = this.captureAudioContext();
         await this.manager.guildOwnership?.assertCurrent(this.guildId);
-        if (context && !context.current()) throw new PlayerOperationCancelledError('nextTrack');
+        if (!context.current()) throw new PlayerOperationCancelledError(payload.nextTrack !== undefined ? 'nextTrack' : 'player update');
         const finalPayload = this.node.backend
             ? this.node.backend.preparePlayerUpdate(payload, this.voiceChannelId)
             : preparePlayerUpdate(this.node.isNodeLink ? 'nodelink' : 'unknown', payload, this.voiceChannelId);
 
+        const wireNext = finalPayload.nextTrack;
+        if (wireNext?.identifier !== undefined) {
+            throw new TypeError('Identifier-only preload is a low-level REST operation; use setNextTrack with a resolved Track');
+        }
         const attempts = playbackAttempt(this);
-        const attempt = typeof payload.track?.encoded === 'string' ? attempts.begin(this.node, { ...payload.track, encoded: payload.track.encoded }, typeof payload.paused === 'boolean', audioSelection) : undefined;
+        const attempt = typeof finalPayload.track?.encoded === 'string' ? attempts.begin(this.node, { ...finalPayload.track, encoded: finalPayload.track.encoded }, typeof finalPayload.paused === 'boolean', audioSelection) : undefined;
         if (attempt) finalPayload.track = attempt.track;
-        const preload = typeof payload.nextTrack?.encoded === 'string' || payload.nextTrack === null ? attempts.preload(this.node, payload.nextTrack) : undefined;
+        const trackedNext = typeof wireNext?.encoded === 'string' ? { ...wireNext, encoded: wireNext.encoded } : wireNext === null ? null : undefined;
+        const preload = trackedNext !== undefined ? attempts.preload(this.node, trackedNext) : undefined;
         if (preload) finalPayload.nextTrack = preload.track;
         const previousReservation = this.queuePreload;
         const reservation = reservedTrack ? { track: reservedTrack, node: this.node, session: this.node.sessionId,
@@ -369,21 +374,21 @@ export class Player {
             const response = await this.node.rest.updatePlayer(this.guildId, finalPayload, noReplace);
             if (response == null) throw new Error("Backend did not acknowledge player update");
             acknowledged = true;
-            if (context && !context.current()) throw new PlayerOperationCancelledError('nextTrack');
+            if (!context.current()) throw new PlayerOperationCancelledError(payload.nextTrack !== undefined ? 'nextTrack' : 'player update');
             if (attempt && !attempt.accepted(response)) throw new Error("Backend did not accept the requested track");
             if (preload && !this.destroyed) {
-                if (payload.nextTrack === null) {
+                if (trackedNext === null) {
                     this.nextTrack = undefined;
                     this.nextTrackContext = undefined;
-                } else if (preload.pending() && payload.nextTrack) {
-                    this.nextTrack = structuredClone(payload.nextTrack);
+                } else if (preload.pending() && trackedNext) {
+                    this.nextTrack = structuredClone(trackedNext);
                     this.nextTrackContext = context;
                 }
             }
             return response;
         } catch (error) {
             attempt?.rollback();
-            if (preload && context && !context.current()) {
+            if (preload && !context.current()) {
                 // An acknowledgement (or failure) from a detached session cannot
                 // restore its old reservation into the replacement session.
                 if (this.queuePreload === reservation) {
