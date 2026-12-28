@@ -119,3 +119,6 @@ Redis 7 integration at `bc582fb` exposed a regression in the new extension trans
 ### Stream gateway observation
 
 Native NodeLink ICY radio metadata and EternalBox Info/Jump now have validated typed observations through `nodeLinkStreamEvent` (or `readNodeLinkStreamEvent` for raw messages), with legacy events unchanged. Wire beat indices and nullable station fields are retained without treating them as position or queue events. Live stream acceptance is still separate from synthetic contract tests.
+
+
+Core failure gateway payloads (TrackExceptionEvent, TrackStuckEvent, WebSocketClosedEvent) now validate fields that drive recovery against released Lavalink/NodeLink contracts and fence actions to the current node, player and playback generation. Legacy raw events and valid signatures remain unchanged. Exact correlation is not possible for legacy omitted-track events; live voice recovery remains an acceptance gate.
