@@ -88,3 +88,82 @@ test('Lavalink mix operations reject before making any HTTP request', async t =>
   await assert.rejects(player.addMix('opaque'), { code: 'FEATURE_UNAVAILABLE' });
   await assert.rejects(player.getMixes(), { code: 'FEATURE_UNAVAILABLE' });
 });
+
+
+test('mix creation resolves a foreign backend Track before sending its encoded layer', async t => {
+  const { node, player } = createPlayer(t); enable(node);
+  const track = createTrack('foreign-overlay'); track.backend = 'lavalink';
+  const resolved = { ...track.toJSON(), encoded: 'nodelink-fixture-encoding' };
+  const calls = [];
+  node.rest.loadTracks = async query => { calls.push(['resolve', query]); return { loadType:'track', data:resolved }; };
+  node.rest.addMixLayer = async (_, body) => {
+    calls.push(['add', body]);
+    return { id:'mix-resolved', track:resolved, volume:body.volume };
+  };
+  const created = await player.addMix(track, {volume:0.3,userData:{fixture:true}});
+  assert.equal(created.id,'mix-resolved');
+  assert.deepEqual(calls,[['resolve',track.uri],['add',{track:{encoded:resolved.encoded,userData:{fixture:true}},volume:0.3}]]);
+  assert.equal(track.encoded,'encoded-foreign-overlay');
+  assert.equal(track.backend,'lavalink');
+});
+
+test('cancelled mix resolution unblocks queued playback without posting a layer', async t => {
+  const { node, player } = createPlayer(t); enable(node);
+  const track = createTrack('cancelled-overlay'); track.backend = 'lavalink';
+  const entered = deferred(); let added = 0;
+  node.rest.loadTracks = async () => {entered.resolve();return new Promise(()=>{});};
+  node.rest.addMixLayer = async () => { added++; };
+  const pending = player.addMix(track);
+  const rejected = assert.rejects(pending,{code:'PLAYER_OPERATION_CANCELLED'});
+  await entered.promise;
+  const stopped = player.stop();
+  await rejected; await stopped;
+  assert.equal(added,0);
+});
+
+test('an acknowledged late mix creation is compensated only in its original live session', async t => {
+  const { node, player } = createPlayer(t); enable(node);
+  const track = createTrack('late-overlay').toJSON();
+  const entered = deferred(), release = deferred(), calls = [];
+  node.rest.addMixLayer = async () => {
+    calls.push('add');entered.resolve();await release.promise;
+    return {id:'late-mix',track,volume:0.5};
+  };
+  node.rest.removeMixLayer = async (_,id) => {calls.push(['remove',id]);};
+  const pending = player.addMix(track.encoded);
+  const rejected = assert.rejects(pending,{code:'PLAYER_OPERATION_CANCELLED'});
+  await entered.promise;playbackGuard(player).invalidate();release.resolve();await rejected;
+  assert.deepEqual(calls,['add',['remove','late-mix']]);
+});
+
+test('a late mix creation must not delete anything in a replacement session', async t => {
+  const { node, player } = createPlayer(t); enable(node);
+  const track = createTrack('replacement-overlay').toJSON();
+  const entered = deferred(), release = deferred();let removed=0;
+  node.rest.addMixLayer = async () => {entered.resolve();await release.promise;return {id:'late-id',track,volume:0.5};};
+  node.rest.removeMixLayer = async () => {removed++;};
+  const pending = player.addMix(track.encoded);
+  const rejected = assert.rejects(pending,{code:'PLAYER_OPERATION_CANCELLED'});
+  await entered.promise;node.sessionId='replacement';release.resolve();await rejected;
+  assert.equal(removed,0);
+});
+
+test('mix Track input respects disabled sources while opaque encoded input remains low-level', async t => {
+  const { manager,node,player } = createPlayer(t); enable(node);
+  manager.options.sources.disabledSources=['ytmusic'];
+  const track=createTrack('disabled-overlay');track.backend='nodelink';track.sourceName='youtubemusic';
+  let added=0;
+  node.rest.addMixLayer=async()=>{added++;return {id:'fixture',track:track.toJSON(),volume:0.5};};
+  await assert.rejects(player.addMix(track),/disabled track source/i);
+  assert.equal(added,0);
+  await player.addMix(track.encoded);
+  assert.equal(added,1);
+});
+
+test('invalid injected mixer responses cannot report successful layer creation or listing', async t => {
+  const { node,player }=createPlayer(t);enable(node);
+  node.rest.addMixLayer=async()=>({id:'invalid',track:{},volume:0.5});
+  node.rest.getMixLayers=async()=>({mixes:[{id:'invalid'}]});
+  await assert.rejects(player.addMix('fixture'),{code:'INVALID_PROTOCOL_RESPONSE'});
+  await assert.rejects(player.getMixes(),{code:'INVALID_PROTOCOL_RESPONSE'});
+});

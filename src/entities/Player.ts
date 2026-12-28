@@ -20,7 +20,7 @@ import { TrackCodec } from '../tracks/TrackCodec';
 import { TrackResolver } from '../tracks/TrackResolver';
 import { VoiceReceiver, VoiceReceiverOptions } from "./VoiceReceiver";
 import { PlayerSnapshotCodec, recordRevision, type PlayerSnapshot } from '../database/PlayerSnapshot';
-import { mixCreateBody, type MixCreateOptions, type MixLayerCreated, type MixLayersResponse } from '../backends/NodeLinkMixContracts';
+import { mixCreateBody, validateMixCreated, validateMixLayers, type MixCreateOptions, type MixLayerCreated, type MixLayersResponse } from '../backends/NodeLinkMixContracts';
 import { PlayerOperationCancelledError } from '../errors/PlayerOperationCancelledError';
 import { desiredPreload, QueuePreloadScheduler } from '../players/QueuePreload';
 
@@ -619,13 +619,40 @@ export class Player {
             track: { encoded, userData: options?.userData },
             volume: options?.volume
         });
-        return this.mixCommand('mix:add', node => node.rest.addMixLayer(this.guildId, body));
+        return this.mixCommand('mix:add', async (node, assertActive, signal) => {
+            // A Track may carry a foreign backend encoding or be metadata-only.
+            // Raw encoded strings deliberately retain their low-level semantics.
+            const canonical = (name: string) => name.toLowerCase() === 'ytmusic' ? 'youtubemusic' : name.toLowerCase();
+            const assertSourceAllowed = (candidate: Track) => {
+                const source = candidate.getInfo().sourceName;
+                if (source && this.manager.options.sources?.disabledSources?.some(name => canonical(name) === canonical(source))) {
+                    throw new Error('Mix track uses a disabled track source');
+                }
+            };
+            if (track instanceof Track) assertSourceAllowed(track);
+            const resolved = track instanceof Track ? await TrackResolver.resolve(track, node, undefined, signal) : undefined;
+            assertActive();
+            if (resolved) assertSourceAllowed(resolved);
+            const result = await node.rest.addMixLayer(this.guildId, resolved ? {
+                ...body, track: { ...body.track, encoded: resolved.encoded }
+            } : body);
+            if (result !== null) validateMixCreated(result);
+            return result;
+        }, async (node, created) => {
+            // Never retry a POST or guess an ID. Compensate a known creation
+            // only on the same live session, and before the next queued command.
+            if (created) await node.rest.removeMixLayer(this.guildId, created.id);
+        });
     }
 
     /** NodeLink-only feature. See https://github.com/PerformanC/NodeLink */
     public async getMixes(): Promise<MixLayersResponse | null> {
         this.assertNodeLinkFeature("mix:list");
-        return this.mixCommand('mix:list', node => node.rest.getMixLayers(this.guildId));
+        return this.mixCommand('mix:list', async node => {
+            const result = await node.rest.getMixLayers(this.guildId);
+            if (result !== null) validateMixLayers(result);
+            return result;
+        });
     }
 
     /** NodeLink-only feature. See https://github.com/PerformanC/NodeLink */
@@ -642,20 +669,38 @@ export class Player {
         return this;
     }
 
-    private mixCommand<T>(operation: string, execute: (node: Node) => Promise<T>): Promise<T> {
+    private mixCommand<T>(operation: string,
+        execute: (node: Node, assertActive: () => void, signal: AbortSignal) => Promise<T>,
+        compensate?: (node: Node, result: T) => Promise<void>): Promise<T> {
         const node = this.node, session = node.sessionId, socket = node.socket, backend = node.backend;
-        const guard = playbackGuard(this), ticket = guard.ticket;
-        const active = () => !this.destroyed && !this.manager.destroyed && !node.destroyed && node.connected &&
-            this.node === node && node.sessionId === session && node.socket === socket && node.backend === backend && guard.isCurrent(ticket);
-        return this.commands.enqueue(async () => {
+        const registered = this.manager.nodes.nodes.get(node.identifier);
+        const guard = playbackGuard(this), ticket = guard.ticket, signal = guard.signal;
+        const sameSession = () => !this.destroyed && !this.manager.destroyed && !node.destroyed && node.connected &&
+            this.node === node && node.sessionId === session && node.socket === socket && node.backend === backend &&
+            this.manager.nodes.nodes.get(node.identifier) === registered;
+        const active = () => sameSession() && guard.isCurrent(ticket);
+        const assertActive = () => {
             if (!active()) throw new PlayerOperationCancelledError(operation);
+        };
+        return this.commands.enqueue(async () => {
+            assertActive();
             let result: T;
-            try { result = await execute(node); }
+            try { result = await execute(node, assertActive, signal); }
             catch (error) {
-                if (!active()) throw new PlayerOperationCancelledError(operation);
+                assertActive();
                 throw error;
             }
-            if (!active()) throw new PlayerOperationCancelledError(operation);
+            if (!active()) {
+                if (compensate && sameSession()) {
+                    try { await compensate(node, result); }
+                    catch {
+                        // Cleanup is best effort; do not expose an unconfirmed layer as a success.
+                        try { this.manager.emit('debug', 'NyxLink > Mixer > Cancelled layer cleanup was not acknowledged'); }
+                        catch { /* observers cannot change cancellation */ }
+                    }
+                }
+                throw new PlayerOperationCancelledError(operation);
+            }
             return result;
         });
     }
