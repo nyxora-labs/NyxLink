@@ -104,3 +104,28 @@ test('native lyrics envelopes preserve provider metadata, distinguish errors and
  await node.rest.unsubscribeLyrics(guild);
  const count=calls.length;await assert.rejects(node.rest.subscribeLyrics(guild,'invalid'),TypeError);assert.equal(calls.length,count);
 });
+
+test('source health verifies one coherent snapshot and diagnostic failures do not open the playback circuit',async t=>{
+ const {node}=createPlayer(t),calls=[];
+ const {NodeCircuitBreaker}=require('../dist/src/nodes/NodeCircuitBreaker');
+ node.circuit=new NodeCircuitBreaker({failureThreshold:1,cooldownMs:1000});
+ const health={enabled:true,timestamp:100,summary:{total:1,healthy:1,degraded:0,unavailable:0,rate_limited:0,restricted:0,misconfigured:0,idle:0,unknown:0},sources:{http:{status:'healthy'}},probe:{enabled:false,intervalMs:0,nextRunAt:null,lastRunAt:null,running:false,currentSources:[],nextSources:[],eligibleSources:0}};
+ let status=200,body={...health,summary:{...health.summary,total:2}};
+ const server=http.createServer((req,res)=>{calls.push(req.url);res.writeHead(status,{'content-type':'application/json','retry-after':'3'});res.end(JSON.stringify(body));});
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ t.after(()=>{server.closeAllConnections();return new Promise(resolve=>server.close(resolve));});
+ node.port=server.address().port;node.backend=BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true});node.isNodeLink=true;
+ await assert.rejects(node.rest.getSourceHealth(),{code:'INVALID_PROTOCOL_RESPONSE'});
+ assert.equal(node.backend.featureStatus('source-health'),'unknown');
+ body={...health,summary:{...health.summary,healthy:0,degraded:1}};
+ await assert.rejects(node.rest.getSourceHealth(),{code:'INVALID_PROTOCOL_RESPONSE'});
+ body=health;assert.deepEqual(await node.rest.getSourceHealth(),health);
+ status=503;body={message:'optional service unavailable'};
+ await assert.rejects(node.rest.getSourceHealth(),{statusCode:503});
+ assert.equal(node.circuit.state,'closed');
+ status=429;body={message:'fixture throttle'};
+ await assert.rejects(node.rest.getSourceHealth(),e=>e.statusCode===429&&e.retryAfterMs===3000);
+ assert.equal(node.circuit.state,'closed');
+ assert.equal(node.backend.featureStatus('source-health'),'available');
+ assert.equal(calls.length,5);
+});

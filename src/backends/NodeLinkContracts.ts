@@ -1,6 +1,6 @@
 import { ProtocolResponseError } from './ProtocolValidation';
 
-export type LyricsRequestOptions = { lang?: string; source?: string; type?: 'lyrics' | 'onlyCaptions' | 'captions' };
+export type LyricsRequestOptions = { lang?: string; source?: string; type?: 'lyrics' | 'onlyCaptions' };
 export type SourceHealthStatus = 'unknown' | 'idle' | 'healthy' | 'degraded' | 'unavailable' | 'rate_limited' | 'restricted' | 'misconfigured';
 export interface SourceHealthEntry {
     status: SourceHealthStatus;
@@ -47,11 +47,15 @@ export function validateSourceHealth(value: unknown): asserts value is SourceHea
         !obj(value.summary) || !obj(value.sources) || !obj(value.probe)) throw new ProtocolResponseError('source health', 'envelope');
     const summary = value.summary;
     for (const key of ['total', ...statuses]) if (!count(summary[key])) invalid('summary counters');
-    for (const [source, entry] of Object.entries(value.sources)) {
+    const actual = new Map<SourceHealthStatus, number>(statuses.map(status => [status, 0]));
+    const sources = Object.entries(value.sources);
+    for (const [source, entry] of sources) {
         if (!/^[\w.-]+$/.test(source) || !obj(entry)) throw new ProtocolResponseError('source health', 'source entry');
         validateSourceHealthEntry(entry);
-
+        actual.set(entry.status, (actual.get(entry.status) ?? 0) + 1);
     }
+    // The native endpoint provides both representations in the same synchronous snapshot.
+    if (summary.total !== sources.length || statuses.some(status => summary[status] !== actual.get(status))) invalid('summary consistency');
     const p = value.probe;
     if (typeof p.enabled !== 'boolean' || typeof p.running !== 'boolean' || !number(p.intervalMs) ||
         !timestamp(p.nextRunAt) || !timestamp(p.lastRunAt) || !count(p.eligibleSources) ||
@@ -71,9 +75,10 @@ export function lyricsParameters(encodedTrack: string, options?: string | Lyrics
             if (value.trim()) params.set(key, value.trim());
         }
     }
-    if (request.type !== undefined) {
-        if (request.type !== 'lyrics' && request.type !== 'onlyCaptions' && request.type !== 'captions') throw new TypeError('Invalid lyrics request type');
-        params.set('type', request.type === 'captions' ? 'onlyCaptions' : request.type);
+    const type: unknown = request.type;
+    if (type !== undefined) {
+        if (type !== 'lyrics' && type !== 'onlyCaptions' && type !== 'captions') throw new TypeError('Invalid lyrics request type');
+        params.set('type', type === 'captions' ? 'onlyCaptions' : type);
     }
     return params;
 }

@@ -904,7 +904,10 @@ export class Rest {
 
     /** Monitoring may be disabled even when the diagnostic endpoint is available. */
     public async getSourceHealth(): Promise<SourceHealthResponse> {
-        return this.featureRequest<SourceHealthResponse>('source-health', {}, { headers: this.authHeaders }, validateSourceHealth);
+        return this.readNativeDiagnostic('source-health', {}, {}, value => {
+            validateSourceHealth(value);
+            return value;
+        }, undefined, true);
     }
 
     /** NodeLink-only feature. See https://github.com/PerformanC/NodeLink */
@@ -953,7 +956,7 @@ export class Rest {
     }
 
     private async readNativeDiagnostic<T>(operation: ExtensionOperation, params: ExtensionRouteParameters,
-        options: BackendInfoOptions, decode: (value: unknown) => T, body?: unknown): Promise<T> {
+        options: BackendInfoOptions, decode: (value: unknown) => T, body?: unknown, preserveHttpError = false): Promise<T> {
         const timeout = backendRestTimeout(options.timeoutMs);
         const route = this.extensionRoute(operation, params);
         this.node.assertFeature(route.feature);
@@ -976,7 +979,8 @@ export class Rest {
                     if (current()) backend?.recordFeature(route.feature,'unavailable');
                     throw new FeatureUnavailableError(route.feature,backend?.kind ?? 'unknown',error.statusCode);
                 }
-                throw new HttpError(error.statusCode);
+                // Source-health kept its original bounded HTTP error contract, including Retry-After.
+                throw preserveHttpError ? error : new HttpError(error.statusCode);
             }
             throw new Error('NodeLink diagnostic request failed');
         }

@@ -16,10 +16,12 @@ test('profiler projection preserves partial failures and strips sensitive diagno
  assert.throws(()=>readNodeLinkProfilerSnapshot({...snapshot,master:{success:true,memory:{rss:1}}},'all'),{code:'INVALID_PROTOCOL_RESPONSE'});
 });
 test('worker snapshots are detached and malformed metrics fail closed',()=>{
- const worker={id:1,stats:{players:2,cpu:{nodelinkLoad:0.5},memory:{used:1024,allocated:2048},eventLoopLagP95:4},health:true};
- assert.deepEqual(readNodeLinkWorkerSnapshots([worker]),[{id:1,health:true,players:2,eventLoopLagP95:4,cpuLoad:0.5,memoryUsed:1024,memoryAllocated:2048}]);
+ const worker={id:1,stats:{players:2,cpu:{nodelinkLoad:0.5},memory:{used:1024,allocated:2048},eventLoopLagP95:4,voiceConnections:1,frameStats:{sent:10,nulled:2,deficit:-1,expected:9,private:'hidden'}},health:true};
+ assert.deepEqual(readNodeLinkWorkerSnapshots([worker]),[{id:1,health:true,players:2,eventLoopLagP95:4,cpuLoad:0.5,memoryUsed:1024,memoryAllocated:2048,voiceConnections:1,frameStats:{sent:10,nulled:2,deficit:-1,expected:9}}]);
  assert.throws(()=>readNodeLinkWorkerSnapshots([worker,worker]),{code:'INVALID_PROTOCOL_RESPONSE'});
  assert.throws(()=>readNodeLinkWorkerSnapshots([{id:2,stats:{players:-1}}]),{code:'INVALID_PROTOCOL_RESPONSE'});
+ assert.throws(()=>readNodeLinkWorkerSnapshots([{id:2,stats:{frameStats:{sent:-1}}}]),{code:'INVALID_PROTOCOL_RESPONSE'});
+ assert.throws(()=>readNodeLinkWorkerSnapshots([{id:2,stats:{voiceConnections:1.5}}]),{code:'INVALID_PROTOCOL_RESPONSE'});
 });
 test('privileged status uses header authentication, no redirect, and explicit loopback opt-in',async t=>{
  const {node}=createPlayer(t),calls=[];

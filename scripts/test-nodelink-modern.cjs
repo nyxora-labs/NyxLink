@@ -339,6 +339,16 @@ let seekMetadataProbe = { status: 'not-run' };
           await assert.rejects(node.rest.addMixLayer(mixerGuild,{track:{encoded},volume:0.5}),{statusCode:500});
           assert.deepEqual(await node.rest.getMixLayers(mixerGuild),{mixes:[]});
           checks.push('official 3.10 ducking PATCH and mixer empty/missing/inactive-player contracts (no active mixing)');
+          assert.deepEqual(await node.rest.getNodeLinkWorkerSnapshots(),[]);
+          assert.deepEqual(await node.rest.getWorkers(),{loadType:'workers',data:[]});
+          const connection=await node.rest.getNodeLinkConnectionSnapshot();
+          assert.ok(['disabled','unknown','good','average','bad','disconnected'].includes(connection.status));
+          const metrics=await node.rest.getNodeLinkMetrics({allowLoopbackHttp:true});
+          assert.match(metrics,/^# HELP nodelink_/m);
+          await assert.rejects(node.rest.getNodeLinkMetrics({allowLoopbackHttp:true,authorization:{type:'bearer',token:'invalid-fixture-metrics-credential'}}),{statusCode:401});
+          assert.equal(node.backend.featureStatus('metrics'),'available');
+          assert.equal(node.circuit.state,'closed');
+          checks.push('official 3.10 empty noncluster workers, connection projection and authenticated Prometheus metrics (invalid auth rejected)');
         }
       } finally {
         try {
@@ -347,7 +357,7 @@ let seekMetadataProbe = { status: 'not-run' };
           }
         } finally {await manager.shutdown();}
       }
-    },{streaming:true,mix:true,hls:process.env.NYXLINK_NODELINK_PROFILE==='release'});
+    },{streaming:true,mix:true,hls:process.env.NYXLINK_NODELINK_PROFILE==='release',metrics:process.env.NYXLINK_NODELINK_PROFILE==='release'});
   } catch(error) {failure=error instanceof Error?error.message:String(error);}
   const report={scope:'modern NodeLink isolated API; no Discord audio',version,image,checks,seekEvidence,seekWireProbes,seekMetadataProbe,passed:!failure,...(failure?{error:failure}:{})};
   await fs.mkdir('.runtime/extensions',{recursive:true});

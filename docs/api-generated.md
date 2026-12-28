@@ -3078,7 +3078,7 @@ export interface LyricsKtTrack {
 export type LyricsRequestOptions = {
     lang?: string;
     source?: string;
-    type?: 'lyrics' | 'onlyCaptions' | 'captions';
+    type?: 'lyrics' | 'onlyCaptions';
 };
 ```
 
@@ -4240,6 +4240,13 @@ export interface NodeLinkWorkerSnapshot {
     eventLoopLagP95?: number;
     eventLoopLagP99?: number;
     stuckRecoveries?: number;
+    voiceConnections?: number;
+    frameStats?: {
+        sent?: number;
+        nulled?: number;
+        deficit?: number;
+        expected?: number;
+    };
 }
 ```
 
