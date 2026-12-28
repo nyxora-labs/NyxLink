@@ -444,3 +444,8 @@ const routePlannerState: Promise<import('../../dist').RoutePlannerSnapshot> = no
 const oneRoutePlannerAddress: Promise<void> = node.rest.freeRoutePlannerAddress('192.0.2.1');
 const allRoutePlannerAddresses: Promise<void> = node.rest.freeAllRoutePlannerAddresses({timeoutMs:1000});
 void [routePlannerState,oneRoutePlannerAddress,allRoutePlannerAddresses];
+
+const backendSinglePlayer: Promise<import('../../dist').BackendPlayerSnapshot> = node.rest.getPlayerSnapshot(player.guildId);
+const backendPlayers: Promise<import('../../dist').BackendPlayerSnapshot[]> = node.rest.getPlayerSnapshots();
+const partialSession: Promise<import('../../dist').SessionUpdateResponse> = node.rest.patchSession({resuming:true});
+void [backendSinglePlayer,backendPlayers,partialSession];

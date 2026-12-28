@@ -699,6 +699,46 @@ export type BackendInventoryEntry = {
 export type BackendKind = 'lavalink' | 'nodelink';
 ```
 
+## BackendPlayerSnapshot
+
+[Source declaration](../src/backends/BackendPlayerSnapshot.ts)
+
+```ts
+export interface BackendPlayerSnapshot {
+    backend: BackendKind;
+    guildId: string;
+    track: BackendPlayerTrackSnapshot | null;
+    volume: number;
+    paused: boolean;
+    state: {
+        time: number;
+        position: number;
+        connected: boolean;
+        ping: number;
+    };
+    voiceChannelId?: string | null;
+    filters?: Partial<IFilters>;
+    loudnessNormalizer?: boolean;
+}
+```
+
+## BackendPlayerTrackSnapshot
+
+[Source declaration](../src/backends/BackendPlayerSnapshot.ts)
+
+```ts
+export interface BackendPlayerTrackSnapshot {
+    identifier: string;
+    sourceName: string;
+    title: string;
+    author: string;
+    length: number;
+    position: number;
+    isSeekable: boolean;
+    isStream: boolean;
+}
+```
+
 ## BackendPlugin
 
 [Source declaration](../src/backends/BackendAdapter.ts)
@@ -5553,6 +5593,9 @@ export declare class Rest {
     clearSponsorBlock(guildId: string): Promise<void>;
     getPlayers(): Promise<IRESTGetPlayers[] | null>;
     getPlayer(guildId: string): Promise<IRESTGetPlayers | null>;
+    getPlayerSnapshot(guildId: string, options?: BackendInfoOptions): Promise<BackendPlayerSnapshot>;
+    getPlayerSnapshots(options?: BackendInfoOptions): Promise<BackendPlayerSnapshot[]>;
+    patchSession(patch: SessionPatchOptions, options?: BackendInfoOptions): Promise<SessionUpdateResponse>;
     getPlayerTelemetry(guildId: string): Promise<NodeLinkPlayerTelemetry | undefined>;
     updatePlayer(guildId: string, data: PlayerUpdatePayload, noReplace?: boolean): Promise<PlayerUpdateAcknowledgement | null>;
     updatePlayer(guildId: string, data: NodeLinkExtendedPlayerUpdate, noReplace?: boolean): Promise<PlayerUpdateAcknowledgement | null>;
@@ -5732,6 +5775,17 @@ export declare class SearchResult {
     get isSearch(): boolean;
     get isEmpty(): boolean;
     get isError(): boolean;
+}
+```
+
+## SessionPatchOptions
+
+[Source declaration](../src/backends/ReleasedApiContracts.ts)
+
+```ts
+export interface SessionPatchOptions {
+    resuming?: boolean;
+    timeout?: number;
 }
 ```
 

@@ -184,3 +184,6 @@ export type { NodeLinkJsonValue, NodeLinkMeaningResult } from './src/backends/Ba
 export type { NodeLinkOAuthTokens } from './src/backends/BackendRestContracts';
 
 export type { RoutePlannerSnapshot, LavalinkRoutePlannerSnapshot, NodeLinkRoutePlannerSnapshot } from './src/backends/RoutePlannerContracts';
+
+export type { SessionPatchOptions } from './src/backends/ReleasedApiContracts';
+export type { BackendPlayerSnapshot, BackendPlayerTrackSnapshot } from './src/backends/BackendPlayerSnapshot';

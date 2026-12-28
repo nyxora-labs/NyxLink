@@ -55,3 +55,26 @@ export function normalizeBackendStats(kind: BackendKind | undefined, stats: INod
         typeof stats.cpu.nodelinkLoad !== 'number' || !Number.isFinite(stats.cpu.nodelinkLoad)) return stats;
     return { ...stats, cpu: { ...stats.cpu, lavalinkLoad: stats.cpu.nodelinkLoad } };
 }
+
+/** Both pinned backends accept omitting either session field. The strict native API
+ * does not round or synthesize timeouts; keep the legacy helper's rounding policy separate.
+ */
+export interface SessionPatchOptions {
+    resuming?: boolean;
+    timeout?: number;
+}
+
+export function preparePartialSessionPatch(kind: BackendKind, patch: SessionPatchOptions): SessionPatchOptions {
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch) ||
+        Object.keys(patch).some(key => key !== 'resuming' && key !== 'timeout') ||
+        (patch.resuming !== undefined && typeof patch.resuming !== 'boolean') ||
+        (patch.timeout !== undefined && (typeof patch.timeout !== 'number' || !Number.isFinite(patch.timeout) || patch.timeout < 0))) {
+        throw new TypeError('Invalid partial session patch');
+    }
+    if (kind === 'lavalink' && patch.timeout !== undefined && (!Number.isSafeInteger(patch.timeout) || patch.timeout <= 0)) {
+        throw new RangeError('Lavalink requires a positive whole-second session timeout');
+    }
+    return { ...(patch.resuming === undefined ? {} : { resuming: patch.resuming }),
+        ...(patch.timeout === undefined ? {} : { timeout: patch.timeout }) };
+}
+

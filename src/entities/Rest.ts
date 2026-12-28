@@ -1,3 +1,4 @@
+import { readBackendPlayerSnapshot, type BackendPlayerSnapshot } from '../backends/BackendPlayerSnapshot';
 import { readRoutePlannerSnapshot, routePlannerAddress, type RoutePlannerSnapshot } from '../backends/RoutePlannerContracts';
 import { readNodeLinkOAuthTokens, type NodeLinkOAuthTokens, nodeLinkMediaQuery, readNodeLinkMeaningResult, readNodeLinkChapters, type NodeLinkMeaningResult, readNodeLinkConnectionSnapshot, nodeLinkEncodeInput, readNodeLinkEncodedTrack, readNodeLinkEncodedTracks, type NodeLinkConnectionSnapshot, type NodeLinkTrackEncodeInput, nodeLinkMetricsHeader, type NodeLinkMetricsOptions, backendRestTimeout, readBackendInfoSnapshot, nodeLinkTrackStreamParameters, readNodeLinkTrackStreamInfo, type BackendInfoSnapshot, type BackendInfoOptions, type NodeLinkTrackStreamOptions, type NodeLinkTrackStreamInfo } from '../backends/BackendRestContracts';
 import { javaTimedLyricsSearchPath, lyricsKtVideoPath, lyricsKtSearchPath, lyricsKtTimeout, readLyricsKtResult, readLyricsKtSearch, type LyricsKtOptions, type LyricsKtResult, type LyricsKtSearchTrack } from '../backends/LyricsKtContracts';
@@ -32,7 +33,7 @@ import type { Player } from "./Player";
 import { IRESTLoadTracks, IRESTGetLyrics, IRESTGetPlayers, ITrack, INodeStats, IRoutePlannerStatus } from "../typings/Interfaces";
 import { playbackGuard } from '../players/PlaybackGuard';
 import { observeGuildAdmission } from '../backends/NodeLinkAdmission';
-import { prepareSessionPatch, validateLoadStreamRange, normalizeBackendStats } from '../backends/ReleasedApiContracts';
+import { prepareSessionPatch, preparePartialSessionPatch, type SessionPatchOptions, validateLoadStreamRange, normalizeBackendStats } from '../backends/ReleasedApiContracts';
 import { validateNodeLinkStreamResponse } from '../backends/NodeLinkStreamResponse';
 import { assertClientPcmSeekPosition, createClientPcmSeekStream } from '../backends/ClientPCMSeek';
 import { mixCreateBody, requireMixId, requireMixVolume, validateMixCreated, validateMixLayers, type MixLayerCreated, type MixLayersResponse } from '../backends/NodeLinkMixContracts';
@@ -376,11 +377,28 @@ export class Rest {
         await this.featureRequest('sponsorblock:clear', { guildId }, { headers: this.authHeaders });
     }
 
+    private sessionReadContext(operation: string): { session: string; current: () => void } {
+        const node = this.node, session = node.sessionId, socket = node.socket, backend = node.backend;
+        const registered = node.manager.nodes.nodes.get(node.identifier);
+        // Validate session path immediately, including for legacy reads.
+        sessionPath(session);
+        const current = () => {
+            if (node.destroyed || node.manager.destroyed || node.sessionId !== session || node.socket !== socket ||
+                node.backend !== backend || node.manager.nodes.nodes.get(node.identifier) !== registered) {
+                throw new PlayerOperationCancelledError(operation);
+            }
+        };
+        current();
+        return { session: session!, current };
+    }
+
     public async getPlayers(): Promise<IRESTGetPlayers[] | null> {
-        const res = await this.request<unknown>(`${this.url}${sessionPath(this.node.sessionId)}/players`, {
+        const context = this.sessionReadContext('getPlayers');
+        const res = await this.request<unknown>(`${this.url}${sessionPath(context.session)}/players`, {
             method: "GET",
             headers: this.authHeaders
         });
+        context.current();
         if (res === undefined || res === null) return null;
         if (!Array.isArray(res)) throw new ProtocolResponseError('get players', 'player array');
         const players: IRESTGetPlayers[] = [];
@@ -392,13 +410,76 @@ export class Rest {
     }
 
     public async getPlayer(guildId: string): Promise<IRESTGetPlayers | null> {
-        const res = await this.request<unknown>(`${this.url}${playerPath(this.node.sessionId, guildId)}`, {
+        const context = this.sessionReadContext('getPlayer');
+        const res = await this.request<unknown>(`${this.url}${playerPath(context.session, guildId)}`, {
             method: "GET",
             headers: this.authHeaders
         });
+        context.current();
         if (res === undefined || res === null) return null;
         validatePlayerRead(res, guildId);
         return res;
+    }
+
+    /** Strict observation of one remote player without exposing voice credentials. */
+    public async getPlayerSnapshot(guildId: string, options: BackendInfoOptions = {}): Promise<BackendPlayerSnapshot> {
+        requireGuildId(guildId);
+        const backend = this.node.backend?.kind;
+        if (!backend) throw new FeatureUnavailableError('player:snapshot', 'unknown');
+        const context = this.sessionReadContext('getPlayerSnapshot');
+        const raw = await this.strictSessionRequest('GET', guildId, options);
+        context.current();
+        return readBackendPlayerSnapshot(backend, raw, guildId);
+    }
+
+    /** Strict, detached observations; duplicate guild identities are not ambiguous snapshots. */
+    public async getPlayerSnapshots(options: BackendInfoOptions = {}): Promise<BackendPlayerSnapshot[]> {
+        const backend = this.node.backend?.kind;
+        if (!backend) throw new FeatureUnavailableError('player:snapshot', 'unknown');
+        const context = this.sessionReadContext('getPlayerSnapshots');
+        const raw = await this.strictSessionRequest('GET', undefined, options);
+        context.current();
+        if (!Array.isArray(raw)) throw new ProtocolResponseError('player snapshots', 'player array');
+        const seen = new Set<string>();
+        return raw.map(row => {
+            const snapshot = readBackendPlayerSnapshot(backend, row);
+            if (seen.has(snapshot.guildId)) throw new ProtocolResponseError('player snapshots', 'duplicate guild identity');
+            seen.add(snapshot.guildId);
+            return snapshot;
+        });
+    }
+
+    /** Update only supplied fields. Empty patches read the native session configuration. */
+    public async patchSession(patch: SessionPatchOptions, options: BackendInfoOptions = {}): Promise<SessionUpdateResponse> {
+        const backend = this.node.backend?.kind;
+        if (!backend) throw new FeatureUnavailableError('session:patch', 'unknown');
+        const body = preparePartialSessionPatch(backend, patch);
+        const context = this.sessionReadContext('patchSession');
+        const raw = await this.strictSessionRequest('PATCH', undefined, options, body);
+        context.current();
+        validateSessionResponse(raw);
+        if (backend === 'lavalink' && !Number.isSafeInteger(raw.timeout)) throw new ProtocolResponseError('patch session', 'timeout');
+        if (body.resuming !== undefined && raw.resuming !== body.resuming ||
+            body.timeout !== undefined && raw.timeout !== body.timeout) throw new ProtocolResponseError('patch session', 'configuration acknowledgement');
+        return { resuming: raw.resuming, timeout: raw.timeout };
+    }
+
+    private async strictSessionRequest(method: 'GET' | 'PATCH', guildId: string | undefined, options: BackendInfoOptions,
+        body?: SessionPatchOptions): Promise<unknown> {
+        const context = this.sessionReadContext('session REST');
+        const path = method === 'PATCH' ? sessionPath(context.session) :
+            guildId === undefined ? sessionPath(context.session) + '/players' : playerPath(context.session, guildId);
+        const timeout = backendRestTimeout(options.timeoutMs);
+        options.signal?.throwIfAborted();
+        const response = await this.request<unknown>(this.url + path, {
+            method, headers: body === undefined ? this.authHeaders : this.jsonHeaders,
+            ...(body === undefined ? {} : { body }), signal: options.signal,
+            returnHeaders: true, includeStatusCode: true, throwOnError: true, allowedOrigins: [new URL(this.url).origin]
+        }, timeout, 0, 1000, 0);
+        options.signal?.throwIfAborted();
+        context.current();
+        if (!response || response.statusCode !== 200) throw new ProtocolResponseError('session REST', 'HTTP 200 acknowledgement');
+        return response.data;
     }
 
     /** Read optional native audio snapshots through the existing v4 player GET, not a new route. */
@@ -696,11 +777,13 @@ export class Rest {
     }
 
     public async updateSession(resuming: boolean, timeout: number): Promise<SessionUpdateResponse | null> {
-        const res = await this.request<unknown>(`${this.url}${sessionPath(this.node.sessionId)}`, {
+        const context = this.sessionReadContext('updateSession');
+        const res = await this.request<unknown>(`${this.url}${sessionPath(context.session)}`, {
             method: "PATCH",
             headers: this.jsonHeaders,
             body: prepareSessionPatch(this.node.backend?.kind, this.node.backend?.version, resuming, timeout)
-        });
+        }, undefined, 0);
+        context.current();
         if (res === undefined || res === null) return null;
         validateSessionResponse(res);
         return res;
@@ -1749,3 +1832,4 @@ export class Rest {
         });
     }
 }
+
