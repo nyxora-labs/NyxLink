@@ -1342,6 +1342,7 @@ export class Node {
     player.set("lastKnownPosition", null);
     
     if (player.current && !restoring) {
+        player.set("lastState", undefined);
         player.current.position = 0;
     }
     
@@ -1706,6 +1707,12 @@ export class Node {
     if (typeof payload.position !== "number" || !Number.isFinite(payload.position) || payload.position < 0) return;
     if (player.current) {
       player.current.position = payload.position;
+      player.set("lastKnownPosition", null);
+      player.set("lastState", undefined);
+      player.lastPosition = payload.position;
+      player.lastPositionTime = Date.now();
+      player.stuckDetectionCount = 0;
+      player.updateActivity();
       player.updateData("current.position", payload.position);
     }
     this.manager.emit("playerSeek", player, payload.position, payload);

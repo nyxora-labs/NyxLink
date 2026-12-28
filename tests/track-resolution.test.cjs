@@ -431,3 +431,83 @@ test('metadata fallback respects the ytmusic disabled-source alias', async () =>
   const node = metadataNode(async () => {throw new Error('disabled source must not be queried');},['ytmusic']);
   assert.equal(await resolveMetadata(seed,node,{sources:['youtubemusic']}),undefined);
 });
+
+test('acknowledged backward seek persists the new position and invalidates stale recovery telemetry', async t => {
+  const { manager, player, node, requests } = createPlayer(t);
+  player.current = createTrack('seek-backwards');
+  player.current.position = 90000;
+  player.playing = true;
+  node.resumed = true;
+  player.set('lastKnownPosition', 95000);
+  player.set('lastState', {position:90000,connected:true,time:100,ping:10});
+  await player.seek(15000);
+  assert.equal(player.current.position, 15000);
+  assert.equal(player.get('lastKnownPosition'), null);
+  assert.equal(player.get('lastState'), undefined);
+  assert.equal(player.lastPosition, 15000);
+  // Memory adapter writes are serialized; wait behind the position write.
+  await player.updateData('playing', true);
+  assert.equal(await manager.database.get('players.' + player.guildId + '.current.position'),15000);
+  player.connect = async () => player;
+  assert.equal(await player.restart(), true);
+  assert.equal(requests.findLast(r => r.payload.track?.encoded)?.payload.position,15000);
+});
+
+test('restart uses the latest track position rather than the highest historical position', async t => {
+  const { player, requests } = createPlayer(t);
+  player.current = createTrack('stale-recovery-checkpoint');
+  player.current.position = 12000;
+  player.playing = true;
+  player.set('lastKnownPosition', 90000);
+  player.set('lastState', {position:85000,connected:false,time:100,ping:10});
+  player.connect = async () => player;
+  assert.equal(await player.restart(),true);
+  assert.equal(requests.findLast(r => r.payload.track?.encoded)?.payload.position,12000);
+});
+
+test('a native seek event to zero invalidates an earlier connected position', async t => {
+  const { player, node, requests } = createPlayer(t);
+  player.current = createTrack('native-zero-seek');
+  player.current.position = 90000;
+  player.playing = true;
+  node.resumed = true;
+  player.set('lastKnownPosition', 90000);
+  player.set('lastState', {position:90000,connected:true,time:100,ping:10});
+  node.handleEvent(player,{op:'event',type:'SeekEvent',position:0,guildId:player.guildId});
+  assert.equal(player.current.position,0);
+  assert.equal(player.get('lastState'),undefined);
+  assert.equal(player.get('lastKnownPosition'),null);
+  player.connect = async () => player;
+  assert.equal(await player.restart(),true);
+  const restore = requests.findLast(r => r.payload.track?.encoded);
+  assert.ok(restore, 'must restore the track instead of trusting old telemetry');
+  assert.equal(restore.payload.position ?? 0,0);
+});
+
+test('a seek acknowledgement from a replaced node session cannot update the current track', async t => {
+  const { player, node } = createPlayer(t);
+  player.current = createTrack('seek-session-replacement');
+  player.current.position = 90000;
+  const entered = deferred(), pending = deferred();
+  node.rest.updatePlayer = async () => {entered.resolve();return pending.promise;};
+  const seeking = player.seek(1000);
+  await entered.promise;
+  node.sessionId = 'new-session';
+  pending.resolve({guildId:player.guildId});
+  await seeking;
+  assert.equal(player.current.position,90000);
+});
+
+test('a rejected seek does not invalidate the previous recovery checkpoint', async t => {
+  const { player, node } = createPlayer(t);
+  player.current = createTrack('seek-rejected');
+  player.current.position = 90000;
+  const state = {position:90000,connected:true,time:100,ping:10};
+  player.set('lastState',state);
+  player.set('lastKnownPosition',90000);
+  node.rest.updatePlayer = async () => {throw new Error('fixture seek rejected');};
+  await assert.rejects(player.seek(0),/fixture seek rejected/);
+  assert.equal(player.current.position,90000);
+  assert.equal(player.get('lastState'),state);
+  assert.equal(player.get('lastKnownPosition'),90000);
+});

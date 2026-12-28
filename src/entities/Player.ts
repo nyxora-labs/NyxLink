@@ -1150,12 +1150,26 @@ export class Player {
             (!afterPendingPlay && track !== null && this.current !== track)) return this;
 
         const activeTrack = this.current;
+        const node = this.node, session = node.sessionId, socket = node.socket;
+        const active = () => guard.isCurrent(ticket) && !this.destroyed &&
+            this.node === node && node.sessionId === session && node.socket === socket &&
+            this.current === activeTrack;
         this.manager.emit("debug", `NyxLink > Player#seek -> Seeking to position ${position}ms for guild ${this.guildId}`);
         this.manager.emit("playerTriggeredSeek", this, position);
+        if (!active()) return this;
         await this.sendPlayerUpdate({ position });
-        // A subsequent playback intent may have superseded this seek while HTTP was in flight.
-        if (guard.isCurrent(ticket) && !this.destroyed && this.current === activeTrack && activeTrack) {
+        // An HTTP acknowledgement is not proof of audible seeking. Preserve the
+        // acknowledged intent only for the same playback and node session.
+        if (active() && activeTrack) {
             activeTrack.position = position;
+            this.set("lastKnownPosition", null);
+            this.set("lastState", undefined);
+            this.lastPosition = position;
+            this.lastPositionTime = Date.now();
+            this.stuckDetectionCount = 0;
+            this.updateActivity();
+            // The same background persistence path as WebSocket position updates.
+            void this.updateData("current.position", position);
         }
         this.manager.emit("debug", `NyxLink > Player#seek >> Sent seek request to node ${this.node.identifier}`);
 
@@ -1359,8 +1373,16 @@ export class Player {
             const lastState = this.get<{ position: number; connected: boolean }>("lastState");
 
             const currentLavalinkPos = lastState?.position ?? 0;
-            const isResumedSync = this.node.resumed && this.playing && currentLavalinkPos > 0;
-            const isAlreadySync = !options[migrationRestart] && (isResumedSync || (lastState?.connected && Math.abs(currentLavalinkPos - (this.current.position ?? 0)) < 2000));
+            const observed = this.current.position ?? this.current.getInfo().position;
+            const validPosition = (value: unknown): value is number =>
+                typeof value === 'number' && Number.isFinite(value) && value >= 0;
+            // A smaller position (including zero) can be a newer seek, not a regression.
+            const resumePosition = validPosition(observed) ? observed :
+                options[migrationRestart] ? 0 :
+                validPosition(lastKnownPosition) ? lastKnownPosition :
+                validPosition(currentLavalinkPos) ? currentLavalinkPos : 0;
+            const isAlreadySync = !options[migrationRestart] && lastState?.connected === true &&
+                validPosition(currentLavalinkPos) && Math.abs(currentLavalinkPos - resumePosition) < 2000;
 
             if (isAlreadySync && this.playing) {
                 this.manager.emit("debug", `NyxLink > Player#restart >> Player already in sync for guild ${this.guildId}, skipping track restoration. (Resumed: ${this.node.resumed}, Sync: ${isAlreadySync})`);
@@ -1369,14 +1391,7 @@ export class Player {
                 return active();
             }
 
-            // A migration must use the captured source position, not stale telemetry
-            // belonging to an older track or a seek before the transfer.
-            const observed = this.current.position ?? 0;
-            const resumePosition = options[migrationRestart] ? observed : Math.max(
-                Number.isFinite(lastKnownPosition) ? lastKnownPosition! : 0,
-                Number.isFinite(currentLavalinkPos) ? currentLavalinkPos : 0,
-                observed
-            );
+            // A migration also uses the captured track position, not stale telemetry.
 
             this.manager.emit("debug", `NyxLink > Player#restart -> Restoring current track "${this.current.title}" for guild ${this.guildId} at ${resumePosition}ms. AlreadySync: ${isAlreadySync}`);
 
