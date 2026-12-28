@@ -1,4 +1,5 @@
-import type { IFilters, IFadingOptions } from '../typings/Interfaces';
+import type { IFilters, IFadingOptions, NodeLinkFilterPayload } from '../typings/Interfaces';
+import { validateFilterTransitions } from './NodeLinkFilterTransitions';
 import { FeatureUnavailableError } from '../errors/FeatureUnavailableError';
 import type { BackendKind } from './BackendAdapter';
 import { normalizeCrossfade, type CrossfadeOptions } from './NodeLinkContracts';
@@ -27,7 +28,8 @@ export interface CommonPlayerUpdate {
     filters?: IFilters;
     voice?: PlayerVoiceUpdate;
 }
-export interface NodeLinkPlayerUpdate extends CommonPlayerUpdate {
+export interface NodeLinkPlayerUpdate extends Omit<CommonPlayerUpdate, 'filters'> {
+    filters?: NodeLinkFilterPayload;
     track?: PlayerTrackUpdate & { audioTrackId?: string; language?: string | null };
     nextTrack?: { encoded: string; userData?: Record<string, unknown>; audioTrackId?: string | null; language?: string | null } | null;
     fading?: IFadingOptions;
@@ -69,6 +71,7 @@ export function preparePlayerUpdate(
         if (track?.audioTrackId !== undefined && track.audioTrackId !== null && typeof track.audioTrackId !== 'string') throw new TypeError('Invalid audio track ID');
         if (track?.language !== undefined && track.language !== null && typeof track.language !== 'string') throw new TypeError('Invalid track language');
     }
+    validateFilterTransitions(payload.filters, backend, unavailable);
     const result = { ...payload };
     if (payload.crossfade !== undefined) result.crossfade = normalizeCrossfade(payload.crossfade);
     if (payload.voice) {

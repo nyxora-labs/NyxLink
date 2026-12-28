@@ -633,6 +633,19 @@ export interface IFilters {
     pluginFilters?: Record<string, any>;
 }
 
+export type NodeLinkAnimatedFilter = 'equalizer' | 'karaoke' | 'timescale' | 'tremolo' | 'vibrato' | 'rotation' | 'distortion' | 'channelMix' | 'lowPass' | 'echo' | 'chorus' | 'compressor' | 'highpass' | 'phaser' | 'spatial' | 'reverb' | 'flanger' | 'phonograph' | 'tesseract';
+
+export interface NodeLinkFilterTransition {
+    durationMs: number;
+    curve?: 'linear' | 'exponential' | 'sinusoidal';
+}
+
+export type NodeLinkFilterTransitions = Partial<Record<NodeLinkAnimatedFilter, NodeLinkFilterTransition>>;
+
+export type NodeLinkFilterPayload = Omit<IFilters, NodeLinkAnimatedFilter> & {
+    [K in NodeLinkAnimatedFilter]?: K extends 'equalizer' ? IEqualizerBand[] | { bands: IEqualizerBand[]; transition?: NodeLinkFilterTransition } : NonNullable<IFilters[K]> & { transition?: NodeLinkFilterTransition };
+};
+
 export type FadingCurve = "linear" | "exponential" | "logarithmic" | "s-curve";
 
 export interface IFadingSection {

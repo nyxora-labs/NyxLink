@@ -96,3 +96,12 @@ Catch rejected async commands and inspect typed `code`/status where present. Fea
 ## Versions
 
 See the [changelog](../CHANGELOG.md) and [GitHub releases](https://github.com/SebasLoadJs/NyxLink/releases). The development branch may contain changes not yet published to npm. Backend protocol acknowledgement does not certify audible Discord playback.
+
+### NodeLink filter animation
+
+```ts
+player.filters.setTimescale({ speed: 1.15 });
+await player.filters.apply({ transitions: { timescale: { durationMs: 500, curve: 'sinusoidal' } } });
+```
+
+Native transitions accept `linear`, `exponential` and `sinusoidal` curves and nonnegative integer milliseconds (zero requests an instant change). Only already configured filters can be targeted. An explicit transition requires NodeLink and is rejected on unsupported nodes. NyxLink does not store the transition instruction in its recovery settings; server-side defaults and retained settings may still control later transitions. Audible animation is backend-dependent.

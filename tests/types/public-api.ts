@@ -421,3 +421,12 @@ manager.on('trackStart', (_player, _track, metadata) => {
   const invalid: string = metadata?.playingQuality;
   void invalid;
 });
+
+const animatedFilters: import('../../dist').NodeLinkFilterPayload = {equalizer:{bands:[{band:0,gain:0.25}],transition:{durationMs:100,curve:'linear'}}};
+const filterUpdate: import('../../dist').PlayerUpdatePayload = {filters:animatedFilters};
+const transitionOptions: import('../../dist').NodeLinkFilterTransitions = {reverb:{durationMs:250,curve:'sinusoidal'}};
+const ordinaryFilterUpdate: import('../../dist').CommonPlayerUpdate = {filters:{equalizer:[{band:1,gain:0.1}]}};
+void [filterUpdate,transitionOptions,ordinaryFilterUpdate];
+// @ts-expect-error Native animation supports only the three documented curves.
+const invalidTransition: import('../../dist').NodeLinkFilterTransition = {durationMs:100,curve:'bounce'};
+void invalidTransition;

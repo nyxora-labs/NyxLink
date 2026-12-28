@@ -1315,6 +1315,7 @@ export declare class Filters implements IFilters {
     }): IFilters;
     apply(options?: {
         compatibleOnly?: boolean;
+        transitions?: NodeLinkFilterTransitions;
     }): Promise<Player>;
 }
 ```
@@ -3534,6 +3535,14 @@ export interface NodeLinkAdminOptions {
 }
 ```
 
+## NodeLinkAnimatedFilter
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export type NodeLinkAnimatedFilter = 'equalizer' | 'karaoke' | 'timescale' | 'tremolo' | 'vibrato' | 'rotation' | 'distortion' | 'channelMix' | 'lowPass' | 'echo' | 'chorus' | 'compressor' | 'highpass' | 'phaser' | 'spatial' | 'reverb' | 'flanger' | 'phonograph' | 'tesseract';
+```
+
 ## NodeLinkAudioProcessingSnapshot
 
 [Source declaration](../src/backends/NodeLinkPlayerTelemetry.ts)
@@ -3648,6 +3657,40 @@ export interface NodeLinkEternalBoxMetadata {
     }) | null;
     links?: Partial<Record<'jukeboxPage' | 'analysisUrl' | 'streamUrl' | 'ogAudioSource' | 'spotifyUrl', string | null>>;
 }
+```
+
+## NodeLinkFilterPayload
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export type NodeLinkFilterPayload = Omit<IFilters, NodeLinkAnimatedFilter> & {
+    [K in NodeLinkAnimatedFilter]?: K extends 'equalizer' ? IEqualizerBand[] | {
+        bands: IEqualizerBand[];
+        transition?: NodeLinkFilterTransition;
+    } : NonNullable<IFilters[K]> & {
+        transition?: NodeLinkFilterTransition;
+    };
+};
+```
+
+## NodeLinkFilterTransition
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export interface NodeLinkFilterTransition {
+    durationMs: number;
+    curve?: 'linear' | 'exponential' | 'sinusoidal';
+}
+```
+
+## NodeLinkFilterTransitions
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export type NodeLinkFilterTransitions = Partial<Record<NodeLinkAnimatedFilter, NodeLinkFilterTransition>>;
 ```
 
 ## NodeLinkHlsManifest
@@ -4080,7 +4123,8 @@ export interface NodeLinkPlayerTelemetry {
 [Source declaration](../src/backends/ProtocolContracts.ts)
 
 ```ts
-export interface NodeLinkPlayerUpdate extends CommonPlayerUpdate {
+export interface NodeLinkPlayerUpdate extends Omit<CommonPlayerUpdate, 'filters'> {
+    filters?: NodeLinkFilterPayload;
     track?: PlayerTrackUpdate & {
         audioTrackId?: string;
         language?: string | null;

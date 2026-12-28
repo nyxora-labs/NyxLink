@@ -1,8 +1,9 @@
+import { animateFilterPayload, rejectStoredFilterTransitions } from "../backends/NodeLinkFilterTransitions";
 import { normalizeLavaDSPX, supportsLavaDSPX, suspendLavaDSPX, type LavaDSPXKey, type LavaDSPXFilters } from '../backends/LavaDSPXContracts';
 import { FeatureUnavailableError } from '../errors/FeatureUnavailableError';
 import { canSendNativeAudio, suspendNativeFilters } from '../players/AdvancedAudioRecovery';
 import { Player } from "./Player";
-import { IFilters, IEqualizerBand, IKaraoke, ITimescale, ITremolo, IVibrato, IRotation, IDistortion, IChannelMix, ILowPass, IEcho, IChorus, ICompressor, IHighPass, IPhaser, ISpatial, IReverb, IFlanger, IPhonograph, ITesseract } from "../typings/Interfaces";
+import { IFilters, IEqualizerBand, IKaraoke, ITimescale, ITremolo, IVibrato, IRotation, IDistortion, IChannelMix, ILowPass, IEcho, IChorus, ICompressor, IHighPass, IPhaser, ISpatial, IReverb, IFlanger, IPhonograph, ITesseract, NodeLinkFilterTransitions } from "../typings/Interfaces";
 import { nodeLinkOnlyError, validate } from "../Util";
 
 export class Filters implements IFilters {
@@ -516,6 +517,8 @@ export class Filters implements IFilters {
         };
         for (const key of Object.keys(directFilters) as (keyof IFilters)[]) assign(key);
 
+        // Transition commands are request metadata, not saved filter preferences.
+        rejectStoredFilterTransitions(payload);
         // Validate the effective payload, including fields originating from presets.
         const suspended = suspendNativeFilters(payload, this.player.node);
         if (payload.pluginFilters) {
@@ -557,8 +560,12 @@ export class Filters implements IFilters {
         return [...unique.values()].sort((a, b) => a.band - b.band);
     }
 
-    public async apply(options: { compatibleOnly?: boolean } = {}): Promise<Player> {
-        const payload = this.toPayload(options);
+    public async apply(options: { compatibleOnly?: boolean; transitions?: NodeLinkFilterTransitions } = {}): Promise<Player> {
+        const settings = this.toPayload(options);
+        const node = this.player.node;
+        const backend = node.backend?.kind ?? (node.isNodeLink ? 'nodelink' : 'unknown');
+        const payload = options.transitions === undefined ? settings : animateFilterPayload(settings, options.transitions, backend,
+            feature => node.backend?.featureStatus(feature) === 'unavailable');
 
         this.player.manager.emit("debug", "NyxLink > Filters > Applying filters");
         const updatedPlayer = await this.player.updatePlayer({ filters: payload });
