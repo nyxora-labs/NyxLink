@@ -122,3 +122,10 @@ test('automatic preload leaves disabled sources in the queue without reserving t
  assert.deepEqual(player.queue.tracks,[next]);
  assert.equal(requests.some(r=>r.payload.nextTrack?.encoded===next.encoded),false);
 });
+
+test('automatic queue preload follows the supported audio-track preference',async t=>{
+ const {player,requests}=await setup(t);
+ player.setAudioTrackId('es.4');player.queue.add(createTrack('selected'));
+ player.setQueuePreload({enabled:true});await settle(player);
+ assert.equal(requests.findLast(x=>x.payload.nextTrack?.encoded==='encoded-selected').payload.nextTrack.audioTrackId,'es.4');
+});

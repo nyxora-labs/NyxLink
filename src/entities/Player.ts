@@ -66,7 +66,7 @@ export class Player {
     private optimisticVolumeRevision = 0;
     private fading?: IFadingOptions;
     private crossfade?: CrossfadeOptions;
-    private nextTrack?: { encoded: string; userData?: Record<string, any> };
+    private nextTrack?: NonNullable<PlayerUpdatePayload['nextTrack']>;
     private nextTrackContext?: { current: () => boolean };
     private preloadOptions?: QueuePreloadOptions;
     private queuePreload?: { track: Track; node: Node; session: string; socket: Node['socket']; backend: Node['backend'] };
@@ -839,12 +839,14 @@ export class Player {
     }
 
     /** NodeLink-only feature. See https://github.com/PerformanC/NodeLink */
-    public async setNextTrack(track: Track | string, userData?: Record<string, any>): Promise<this> {
+    public async setNextTrack(track: Track | string, userData?: Record<string, any>, audioTrackId?: string | null): Promise<this> {
         const encoded = this.resolveEncodedTrack(track);
         const guard = playbackGuard(this), ticket = guard.ticket, signal = guard.signal;
         return this.commands.enqueue(async () => {
             if (this.destroyed) throw new Error("Cannot update a destroyed player");
             this.assertNodeLinkFeature("nextTrack");
+            if (audioTrackId !== undefined) this.assertNodeLinkFeature("audioTrackId");
+            if (audioTrackId !== undefined && audioTrackId !== null && typeof audioTrackId !== "string") throw new TypeError("Invalid audio track ID");
             const context = this.captureAudioContext();
             const active = () => context.current() && guard.isCurrent(ticket);
             const assertActive = () => { if (!active()) throw new PlayerOperationCancelledError('nextTrack'); };
@@ -862,7 +864,9 @@ export class Player {
                 assertActive();
                 assertSourceAllowed(resolved);
             }
-            const nextTrack = { encoded: resolved?.encoded ?? encoded, userData: userData ?? resolved?.userData };
+            const selection = audioTrackId !== undefined ? audioTrackId : canSendNativeAudio(context.node, 'audioTrackId') ? this.audioTrackId : undefined;
+            const nextTrack = { encoded: resolved?.encoded ?? encoded, userData: userData ?? resolved?.userData,
+                ...(selection !== undefined ? { audioTrackId: selection } : {}) };
             await this.sendPlayerUpdate({ nextTrack });
             if (!active()) {
                 // If the PATCH was acknowledged before a newer intent won, clear
@@ -888,7 +892,7 @@ export class Player {
     }
 
     /** Last acknowledged pending preload; consumed tracks are no longer returned. */
-    public getNextTrack(): { encoded: string; userData?: Record<string, unknown> } | undefined {
+    public getNextTrack(): NonNullable<PlayerUpdatePayload['nextTrack']> | undefined {
         return this.nextTrack && (!this.nextTrackContext || this.nextTrackContext.current()) ? structuredClone(this.nextTrack) : undefined;
     }
 
@@ -937,7 +941,9 @@ export class Player {
             const resolved = await TrackResolver.resolve(candidate, node, undefined, signal);
             if (this.current !== current || desired() !== candidate || this.paused || this.getNextTrack() ||
                 isDisabledSource(resolved.getInfo().sourceName, this.manager.options.sources?.disabledSources)) return;
-            await this.sendPlayerUpdate({ nextTrack: { encoded: resolved.encoded, userData: resolved.userData } }, undefined, candidate);
+            const selection = canSendNativeAudio(node, 'audioTrackId') ? this.audioTrackId : undefined;
+            await this.sendPlayerUpdate({ nextTrack: { encoded: resolved.encoded, userData: resolved.userData,
+                ...(selection !== undefined ? { audioTrackId: selection } : {}) } }, undefined, candidate);
         }, () => {
             this.manager.emit('debug', 'NyxLink > Queue preload request failed');
         }, () => this.requestQueuePreload());

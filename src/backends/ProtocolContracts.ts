@@ -28,8 +28,8 @@ export interface CommonPlayerUpdate {
     voice?: PlayerVoiceUpdate;
 }
 export interface NodeLinkPlayerUpdate extends CommonPlayerUpdate {
-    track?: PlayerTrackUpdate & { audioTrackId?: string; language?: string | null };
-    nextTrack?: { encoded: string; userData?: Record<string, unknown> } | null;
+    track?: PlayerTrackUpdate & { audioTrackId?: string | null; language?: string | null };
+    nextTrack?: { encoded: string; userData?: Record<string, unknown>; audioTrackId?: string | null; language?: string | null } | null;
     fading?: IFadingOptions;
     crossfade?: CrossfadeOptions;
     loudnessNormalizer?: boolean;
@@ -59,12 +59,16 @@ export function preparePlayerUpdate(
     unavailable?: (feature: string) => boolean,
 ): PlayerUpdatePayload {
     const extensions: string[] = extensionFields.filter(field => payload[field] !== undefined);
-    if (payload.track?.audioTrackId !== undefined || payload.track?.language !== undefined) extensions.push('audioTrackId');
+    const audioTracks = [payload.track, payload.nextTrack];
+    if (audioTracks.some(track => track?.audioTrackId !== undefined || track?.language !== undefined)) extensions.push('audioTrackId');
     for (const feature of extensions) {
         if (backend !== 'nodelink' || unavailable?.(feature)) throw new FeatureUnavailableError(feature, backend);
     }
     if (payload.ducking !== undefined && typeof payload.ducking !== 'boolean') throw new TypeError('Invalid ducking toggle');
-    if (payload.track?.language !== undefined && payload.track.language !== null && typeof payload.track.language !== 'string') throw new TypeError('Invalid track language');
+    for (const track of audioTracks) {
+        if (track?.audioTrackId !== undefined && track.audioTrackId !== null && typeof track.audioTrackId !== 'string') throw new TypeError('Invalid audio track ID');
+        if (track?.language !== undefined && track.language !== null && typeof track.language !== 'string') throw new TypeError('Invalid track language');
+    }
     const result = { ...payload };
     if (payload.crossfade !== undefined) result.crossfade = normalizeCrossfade(payload.crossfade);
     if (payload.voice) {

@@ -68,3 +68,15 @@ test('direct REST calls apply the same adapter policy before issuing HTTP',async
   assert.deepEqual(await rest.updatePlayer(player.guildId,{endTime:null}),{endTime:null});
   assert.equal(calls,1);
 });
+
+ test('NodeLink audio selection accepts native aliases and null on current and preloaded tracks',()=>{
+  const backend=adapter('nodelink');
+  const patch={track:{encoded:'main',audioTrackId:null},nextTrack:{encoded:'next',audioTrackId:'es.4',language:'en.1'}};
+  assert.deepEqual(backend.preparePlayerUpdate(patch),patch);
+  for(const field of ['track','nextTrack']) for(const key of ['audioTrackId','language']){
+    assert.throws(()=>backend.preparePlayerUpdate({[field]:{encoded:'fixture',[key]:4}}),TypeError);
+  }
+  backend.recordFeature('audioTrackId','unavailable');
+  assert.throws(()=>backend.preparePlayerUpdate({nextTrack:{encoded:'next',audioTrackId:'es'}}),{code:'FEATURE_UNAVAILABLE'});
+  assert.throws(()=>adapter('lavalink').preparePlayerUpdate(patch),{code:'FEATURE_UNAVAILABLE'});
+});

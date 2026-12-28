@@ -66,3 +66,13 @@ test('a stale NodeLink boolean cannot override an identified Lavalink adapter',(
  assert.deepEqual(payload,{track:{encoded:'song'}});
  assert.ok(suspended.includes('crossfade'));
 });
+
+test('next-track selection is suspended separately from a compatible preload',()=>{
+    const target=node(true);target.backend.recordFeature('audioTrackId','unavailable');
+    const desired={nextTrack:{encoded:'next',audioTrackId:'es',language:'en',userData:{fixture:true}}};
+    const payload={},suspended=[];
+    projectAdvancedAudio(payload,target,desired,suspended);
+    assert.deepEqual(payload.nextTrack,{encoded:'next',userData:{fixture:true}});
+    assert.deepEqual(suspended,['audioTrackId']);
+    assert.equal(desired.nextTrack.audioTrackId,'es');
+});

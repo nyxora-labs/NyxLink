@@ -3970,12 +3970,14 @@ export interface NodeLinkPlayerTelemetry {
 ```ts
 export interface NodeLinkPlayerUpdate extends CommonPlayerUpdate {
     track?: PlayerTrackUpdate & {
-        audioTrackId?: string;
+        audioTrackId?: string | null;
         language?: string | null;
     };
     nextTrack?: {
         encoded: string;
         userData?: Record<string, unknown>;
+        audioTrackId?: string | null;
+        language?: string | null;
     } | null;
     fading?: IFadingOptions;
     crossfade?: CrossfadeOptions;
@@ -4655,12 +4657,9 @@ export declare class Player {
     getCrossfadeStatus(): 'unavailable' | 'suspended' | 'unknown' | 'disabled' | 'configured';
     setCrossfade(options: CrossfadeOptions): Promise<this>;
     clearCrossfade(): Promise<this>;
-    setNextTrack(track: Track | string, userData?: Record<string, any>): Promise<this>;
+    setNextTrack(track: Track | string, userData?: Record<string, any>, audioTrackId?: string | null): Promise<this>;
     clearNextTrack(): Promise<this>;
-    getNextTrack(): {
-        encoded: string;
-        userData?: Record<string, unknown>;
-    } | undefined;
+    getNextTrack(): NonNullable<PlayerUpdatePayload['nextTrack']> | undefined;
     setQueuePreload(options: QueuePreloadOptions): this;
     requestQueuePreload(): void;
     completeAudioMigration(): boolean;

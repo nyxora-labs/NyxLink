@@ -9,7 +9,7 @@ export interface AdvancedAudioIntent {
     crossfade?: CrossfadeOptions;
     loudnessNormalizer?: boolean;
     audioTrackId?: string;
-    nextTrack?: { encoded: string; userData?: Record<string, unknown> } | null;
+    nextTrack?: PlayerUpdatePayload['nextTrack'];
 }
 
 /** Unknown support on NodeLink retains the existing optimistic request policy. */
@@ -23,12 +23,18 @@ export function projectAdvancedAudio(payload: PlayerUpdatePayload, node: Pick<No
     for (const feature of ['fading', 'crossfade', 'loudnessNormalizer', 'nextTrack'] as const) {
         const value = intent[feature];
         if (value === undefined) continue;
-        if (canSendNativeAudio(node, feature)) Object.assign(payload, { [feature]: structuredClone(value) });
+        if (canSendNativeAudio(node, feature)) {
+            if (feature === 'nextTrack' && intent.nextTrack && !canSendNativeAudio(node, 'audioTrackId')) {
+                const { audioTrackId, language, ...compatible } = intent.nextTrack;
+                if (audioTrackId !== undefined || language !== undefined) suspended?.push('audioTrackId');
+                payload.nextTrack = structuredClone(compatible);
+            } else Object.assign(payload, { [feature]: structuredClone(value) });
+        }
         else if (value !== null) suspended?.push(feature);
     }
     if (intent.audioTrackId && payload.track) {
         if (canSendNativeAudio(node, 'audioTrackId')) payload.track = { ...payload.track, audioTrackId: intent.audioTrackId };
-        else suspended?.push('audioTrackId');
+        else if (!suspended?.includes('audioTrackId')) suspended?.push('audioTrackId');
     }
 }
 

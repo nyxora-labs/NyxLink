@@ -100,3 +100,19 @@ test('manual Track preloads honor the disabled ytmusic source alias',async t=>{
  await assert.rejects(ctx.player.setNextTrack(next),/disabled track source/i);
  assert.equal(ctx.requests.some(r=>r.payload.nextTrack),false);
 });
+
+test('manual preload sends selection, snapshots it detached, and accepts null override',async t=>{
+ const ctx=createPlayer(t);setup(ctx.node);
+ ctx.player.setAudioTrackId('default.1');
+ const next=createTrack('selected');
+ await ctx.player.setNextTrack(next,{custom:true},'es.4');
+ assert.equal(ctx.requests.at(-1).payload.nextTrack.audioTrackId,'es.4');
+ const snapshot=ctx.player.getNextTrack();snapshot.audioTrackId='mutated';
+ assert.equal(ctx.player.getNextTrack().audioTrackId,'es.4');
+ await ctx.player.setNextTrack(next,undefined,null);
+ assert.equal(ctx.requests.at(-1).payload.nextTrack.audioTrackId,null);
+ await ctx.player.setNextTrack(next);
+ assert.equal(ctx.requests.at(-1).payload.nextTrack.audioTrackId,'default.1');
+ ctx.node.backend.recordFeature('audioTrackId','unavailable');
+ await assert.rejects(ctx.player.setNextTrack(next,undefined,'es.4'),{code:'FEATURE_UNAVAILABLE'});
+});
