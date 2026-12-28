@@ -6,7 +6,7 @@ import type { Track } from '../entities/Track';
 import { NodeSelector } from '../nodes/NodeSelector';
 import { TrackCodec } from '../tracks/TrackCodec';
 import { TrackResolver } from '../tracks/TrackResolver';
-import { playbackAttempt } from './PlaybackAttempt';
+import { playbackAttempt, type AudioSelection } from './PlaybackAttempt';
 import { playbackGuard } from './PlaybackGuard';
 import { getManagerLogRoute } from '../logging/ManagerLogRoute';
 
@@ -23,7 +23,8 @@ export interface MigrationStageObservation {
 
 /** Internal restart path: the caller already owns the player's command queue. */
 export const migrationRestart: unique symbol = Symbol('migrationRestart');
-export type RestartOptions = { destroyOnFailure?: boolean; startQueued?: boolean; /** @internal */ suspendedFeatures?: string[]; [migrationRestart]?: boolean };
+export const migrationAudioSelection: unique symbol = Symbol('migrationAudioSelection');
+export type RestartOptions = { destroyOnFailure?: boolean; startQueued?: boolean; /** @internal */ suspendedFeatures?: string[]; [migrationRestart]?: boolean; [migrationAudioSelection]?: AudioSelection };
 
 /** Runs entirely within one player command, including rollback and cleanup. */
 export async function migratePlayer(player: Player, target: Node, ticket: number): Promise<boolean> {
@@ -101,6 +102,7 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
             lastState: player.get('lastState'), lastKnownPosition: player.get('lastKnownPosition'),
         };
         const restoreAttempt = attempts.checkpoint();
+        const audioSelection = original ? attempts.audioSelection(original.encoded) : undefined;
         const tagged = new Map<Track, Track['backend']>();
         const persist = async (bestEffort = false) => {
             let confirmed = true;
@@ -148,7 +150,7 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
         // Source acknowledgements cannot prove that the destination is synchronized.
         player.set('lastState', undefined);
         observe('restore-player', 'started');
-        if (!await player.restart({ destroyOnFailure: false, startQueued: false, suspendedFeatures, [migrationRestart]: true }) || !active()) {
+        if (!await player.restart({ destroyOnFailure: false, startQueued: false, suspendedFeatures, [migrationRestart]: true, [migrationAudioSelection]: audioSelection }) || !active()) {
             observe('restore-player', active() ? 'failed' : 'cancelled');
             await runRollback();
             report(guard.isCurrent(ticket) ? 'failed' : 'cancelled', undefined, guard.isCurrent(ticket) ? 'restart-rejected' : 'intent-cancelled');

@@ -235,3 +235,29 @@ test('restart cannot send an old track after its voice acknowledgement crosses s
   assert.equal(updates.length,1);
   assert.equal(resumed,0);
 });
+
+
+test('restart retains per-play audio selection rather than changed future defaults', async t => {
+  const { player, node, requests } = createPlayer(t);
+  node.isNodeLink = true;
+  node.backend = new (require('../dist').NodeLinkAdapter)('3.10.0', new Set(['audioTrackId']));
+  player.voice.connect = async () => {};
+  player.setAudioTrackId('default.1');
+  assert.equal(await player.play({track:createTrack('selection'),audioTrackId:'es.4'}),true);
+  player.setAudioTrackId('default.2');
+  assert.equal(await player.restart(),true);
+  assert.equal(requests.findLast(r=>typeof r.payload.track?.encoded==='string').payload.track.audioTrackId,'es.4');
+  assert.equal(await player.play({track:createTrack('future')}),true);
+  assert.equal(requests.findLast(r=>typeof r.payload.track?.encoded==='string').payload.track.audioTrackId,'default.2');
+});
+
+test('soft restart retains absent selection even after a new default is configured', async t => {
+  const { player, node, requests } = createPlayer(t);
+  node.isNodeLink = true;
+  node.backend = new (require('../dist').NodeLinkAdapter)('3.10.0', new Set(['audioTrackId']));
+  player.voice.connect = async () => {};
+  assert.equal(await player.play({track:createTrack('no-selection')}),true);
+  player.setAudioTrackId('future.1');
+  assert.equal(await player.softRestart('fixture'),true);
+  assert.equal(requests.findLast(r=>typeof r.payload.track?.encoded==='string').payload.track.audioTrackId,undefined);
+});

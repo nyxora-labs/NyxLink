@@ -116,3 +116,18 @@ test('manual preload sends selection, snapshots it detached, and accepts null ov
  ctx.node.backend.recordFeature('audioTrackId','unavailable');
  await assert.rejects(ctx.player.setNextTrack(next,undefined,'es.4'),{code:'FEATURE_UNAVAILABLE'});
 });
+
+
+test('early preload promotion remembers its native language alias after restart',async t=>{
+ const ctx=createPlayer(t);setup(ctx.node);ctx.player.voice.connect=async()=>{};
+ await play(ctx,createTrack('current'));
+ const next=createTrack('language'),entered=deferred(),release=deferred();
+ const original=ctx.node.rest.updatePlayer.bind(ctx.node.rest);
+ ctx.node.rest.updatePlayer=async(...args)=>{if(args[1].nextTrack?.encoded===next.encoded){entered.resolve(args[1].nextTrack);await release.promise;}return original(...args);};
+ const updating=ctx.player.updatePlayer({nextTrack:{encoded:next.encoded,audioTrackId:'es.1',language:'en.2'}});
+ const wire=await entered.promise;
+ await promote(ctx,next,wire);release.resolve();await updating;
+ ctx.player.setAudioTrackId('future.1');ctx.player.set('lastState',undefined);
+ assert.equal(await ctx.player.restart(),true);
+ assert.equal(ctx.requests.findLast(x=>x.payload.track?.encoded===next.encoded).payload.track.audioTrackId,'en.2');
+});

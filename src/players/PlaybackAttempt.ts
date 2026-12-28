@@ -5,9 +5,12 @@ import type { Player } from '../entities/Player';
 import { playbackGuard } from './PlaybackGuard';
 
 const markerKey = '__nyxlinkPlaybackAttempt';
-type TrackData = { encoded?: string; userData?: Record<string, any> };
+type TrackData = { encoded?: string; userData?: Record<string, any>; audioTrackId?: string | null; language?: string | null };
+/** An object also represents an intentional absence, distinct from unknown legacy playback. */
+export type AudioSelection = { id?: string };
+const selectionOf = (track: TrackData): AudioSelection => ({ id: track.language ?? track.audioTrackId ?? undefined });
 type Marker = { version: 1; id: string; hadValue: boolean; value?: unknown };
-type Attempt = { id: string; encoded: string; node: Node; session: string; socket: Node['socket']; backend: Node['backend']; ticket: number; started: boolean; ended: boolean; waitForStart: boolean; wire: boolean; restoring?: boolean };
+type Attempt = { id: string; encoded: string; node: Node; session: string; socket: Node['socket']; backend: Node['backend']; ticket: number; started: boolean; ended: boolean; waitForStart: boolean; wire: boolean; restoring?: boolean; audioSelection?: AudioSelection };
 
 function marker(track: TrackData): Marker | undefined {
     const value = track.userData?.[markerKey];
@@ -46,11 +49,12 @@ export class PlaybackAttempt {
         return { ...track, userData: { ...data, [markerKey]: identity } };
     }
 
-    public begin<T extends TrackData>(node: Node, track: T, restoring = false) {
+    public begin<T extends TrackData>(node: Node, track: T, restoring = false, selection = selectionOf(track)) {
         const previous = this.current;
         const previousPreload = this.preloaded;
         const attempt = this.create(node, track.encoded!);
         attempt.restoring = restoring;
+        attempt.audioSelection = { ...selection };
         this.current = attempt;
         return {
             track: this.decorate(track, attempt),
@@ -80,6 +84,7 @@ export class PlaybackAttempt {
         const previous = this.preloaded;
         const ticket = playbackGuard(this.player).ticket;
         const attempt = track ? this.create(node, track.encoded!) : undefined;
+        if (attempt && track) attempt.audioSelection = selectionOf(track);
         this.preloaded = attempt;
         return {
             track: track ? this.decorate(track, attempt!) : null,
@@ -139,6 +144,12 @@ export class PlaybackAttempt {
     public accepts(node: Node, track: TrackData): boolean {
         const attempt = this.active(node, track);
         return !!attempt && !attempt.ended;
+    }
+
+    /** The choice belongs to the current playback attempt, not the next-play default. */
+    public audioSelection(encoded: string): AudioSelection | undefined {
+        const attempt = this.current;
+        return attempt?.encoded === encoded && attempt.audioSelection ? { ...attempt.audioSelection } : undefined;
     }
 
     /** Restoration starts retain local pause/seek intent, including later confirmed controls. */

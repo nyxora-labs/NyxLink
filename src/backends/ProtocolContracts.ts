@@ -28,7 +28,7 @@ export interface CommonPlayerUpdate {
     voice?: PlayerVoiceUpdate;
 }
 export interface NodeLinkPlayerUpdate extends CommonPlayerUpdate {
-    track?: PlayerTrackUpdate & { audioTrackId?: string | null; language?: string | null };
+    track?: PlayerTrackUpdate & { audioTrackId?: string; language?: string | null };
     nextTrack?: { encoded: string; userData?: Record<string, unknown>; audioTrackId?: string | null; language?: string | null } | null;
     fading?: IFadingOptions;
     crossfade?: CrossfadeOptions;

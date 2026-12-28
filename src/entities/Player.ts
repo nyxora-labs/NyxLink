@@ -2,10 +2,10 @@ import { canSendNativeAudio, projectAdvancedAudio } from '../players/AdvancedAud
 import { observeOperation } from '../observability/OpenTelemetry';
 import { normalizeCrossfade, type CrossfadeOptions, type QueuePreloadOptions } from '../backends/NodeLinkContracts';
 import { preparePlayerUpdate, type PlayerUpdatePayload, type PlayerVoiceUpdate } from '../backends/ProtocolContracts';
-import { migratePlayer, migrationRestart, type RestartOptions } from "../players/PlayerMigration";
+import { migratePlayer, migrationRestart, migrationAudioSelection, type RestartOptions } from "../players/PlayerMigration";
 import { PlayerCommandQueue } from "../players/PlayerCommandQueue";
 import { playbackGuard } from "../players/PlaybackGuard";
-import { playbackAttempt } from "../players/PlaybackAttempt";
+import { playbackAttempt, type AudioSelection } from "../players/PlaybackAttempt";
 import { NodeSelector, type NodeRequirements } from '../nodes/NodeSelector';
 import { Node } from "./Node";
 import { Queue } from "./Queue";
@@ -244,6 +244,7 @@ export class Player {
             return false;
         }
 
+        const audioSelection = playbackAttempt(this).audioSelection(currentTrack.encoded) ?? { id: this.audioTrackId };
         try {
             const stopping = this.stop();
             const ticket = playbackGuard(this).ticket;
@@ -270,7 +271,7 @@ export class Player {
                 track: currentTrack,
                 position: currentPosition,
                 noReplace: false
-            }, ticket));
+            }, ticket, undefined, undefined, false, audioSelection));
             if (!restored) return false;
             if (this.destroyed || !playbackGuard(this).isCurrent(ticket)) return false;
 
@@ -342,7 +343,7 @@ export class Player {
         return { node, session, socket, backend, current };
     }
 
-    private async sendPlayerUpdate(payload: PlayerUpdatePayload, noReplace?: boolean, reservedTrack?: Track): Promise<any> {
+    private async sendPlayerUpdate(payload: PlayerUpdatePayload, noReplace?: boolean, reservedTrack?: Track, audioSelection?: AudioSelection): Promise<any> {
         const context = payload.nextTrack !== undefined ? this.captureAudioContext() : undefined;
         await this.manager.guildOwnership?.assertCurrent(this.guildId);
         if (context && !context.current()) throw new PlayerOperationCancelledError('nextTrack');
@@ -351,7 +352,7 @@ export class Player {
             : preparePlayerUpdate(this.node.isNodeLink ? 'nodelink' : 'unknown', payload, this.voiceChannelId);
 
         const attempts = playbackAttempt(this);
-        const attempt = typeof payload.track?.encoded === 'string' ? attempts.begin(this.node, { ...payload.track, encoded: payload.track.encoded }, typeof payload.paused === 'boolean') : undefined;
+        const attempt = typeof payload.track?.encoded === 'string' ? attempts.begin(this.node, { ...payload.track, encoded: payload.track.encoded }, typeof payload.paused === 'boolean', audioSelection) : undefined;
         if (attempt) finalPayload.track = attempt.track;
         const preload = typeof payload.nextTrack?.encoded === 'string' || payload.nextTrack === null ? attempts.preload(this.node, payload.nextTrack) : undefined;
         if (preload) finalPayload.nextTrack = preload.track;
@@ -470,15 +471,15 @@ export class Player {
         });
     }
 
-    private async playNext(options: { track?: Track; encoded?: string, requester?: any, position?: number, noReplace?: boolean, audioTrackId?: string } | Track, ticket: number, allowed = () => true, onInjectedQueueChange?: (queued: boolean) => void, suppressHistory = false): Promise<boolean> {
+    private async playNext(options: { track?: Track; encoded?: string, requester?: any, position?: number, noReplace?: boolean, audioTrackId?: string } | Track, ticket: number, allowed = () => true, onInjectedQueueChange?: (queued: boolean) => void, suppressHistory = false, recoverySelection?: AudioSelection): Promise<boolean> {
         try {
-            return await this.applyPlayback(options, ticket, allowed, onInjectedQueueChange, suppressHistory);
+            return await this.applyPlayback(options, ticket, allowed, onInjectedQueueChange, suppressHistory, recoverySelection);
         } finally {
             playbackAttempt(this).retain(ticket);
         }
     }
 
-    private async applyPlayback(options: { track?: Track; encoded?: string, requester?: any, position?: number, noReplace?: boolean, audioTrackId?: string } | Track, ticket: number, allowed: () => boolean, onInjectedQueueChange?: (queued: boolean) => void, suppressHistory = false): Promise<boolean> {
+    private async applyPlayback(options: { track?: Track; encoded?: string, requester?: any, position?: number, noReplace?: boolean, audioTrackId?: string } | Track, ticket: number, allowed: () => boolean, onInjectedQueueChange?: (queued: boolean) => void, suppressHistory = false, recoverySelection?: AudioSelection): Promise<boolean> {
         const guard = playbackGuard(this);
         if (this.destroyed || !guard.isCurrent(ticket) || !allowed()) return false;
         this.recommendations = [];
@@ -578,7 +579,7 @@ export class Player {
         this.updateData("playing", this.playing);
         this.updateData("paused", this.paused);
 
-        const audioTrackId = finalOptions.audioTrackId ?? this.audioTrackId;
+        const audioTrackId = recoverySelection ? recoverySelection.id : finalOptions.audioTrackId ?? this.audioTrackId;
         const payload: any = {
             track: {
                 encoded: this.current.encoded,
@@ -598,7 +599,7 @@ export class Player {
         this.manager.emit("debug", `NyxLink > Player#play -> Sending play request to node ${this.node.identifier} for guild ${this.guildId}.`);
 
         try {
-            const response = await this.sendPlayerUpdate(payload, finalOptions.noReplace ?? this.manager.options.noReplace);
+            const response = await this.sendPlayerUpdate(payload, finalOptions.noReplace ?? this.manager.options.noReplace, undefined, { id: audioTrackId });
             if (response == null) throw new Error("Backend did not acknowledge playback");
             if (!guard.isCurrent(ticket) || this.destroyed) return false;
             this.manager.emit("debug", `NyxLink > Player#play >> Successfully sent play request for track "${this.current.title}" for guild ${this.guildId}`);
@@ -839,6 +840,8 @@ export class Player {
     }
 
     /** NodeLink-only feature. See https://github.com/PerformanC/NodeLink */
+    public setNextTrack(track: Track | string, userData?: Record<string, any>): Promise<this>;
+    public setNextTrack(track: Track | string, userData: Record<string, any> | undefined, audioTrackId: string | null | undefined): Promise<this>;
     public async setNextTrack(track: Track | string, userData?: Record<string, any>, audioTrackId?: string | null): Promise<this> {
         const encoded = this.resolveEncodedTrack(track);
         const guard = playbackGuard(this), ticket = guard.ticket, signal = guard.signal;
@@ -892,7 +895,7 @@ export class Player {
     }
 
     /** Last acknowledged pending preload; consumed tracks are no longer returned. */
-    public getNextTrack(): NonNullable<PlayerUpdatePayload['nextTrack']> | undefined {
+    public getNextTrack(): { encoded: string; userData?: Record<string, unknown>; audioTrackId?: string | null; language?: string | null } | undefined {
         return this.nextTrack && (!this.nextTrackContext || this.nextTrackContext.current()) ? structuredClone(this.nextTrack) : undefined;
     }
 
@@ -1522,8 +1525,10 @@ export class Player {
                 payload.position = resumePosition;
             }
 
+            const audioSelection = options[migrationAudioSelection] ??
+                playbackAttempt(this).audioSelection(this.current.encoded) ?? { id: this.audioTrackId };
             projectAdvancedAudio(payload, this.node, {
-                audioTrackId: this.audioTrackId, fading: this.fading, crossfade: this.crossfade,
+                audioTrackId: audioSelection.id, fading: this.fading, crossfade: this.crossfade,
                 loudnessNormalizer: this.loudnessNormalizer,
                 // A source-node preload is not a valid reservation on the destination.
                 nextTrack: options[migrationRestart] ? undefined : this.queuePreload ? null : this.getNextTrack()
@@ -1532,7 +1537,7 @@ export class Player {
             const restored = await run(async () => {
                 if (!active()) return false;
                 if (!await this.restoreVoiceForRestart(ticket, active)) return false;
-                await this.sendPlayerUpdate(payload);
+                await this.sendPlayerUpdate(payload, undefined, undefined, audioSelection);
                 return active();
             });
             if (!restored) return false;
