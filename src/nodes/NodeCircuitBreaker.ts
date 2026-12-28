@@ -5,12 +5,18 @@ import { CircuitOpenError } from '../errors/CircuitOpenError';
 export type CircuitBreakerOptions = { failureThreshold?: number; windowMs?: number; cooldownMs?: number };
 export type CircuitState = 'closed' | 'open' | 'half-open';
 
+class NodeRequestCancelledError extends Error {
+    public readonly code = 'NODE_REQUEST_CANCELLED';
+    constructor() { super('Node request context changed'); this.name = 'NodeRequestCancelledError'; }
+}
+
 /** Per-node, bounded state. Requests from an older generation cannot close a newer circuit. */
 export class NodeCircuitBreaker {
     public readonly enabled: boolean;
     private readonly options: Required<CircuitBreakerOptions>;
     private status: CircuitState = 'closed';
     private generation = 0;
+    private contextGeneration = 0;
     private failures = 0;
     private windowStart = 0;
     private nextProbe = 0;
@@ -48,8 +54,32 @@ export class NodeCircuitBreaker {
         return ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE', 'ERR_STREAM_PREMATURE_CLOSE'].includes(code ?? '');
     }
 
-    public async run<T>(operation: () => Promise<T>): Promise<T> {
-        if (!this.enabled) return operation();
+    /** Detach pending network operations without admitting a reconnect retry storm.
+     * An open circuit retains its deadline; a detached probe releases its slot.
+     */
+    public invalidateContext(): void {
+        this.contextGeneration++;
+        this.generation++;
+        this.probing = false;
+        this.failures = 0;
+        this.windowStart = 0;
+        if (this.status === 'half-open') this.status = 'open';
+    }
+
+    public async run<T>(operation: () => Promise<T>, isCurrent: () => boolean = () => true): Promise<T> {
+        const context = this.contextGeneration;
+        const current = () => context === this.contextGeneration && isCurrent();
+        if (!current()) throw new NodeRequestCancelledError();
+        if (!this.enabled) {
+            try {
+                const result = await operation();
+                if (!current()) throw new NodeRequestCancelledError();
+                return result;
+            } catch (error) {
+                if (!current()) throw new NodeRequestCancelledError();
+                throw error;
+            }
+        }
         if (this.probing || this.status === 'open' && Date.now() < this.nextProbe) {
             throw new CircuitOpenError(this.nextProbe);
         }
@@ -62,6 +92,7 @@ export class NodeCircuitBreaker {
         const generation = this.generation;
         try {
             const result = await operation();
+            if (!current()) throw new NodeRequestCancelledError();
             if (generation === this.generation) {
                 if (this.status === 'half-open') { this.status = 'closed'; this.generation++; }
                 this.failures = 0;
@@ -69,6 +100,15 @@ export class NodeCircuitBreaker {
             }
             return result;
         } catch (error) {
+            if (!current()) {
+                // A stale probe cannot close or extend the current outage. If its
+                // connection has not already detached it, release the probe slot.
+                if (context === this.contextGeneration && generation === this.generation && this.status === 'half-open') {
+                    this.status = 'open';
+                    this.generation++;
+                }
+                throw new NodeRequestCancelledError();
+            }
             if (generation === this.generation) {
                 if (this.status === 'half-open') {
                     const cancelled = (error as Error)?.name === 'AbortError' ||
@@ -97,7 +137,7 @@ export class NodeCircuitBreaker {
             }
             throw error;
         } finally {
-            if (probe) this.probing = false;
+            if (probe && context === this.contextGeneration) this.probing = false;
         }
     }
 }

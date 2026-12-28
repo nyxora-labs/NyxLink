@@ -735,6 +735,7 @@ export class Node {
 
   private invalidateBackendRefresh(): void {
     this.backendGeneration++;
+    this.circuit.invalidateContext();
     this.backendRefresh = undefined;
     this.sourceHealth.clear();
   }
@@ -1002,7 +1003,10 @@ export class Node {
         );
 
         if (!readyConnection()) return;
-        if (this.sessionId !== payload.sessionId) this.resetResumeUpdateState();
+        if (this.sessionId !== payload.sessionId) {
+          this.resetResumeUpdateState();
+          this.circuit.invalidateContext();
+        }
         this.sessionId = payload.sessionId;
         const readySession = this.sessionId;
         const ownsReady = () => readyConnection() && this.sessionId === readySession;

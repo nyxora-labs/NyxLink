@@ -376,3 +376,57 @@ test('an aborted half-open probe releases the slot without extending the cooldow
   assert.equal(await breaker.run(async()=> 'healthy'),'healthy');
   assert.equal(breaker.state,'closed');
 });
+
+
+test('connection invalidation releases an old probe but cannot release the replacement probe',async t=>{
+  clock(t);
+  const breaker=new NodeCircuitBreaker({failureThreshold:1,cooldownMs:100});
+  await fail(breaker);t.mock.timers.tick(100);
+  const old=deferred(),replacement=deferred();
+  const oldProbe=breaker.run(()=>old.promise);
+  assert.equal(breaker.state,'half-open');
+  breaker.invalidateContext();
+  assert.equal(breaker.state,'open');
+  assert.equal(breaker.retryAt,100100);
+  const newProbe=breaker.run(()=>replacement.promise);
+  assert.equal(breaker.state,'half-open');
+  old.resolve('old result');
+  await assert.rejects(oldProbe,{code:'NODE_REQUEST_CANCELLED'});
+  await assert.rejects(breaker.run(async()=> 'duplicate'),{code:'CIRCUIT_OPEN'});
+  assert.equal(breaker.state,'half-open');
+  replacement.resolve('new result');
+  assert.equal(await newProbe,'new result');
+  assert.equal(breaker.state,'closed');
+});
+
+test('late retry-after from a detached transport does not extend the current outage',async t=>{
+  clock(t);
+  const breaker=new NodeCircuitBreaker({failureThreshold:1,cooldownMs:100});
+  const old=deferred(),pending=breaker.run(()=>old.promise);
+  await fail(breaker);breaker.invalidateContext();
+  const original=breaker.retryAt;
+  old.reject(Object.assign(new HttpError(503),{retryAfterMs:10000}));
+  await assert.rejects(pending,{code:'NODE_REQUEST_CANCELLED'});
+  assert.equal(breaker.retryAt,original);
+});
+
+test('stale guarded responses release a probe without touching its deadline',async t=>{
+  clock(t);
+  const breaker=new NodeCircuitBreaker({failureThreshold:1,cooldownMs:100});
+  await fail(breaker);t.mock.timers.tick(100);
+  const old=deferred();let current=true;
+  const probe=breaker.run(()=>old.promise,()=>current);
+  current=false;old.reject(new HttpError(503));
+  await assert.rejects(probe,{code:'NODE_REQUEST_CANCELLED'});
+  assert.equal(breaker.state,'open');assert.equal(breaker.retryAt,100100);
+  assert.equal(await breaker.run(async()=> 'current'),'current');
+});
+
+test('guarded operations reject stale acknowledgements even with the breaker disabled',async()=>{
+  const breaker=new NodeCircuitBreaker(false);
+  const old=deferred();let current=true;
+  const request=breaker.run(()=>old.promise,()=>current);
+  current=false;old.resolve('stale');
+  await assert.rejects(request,{code:'NODE_REQUEST_CANCELLED'});
+  assert.equal(breaker.state,'closed');
+});

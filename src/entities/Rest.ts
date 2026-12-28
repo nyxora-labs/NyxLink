@@ -145,13 +145,22 @@ export class Rest {
         return this.runFeatureRequest<T>(operation, params, options, validate);
     }
 
+    private circuitContext(): () => boolean {
+        const node = this.node, backend = node.backend, socket = node.socket, session = node.sessionId;
+        const registered = node.manager.nodes?.nodes?.get(node.identifier);
+        return () => !node.destroyed && !node.manager.destroyed && node.backend === backend &&
+            node.socket === socket && node.sessionId === session &&
+            node.manager.nodes?.nodes?.get(node.identifier) === registered;
+    }
+
     private async runFeatureRequest<T>(operation: ExtensionOperation, params: ExtensionRouteParameters, options: http.RequestOptions & { body?: any }, validate?: (response: unknown) => void): Promise<T> {
         const backend = this.node.backend, socket = this.node.socket, session = this.node.sessionId;
         const current = () => !this.node.destroyed && !this.node.manager.destroyed &&
             this.node.backend === backend && this.node.socket === socket && this.node.sessionId === session;
+        const attached = this.circuitContext();
         const route = this.extensionRoute(operation, params);
         const feature = route.feature;
-        if (!current()) throw new Error('Backend extension context changed');
+        if (!current() || !attached()) throw new Error('Backend extension context changed');
         // Ownership must win over capability checks for a stale guild writer.
         // Keep the captured context across the asynchronous lease check.
         if (params.guildId && route.method !== 'GET') {
@@ -163,19 +172,20 @@ export class Rest {
         const result = await this.node.circuit.run(async () => {
             if (!current()) throw new Error('Backend extension context changed');
             try {
-                return await this.request<T>(this.url + route.path, {
+                const response = await this.request<T>(this.url + route.path, {
                     ...options, method: route.method, throwOnError: true,
                     allowedOrigins: [new URL(this.url).origin],
                 }, 10000, 0, 1000, 0);
+                if (response === undefined) throw new Error('Backend did not acknowledge feature request');
+                validate?.(response);
+                return response;
             } catch (error) {
                 if (!current()) throw new Error('Backend extension context changed');
                 observeGuildAdmission(error, backend, params.guildId, new URL(this.url + route.path).pathname);
-                this.featureError(feature, error, backend, current);
+                this.featureError(feature, error, backend, () => current() && attached());
             }
-        });
-        if (!current()) throw new Error('Backend extension context changed');
-        if (result === undefined) throw new Error('Backend did not acknowledge feature request');
-        validate?.(result);
+        }, () => current() && attached());
+        if (!current() || !attached()) throw new Error('Backend extension context changed');
         backend?.recordFeature(feature, 'available');
         return result;
     }
@@ -322,7 +332,9 @@ export class Rest {
         guildId: string,
         categories?: LavalinkSponsorBlockCategory[]
     ): Promise<LavalinkSponsorBlockCategory[] | void> {
+        const attached = this.circuitContext();
         if (method !== 'GET') await this.node.manager.guildOwnership?.assertCurrent(guildId);
+        if (!attached()) throw new Error('Lavalink SponsorBlock context changed');
         const path = lavalinkSponsorBlockPath(this.node.sessionId, guildId);
         const body = method === 'PUT' ? sponsorBlockCategoryBody(categories!) : undefined;
         const backend = this.node.backend;
@@ -336,17 +348,18 @@ export class Rest {
             this.node.socket === socket && this.node.sessionId === session;
         const result = await this.node.circuit.run(async () => {
             try {
-                return await this.request<unknown>(this.url + path, {
+                const response = await this.request<unknown>(this.url + path, {
                     method, headers: method === 'PUT' ? this.jsonHeaders : this.authHeaders,
                     ...(method === 'PUT' ? { body } : {}), throwOnError: true
                 }, 10000, 0);
+                if (method === 'GET') validateSponsorBlockCategories(response);
+                if (response === undefined) throw new ProtocolResponseError('Lavalink SponsorBlock', 'response');
+                return response;
             } catch (error) {
-                this.featureError('lavalink:sponsorblock', error, backend, current);
+                this.featureError('lavalink:sponsorblock', error, backend, () => current() && attached());
             }
-        });
-        if (method === 'GET') validateSponsorBlockCategories(result);
-        if (result === undefined) throw new ProtocolResponseError('Lavalink SponsorBlock', 'response');
-        if (current()) backend.recordFeature('lavalink:sponsorblock', 'available');
+        }, () => current() && attached());
+        if (current() && attached()) backend.recordFeature('lavalink:sponsorblock', 'available');
         return method === 'GET' ? [...(result as LavalinkSponsorBlockCategory[])] : undefined;
     }
 
@@ -521,10 +534,10 @@ export class Rest {
         const requestSession = this.node.sessionId;
         const requestBackend = this.node.backend;
         const requestSocket = this.node.socket;
+        const attached = this.circuitContext();
         playerPath(requestSession, guildId);
         await this.node.manager.guildOwnership?.assertCurrent(guildId);
-        if (this.node.destroyed || this.node.sessionId !== requestSession ||
-            this.node.backend !== requestBackend || this.node.socket !== requestSocket) throw new Error('Player update session changed');
+        if (!attached()) throw new Error('Player update session changed');
         const payload = this.node.backend ? this.node.backend.preparePlayerUpdate(data) : preparePlayerUpdate(this.node.isNodeLink ? 'nodelink' : 'unknown', data);
         const params = new URLSearchParams();
         if (noReplace) {
@@ -538,12 +551,15 @@ export class Rest {
             const pathname = playerPath(session, guildId);
             const res = await this.node.circuit.run(async () => {
                 try {
-                    return await this.request<unknown>(`${this.url}${pathname}?${params.toString()}`, {
+                    const response = await this.request<unknown>(`${this.url}${pathname}?${params.toString()}`, {
                         method: "PATCH",
                         headers: this.jsonHeaders,
                         body: payload,
                         throwOnError: true
                     }, undefined, 0);
+                    if (response !== undefined && response !== null) validatePlayerAcknowledgement(response, guildId);
+                    else if (this.node.circuit.enabled) throw new ProtocolResponseError('update player', 'acknowledgement');
+                    return response;
                 } catch (error) {
                     if (!this.node.destroyed && this.node.sessionId === requestSession &&
                         this.node.backend === requestBackend && this.node.socket === requestSocket) {
@@ -551,14 +567,12 @@ export class Rest {
                     }
                     throw error;
                 }
-            });
-            if (this.node.destroyed || this.node.sessionId !== requestSession ||
-                this.node.backend !== requestBackend || this.node.socket !== requestSocket) throw new Error('Player update session changed');
+            }, attached);
+            if (!attached()) throw new Error('Player update session changed');
             if (res === undefined || res === null) return null;
-            validatePlayerAcknowledgement(res, guildId);
-            return res;
+            return res as PlayerUpdateAcknowledgement;
         } catch (error) {
-            if (error instanceof HttpError && error.statusCode === 404 &&
+            if (error instanceof HttpError && error.statusCode === 404 && attached() &&
                 owner && !owner.destroyed && !this.node.destroyed && owner.node === this.node &&
                 this.node.manager.players.get(guildId) === owner && this.node.sessionId === session &&
                 this.node.backend === requestBackend && this.node.socket === requestSocket &&
@@ -613,6 +627,7 @@ export class Rest {
         params.append("identifier", identifier);
 
         const protectedRequest = this.node.circuit.enabled;
+        const attached = this.circuitContext();
         return this.node.circuit.run(async () => {
             const res = await this.request<unknown>(`${this.url}/v4/loadtracks?${params}`, {
                 method: "GET",
@@ -620,10 +635,13 @@ export class Rest {
                 throwOnError: protectedRequest || options !== undefined,
                 signal: options?.signal
             }, options?.timeoutMs ?? 10000, protectedRequest || options ? 0 : 3);
-            if (res === undefined || res === null) return { loadType: "empty", data: {} };
+            if (res === undefined || res === null) {
+                if (protectedRequest) throw new ProtocolResponseError('search', 'envelope');
+                return { loadType: "empty", data: {} };
+            }
             validateLoadResponse(res);
             return res;
-        });
+        }, attached);
     }
 
     public async decodeTrack(encodedTrack: string): Promise<ITrack | null> {
@@ -698,6 +716,7 @@ export class Rest {
 
     public async getStats(): Promise<INodeStats | null> {
         const protectedRequest = this.node.circuit.enabled;
+        const attached = this.circuitContext();
         const kind = this.node.backend?.kind ?? (this.node.isNodeLink ? 'nodelink' : undefined);
         const res = await this.node.circuit.run(async () => {
             const stats = await this.request<INodeStats>(`${this.url}/v4/stats`, {
@@ -707,7 +726,7 @@ export class Rest {
             validateStatsResponse(stats);
             if (protectedRequest && !stats.memory.allocated) throw new ProtocolResponseError('node stats', 'memory allocation');
             return normalizeBackendStats(kind, stats);
-        });
+        }, attached);
         return res || null;
     }
 
@@ -858,21 +877,23 @@ export class Rest {
         options.signal?.throwIfAborted();
         const timeout = backendRestTimeout(options.timeoutMs);
         if (!current()) throw new Error('LavaSearch backend session changed');
+        const attached = this.circuitContext();
         const result = await this.node.circuit.run(async () => {
             try {
-                return await this.request<unknown>(this.url + '/v4/loadsearch?' + params.toString(), {
+                const response = await this.request<unknown>(this.url + '/v4/loadsearch?' + params.toString(), {
                     method: 'GET', headers: this.authHeaders, throwOnError: true,
                     noContentAsNull: true, signal: options.signal, allowedOrigins: [new URL(this.url).origin],
                 }, timeout, 0, 1000, 0);
+                if (response !== null) validateLavaSearch(response);
+                return response;
             } catch (error) {
                 this.featureError('lavasearch', error, backend, current);
             }
-        });
+        }, () => current() && attached());
         options.signal?.throwIfAborted();
-        if (!current()) throw new Error('LavaSearch backend session changed');
-        if (result !== null) validateLavaSearch(result);
+        if (!current() || !attached()) throw new Error('LavaSearch backend session changed');
         backend.recordFeature('lavasearch', 'available');
-        return result;
+        return result as LavaSearchResult | null;
     }
 
     private async lyricsKtRequest<T>(feature: string, path: string, options: LyricsKtOptions,
@@ -962,26 +983,28 @@ export class Rest {
         const current = () => !this.node.destroyed && !this.node.manager.destroyed && this.node.backend === backend &&
             this.node.socket === socket && this.node.sessionId === session;
         if (!current()) throw new Error('LavaLyrics context changed');
+        const attached = this.circuitContext();
         const result = await this.node.circuit.run(async () => {
             try {
-                return await this.request<unknown>(this.url + '/v4/lyrics?' + params.toString(), {
+                const response = await this.request<unknown>(this.url + '/v4/lyrics?' + params.toString(), {
                     method: 'GET', headers: this.authHeaders, throwOnError: true,
                     noContentAsNull: true, allowedOrigins: [new URL(this.url).origin],
                 }, 10000, 0, 1000, 0);
+                if (response !== null) validateLavaLyrics(response);
+                return response;
             } catch (error) {
                 this.featureError('lavalyrics', error, backend, current);
             }
-        });
-        if (!current()) throw new Error('LavaLyrics context changed');
+        }, () => current() && attached());
+        if (!current() || !attached()) throw new Error('LavaLyrics context changed');
         // HTTP 204 is null even if the server labels the empty body JSON.
         // Malformed 200 responses (including {}) still fail validation.
         if (result === null) {
             backend.recordFeature('lavalyrics', 'available');
             return null;
         }
-        validateLavaLyrics(result);
         backend.recordFeature('lavalyrics', 'available');
-        return result;
+        return result as LavaLyricsData;
     }
 
     private async lavaLyricsPlayerRequest(method: 'GET' | 'POST' | 'DELETE', guildId: string, options?: LavaLyricsOptions): Promise<LavaLyricsData | null> {
