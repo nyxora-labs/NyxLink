@@ -16,7 +16,7 @@ function fixture(options = {}, response = empty) {
     };
     const manager = { options, emit() {}, nodes: { nodes: new Map([['node', node]]), findNode(options) { selections.push(options); return node; } } };
     const service = new SearchService(manager, async () => { nativeCalls++; return null; });
-    return { calls, selections, service, nativeCalls: () => nativeCalls };
+    return { calls, selections, service, node, nativeCalls: () => nativeCalls };
 }
 
 test('selected international aliases resolve to verified NodeLink prefixes', async () => {
@@ -82,4 +82,84 @@ test('NodeLink 3.10 international search aliases preserve routing and disabled-p
             assert.equal(f.selections.at(-1).preferSource, provider);
         }
     } finally { f.service.close(); }
+});
+
+
+test('released NodeLink catalog routes previously missing provider names and recommendation terms', async () => {
+    const f = fixture({search:{sourceHealth:true}});
+    const cases = [
+      ['Audius','ausearch','audius'],['Bilibili','bilisearch','bilibili'],['Bluesky','bksearch','bluesky'],
+      ['Gaana','gnsearch','gaana'],['gaanasearch','gaanasearch','gaana'],
+      ['GoogleDrive','gdsearch','googledrive'],['iHeartRadio','ihsearch','iheartradio'],
+      ['LetrasMus','lmsearch','letrasmus'],['lmrec','lmrec','letrasmus'],
+      ['NicoVideo','ncsearch','nicovideo'],['Pandora','pdsearch','pandora'],
+      ['dzisrc','dzisrc','deezer'],['jsrec','jsrec','jiosaavn'],['qbrec','qbrec','qobuz'],
+      ['spsuggest','spsuggest','spotify'],['spsimilar','spsimilar','spotify'],
+      ['vkrec','vkrec','vkmusic'],['ymrec','ymrec','yandexmusic'],
+      ['ebox','ebox','eternalbox'],['lazytts','lazytts','lazypytts'],['gtts','gtts','google-tts']
+    ];
+    try {
+        for (const [alias,prefix,provider] of cases) {
+            assert.equal(sourcePrefix(alias),prefix);
+            assert.equal(sourceProvider(alias),provider);
+            assert.ok(requiresNodeLink(alias));
+            assert.ok(disabledSource(alias,[provider]));
+            assert.ok(disabledSource(provider,[alias]));
+            await f.service.search({query:'synthetic fixture',source:alias});
+            assert.equal(f.calls.at(-1),prefix+':synthetic fixture');
+            assert.equal(f.selections.at(-1).backend,'nodelink');
+            assert.equal(f.selections.at(-1).preferSource,provider);
+        }
+    } finally { f.service.close(); }
+});
+
+test('colliding terms do not fabricate a provider or bypass a disabled provider policy', async () => {
+    assert.equal(sourceProvider('mcsearch'),undefined);
+    assert.equal(sourceProvider('amsearch'),undefined);
+    assert.ok(disabledSource('mcsearch',['mixcloud']));
+    assert.ok(disabledSource('mcsearch',['monochrome']));
+    assert.ok(disabledSource('amsearch',['amazonmusic']));
+    assert.ok(disabledSource('amsearch',['applemusic']));
+    assert.equal(disabledSource('applemusic',['amazonmusic']),false);
+    const f=fixture({sources:{disabledSources:['amazonmusic']}});
+    try {
+        await assert.rejects(f.service.search({query:'fixture',source:'applemusic'}),/disabled/);
+        assert.deepEqual(f.calls,[]);
+    } finally { f.service.close(); }
+});
+
+test('named colliding sources require an unambiguous advertised NodeLink provider', async () => {
+    const f=fixture();
+    try {
+        await assert.rejects(f.service.search({query:'fixture',source:'mixcloud'}),/ambiguous mcsearch/i);
+        f.node.backend=BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true,sourceManagers:['mixcloud']});
+        await f.service.search({query:'fixture',source:'mixcloud'});
+        assert.equal(f.calls.at(-1),'mcsearch:fixture');
+        await assert.rejects(f.service.search({query:'fixture',source:'monochrome'}),/ambiguous mcsearch/i);
+        f.node.backend=BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true,sourceManagers:['mixcloud','monochrome','applemusic','amazonmusic']});
+        await assert.rejects(f.service.search({query:'fixture',source:'mixcloud'}),/ambiguous mcsearch/i);
+        await assert.rejects(f.service.search({query:'fixture',source:'applemusic'}),/ambiguous amsearch/i);
+        await f.service.search({query:'fixture',source:'mcsearch'});
+        assert.equal(f.calls.at(-1),'mcsearch:fixture');
+    } finally { f.service.close(); }
+});
+
+test('URL-only providers are not assigned fictional search prefixes', async () => {
+    const f=fixture();
+    try {
+        for(const provider of ['instagram','tiktok','vimeo','reddit','pinterest','twitch']){
+            await assert.rejects(f.service.search({query:'fixture',source:provider}),/requires a URL/i);
+        }
+        assert.equal(f.nativeCalls(),0);
+        assert.deepEqual(f.calls,[]);
+    } finally { f.service.close(); }
+});
+
+test('shared source policy covers raw and canonical aliases consistently',()=>{
+    const {isDisabledSource}=require('../dist/src/tracks/SourcePolicy');
+    for(const [track,disabled] of [['bilibili','bilisearch'],['spotify','spsimilar'],['youtube','ytmusic'],['qobuz','qbrec'],['monochrome','mcsearch'],['zingmp3','zingsearch']]){
+        assert.ok(isDisabledSource(track,[disabled]));
+    }
+    assert.equal(isDisabledSource('applemusic',['amazonmusic']),false);
+    assert.equal(isDisabledSource('soundcloud',['spotify']),false);
 });

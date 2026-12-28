@@ -5,6 +5,7 @@ import { TrackResolver } from '../tracks/TrackResolver';
 import { awaitWithAbort } from '../tracks/AbortableLookup';
 import { validateMixLayers, validateMixCreated, type MixLayerState } from '../backends/NodeLinkMixContracts';
 import { canSendNativeAudio } from './AdvancedAudioRecovery';
+import { isDisabledSource } from '../tracks/SourcePolicy';
 
 export interface MixRecoveryOptions {
     /** Explicit opt-in: layers restart from the beginning; the protocol has no seek operation. */
@@ -64,7 +65,7 @@ export async function restoreMixRecovery(player: Player, source: Node, target: N
             // Don't restart expired finite layers or disabled sources.
             const info = track.getInfo();
             if (!info.isStream && info.length > 0 && layer.position + Math.max(0, Date.now() - capture.capturedAt) >= info.length ||
-                target.manager.options.sources?.disabledSources?.some(name => name.toLowerCase() === info.sourceName.toLowerCase())) continue;
+                isDisabledSource(info.sourceName, target.manager.options.sources?.disabledSources)) continue;
             const resolved = await TrackResolver.resolve(track, target, source, signal);
             if (!ready()) break;
             // Do not retry an ambiguous POST; it may already have created a layer.

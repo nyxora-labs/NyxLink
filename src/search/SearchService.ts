@@ -1,4 +1,4 @@
-import { sourcePrefix, sourceProvider, requiresNodeLink, disabledSource } from './SourceRouting';
+import { sourcePrefix, sourceProvider, requiresNodeLink, disabledSource, isUrlOnlySource, assertNamedSourceRoute } from './SourceRouting';
 import type { Manager } from '../core/Manager';
 import { validateLoadResponse } from '../backends/ProtocolValidation';
 import type { Node } from '../entities/Node';
@@ -69,6 +69,10 @@ export class SearchService {
             if ((query.source !== undefined || !isUrl) && disabledSource(requested, disabled)) {
                 throw new Error('Requested search source is disabled');
             }
+            if (!isUrl && isUrlOnlySource(requested)) throw new TypeError('This source requires a URL, not a search prefix');
+            // Do not resolve an ambiguous native term when either potential
+            // provider was explicitly disabled, even for a named request.
+            if (!isUrl && disabledSource(sourcePrefix(requested), disabled)) throw new Error('Requested search source is disabled');
             // An explicit node is a backend routing instruction, not a suggestion to use a local provider.
             const native = query.node ? null : await this.wait(this.native({ ...query, signal }), signal);
             if (native) {
@@ -81,7 +85,7 @@ export class SearchService {
             const sourceHealth = options.sourceHealth;
             if (sourceHealth !== undefined && (typeof sourceHealth !== 'boolean')) throw new TypeError('Invalid search sourceHealth option');
             const source = sourcePrefix(requested);
-            const preferSource = sourceHealth && !isUrl ? sourceProvider(source) : undefined;
+            const preferSource = sourceHealth && !isUrl ? sourceProvider(requested) : undefined;
             const exclusive = !isUrl && requiresNodeLink(source);
             const node = query.node ? this.manager.nodes.nodes.get(query.node) :
                 this.manager.nodes.findNode({ preferSource, ...(exclusive ? { backend: 'nodelink' as const } : {}) });
@@ -102,7 +106,16 @@ export class SearchService {
             };
             const fallback = options.fallbackPlatforms ?? [];
             if (!Array.isArray(fallback) || fallback.length > 3 || fallback.some(source => typeof source !== 'string' || !source)) throw new TypeError('Search fallbackPlatforms requires at most three source names');
-            const platforms = isUrl ? [''] : [...new Set([source, ...fallback.map(sourcePrefix)])].filter(platform => !disabledSource(platform, disabled));
+            const requestedPlatforms = [requested, ...fallback];
+            const platforms = isUrl ? [''] : [...new Set(requestedPlatforms.filter(name => !isUrlOnlySource(name) && !disabledSource(name, disabled)).map(sourcePrefix))]
+                .filter(platform => !disabledSource(platform, disabled));
+            const assertRoute = (platform: string) => {
+                if (!isUrl && node.backend?.kind === 'nodelink') {
+                    const named = requestedPlatforms.find(name => sourcePrefix(name) === platform)!;
+                    assertNamedSourceRoute(named, provider => node.backend!.supports('source:' + provider));
+                }
+            };
+            if (!isUrl) assertRoute(source);
             const settings = options.cache;
             const ttl = settings?.ttlMs ?? 0;
             const capacity = settings?.maxEntries ?? 100;
@@ -125,6 +138,7 @@ export class SearchService {
                 let response: IRESTLoadTracks = { loadType: 'empty', data: {} };
                 for (const platform of platforms) {
                     activeSignal.throwIfAborted();
+                    assertRoute(platform);
                     if (nodeLinkSources.has(platform) || requiresNodeLink(platform) || platform === 'sprec') {
                         // LavaSrc advertises the same prefix for these sources. Keep the native
                         // NodeLink gate for every other extension and for unverified plugins.

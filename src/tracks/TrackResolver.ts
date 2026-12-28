@@ -4,6 +4,7 @@ import type { Node } from '../entities/Node';
 import { resolveMetadata } from './MetadataTrackResolver';
 import { awaitWithAbort } from './AbortableLookup';
 import { validateLoadResponse } from '../backends/ProtocolValidation';
+import { isDisabledSource } from './SourcePolicy';
 
 export class TrackResolutionError extends Error {
     public readonly code = 'TRACK_RESOLUTION_FAILED';
@@ -14,6 +15,11 @@ export class TrackResolver {
     public static async resolve(track: Track, target: Node, source?: Node, signal?: AbortSignal): Promise<Track> {
         return observeOperation(target.manager, 'nyxlink.resolve', async () => {
         signal?.throwIfAborted();
+        const legacy = track as Track & { info?: { sourceName?: string } };
+        const requestedSource = typeof track.getInfo === 'function' ? track.getInfo().sourceName : legacy.info?.sourceName ?? track.sourceName;
+        if (isDisabledSource(requestedSource, target.manager.options?.sources?.disabledSources)) {
+            throw new TrackResolutionError('Requested track uses a disabled track source');
+        }
         const origin = track.backend ?? source?.backend?.kind;
         const destination = target.backend?.kind;
         const internal = track.pluginInfo?.needsStream === true;
@@ -79,7 +85,7 @@ export class TrackResolver {
         if (![info.title, info.author, info.identifier, info.sourceName].every(value => typeof value === 'string') || !validDuration) {
             throw new TrackResolutionError('Destination returned invalid track metadata');
         }
-        if (target.manager.options.sources?.disabledSources?.some(source => source.toLowerCase() === info.sourceName.toLowerCase())) {
+        if (isDisabledSource(info.sourceName, target.manager.options.sources?.disabledSources)) {
             throw new TrackResolutionError('Destination returned a disabled track source');
         }
         const resolved = new Track(data, track.requester, track.origin, []);

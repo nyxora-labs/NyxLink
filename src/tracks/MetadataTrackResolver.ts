@@ -5,6 +5,7 @@ import { readRecordingIdentity } from '../backends/TrackMediaMetadata';
 import { validateLoadResponse } from '../backends/ProtocolValidation';
 import { performance } from 'node:perf_hooks';
 import { awaitWithAbort } from './AbortableLookup';
+import { isDisabledSource } from './SourcePolicy';
 
 export interface MetadataResolutionOptions {
     sources: readonly ('youtube' | 'youtubemusic' | 'soundcloud')[];
@@ -19,10 +20,6 @@ const normalized = (value: string): string[] => [...new Set(value.normalize('NFK
 const similarity = (a: string, b: string): number => {
     const left = normalized(a), right = new Set(normalized(b));
     return left.length && right.size ? left.filter(token => right.has(token)).length / Math.max(left.length, right.size) : 0;
-};
-const canonicalSource = (source: string): string => {
-    const normalized = source.toLowerCase();
-    return normalized === 'ytmusic' ? 'youtubemusic' : normalized;
 };
 // Compare explicit recording-version qualifiers, not ordinary words in song names.
 const versionMarkers = (title: string): string => {
@@ -49,7 +46,7 @@ export async function resolveMetadata(track: Track, node: Node, options: Metadat
     if (seedIdentity.conflict) return;
     const code = seedIdentity.isrc;
     const seedVersion = versionMarkers(seed.title);
-    const disabledSources = new Set((node.manager.options.sources?.disabledSources ?? []).map(canonicalSource));
+    const disabledSources = node.manager.options.sources?.disabledSources;
     const queries = [...new Set([...(code ? [code] : []), `${seed.title} ${seed.author}`])];
     const budgetMs = options.timeoutMs ?? 10000;
     const started = performance.now();
@@ -58,7 +55,7 @@ export async function resolveMetadata(track: Track, node: Node, options: Metadat
     const signal = callerSignal ? AbortSignal.any([timeout.signal, callerSignal]) : timeout.signal;
     try {
         for (const source of new Set<keyof typeof prefixes>(options.sources)) {
-            if (disabledSources.has(source) || node.backend?.featureStatus('source:' + source) === 'unavailable') continue;
+            if (isDisabledSource(source, disabledSources) || node.backend?.featureStatus('source:' + source) === 'unavailable') continue;
             for (const query of queries) {
                 signal.throwIfAborted();
                 const remainingMs = Math.ceil(budgetMs - (performance.now() - started));
@@ -91,7 +88,7 @@ export async function resolveMetadata(track: Track, node: Node, options: Metadat
                 let selected: ITrack | undefined, best = options.minimumScore ?? 0.8;
                 for (const candidate of candidates.slice(0, options.maxCandidates ?? 10)) {
                     const info = candidate.info;
-                    if (info.isStream || !candidate.encoded || disabledSources.has(canonicalSource(info.sourceName))) continue;
+                    if (info.isStream || !candidate.encoded || isDisabledSource(info.sourceName, disabledSources)) continue;
                     // Two explicitly different recording identifiers must not
                     // be considered the same recording merely because the
                     // artist/title/duration happen to match.

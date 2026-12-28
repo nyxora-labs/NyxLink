@@ -1,6 +1,6 @@
-/** Normalize documented source aliases consistently across higher-level audio operations. */
+import { disabledSource } from '../search/SourceRouting';
+
+/** One provider/alias policy for search, playback, preloads, mixer and recovery. */
 export function isDisabledSource(source: string | undefined, disabledSources?: readonly string[]): boolean {
-    if (!source || !disabledSources) return false;
-    const canonical = (name: string) => name.toLowerCase() === 'ytmusic' ? 'youtubemusic' : name.toLowerCase();
-    return disabledSources.some(name => canonical(name) === canonical(source));
+    return typeof source === 'string' && !!disabledSources && disabledSource(source, disabledSources);
 }
