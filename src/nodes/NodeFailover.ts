@@ -5,13 +5,14 @@ import { playbackGuard } from '../players/PlaybackGuard';
 import { NodeSelector } from './NodeSelector';
 import type { Manager } from '../core/Manager';
 import { RecoveryQueue } from './RecoveryQueue';
+import { RecoveryAdmission } from './RecoveryAdmission';
 import { reserveRecovery } from './RecoveryPressure';
 import { retryDelay, retryJitter } from './RetryDelay';
 
 export type FailoverOptions = { maxAttempts?: number; retryDelayMs?: number; retryJitter?: number; preserveOnFailure?: boolean };
 export type FailoverResult = { status: 'recovered' | 'failed' | 'cancelled'; attempts: number; node?: Node; reason?: 'queue-full' };
 const pending = new WeakMap<Player, Promise<FailoverResult>>();
-const queues = new WeakMap<Manager, RecoveryQueue<FailoverResult>>();
+const queues = new WeakMap<Manager, { queue: RecoveryQueue<FailoverResult>; admission: RecoveryAdmission }>();
 
 /** A superseding playback command must release a recovery slot immediately. */
 function waitForRetry(ms: number, signal: AbortSignal): Promise<void> {
@@ -39,15 +40,19 @@ export class NodeFailover {
         // Publish the shared recovery before transfer callbacks can request it again.
         const operation = Promise.resolve().then(() => {
             if (cancelled()) return { status: 'cancelled' as const, attempts: 0 };
-            let queue = queues.get(player.manager);
-            if (!queue) {
+            let coordinator = queues.get(player.manager);
+            if (!coordinator) {
                 const settings = player.manager.options.node;
-                queue = new RecoveryQueue<FailoverResult>(settings?.recoveryConcurrency, settings?.recoveryQueueLimit);
-                queues.set(player.manager, queue);
+                coordinator = {
+                    queue: new RecoveryQueue<FailoverResult>(settings?.recoveryConcurrency, settings?.recoveryQueueLimit),
+                    admission: new RecoveryAdmission(settings?.recoveryConcurrencyPerNode),
+                };
+                queues.set(player.manager, coordinator);
             }
+            const { queue, admission } = coordinator;
             return queue.run(() => {
                 if (cancelled()) return Promise.resolve({ status: 'cancelled' as const, attempts: 0 });
-                return observeOperation(player.manager, 'nyxlink.failover', () => this.attempt(player, source, options),
+                return observeOperation(player.manager, 'nyxlink.failover', () => this.attempt(player, source, options, admission),
                     result => result.status === 'recovered' ? 'success' : result.status === 'failed' ? 'error' : 'cancelled');
             }, () => {
                 player.manager.emit('playerRecoveryFailed', player);
@@ -58,7 +63,7 @@ export class NodeFailover {
         return operation;
     }
 
-    private static async attempt(player: Player, source: Node, options: FailoverOptions): Promise<FailoverResult> {
+    private static async attempt(player: Player, source: Node, options: FailoverOptions, admission: RecoveryAdmission): Promise<FailoverResult> {
         const maxAttempts = options.maxAttempts ?? 3;
         const baseDelay = options.retryDelayMs ?? 0;
         const jitter = retryJitter(options.retryJitter !== undefined ? options.retryJitter : player.manager.options.node?.retryJitter);
@@ -77,22 +82,41 @@ export class NodeFailover {
         let attempts = 0;
         while (attempts < maxAttempts) {
             if (cancelled() || player.node !== owner) return { status: 'cancelled', attempts };
-            const target = player.manager.nodes.findNode({ ...player.nodeSelection, exclude: [...excluded], allowUnhealthyFallback: false });
-            if (!target) break;
+            const selection = { ...player.nodeSelection, exclude: [...excluded], allowUnhealthyFallback: false };
+            const observedVersion = admission.version;
+            const saturated = admission.saturated(player.manager.nodes.nodes.values()).filter(id => !excluded.has(id));
+            const target = player.manager.nodes.findNode({ ...selection, exclude: [...selection.exclude, ...saturated] });
+            if (cancelled() || player.node !== owner) return { status: 'cancelled', attempts };
+            if (!target) {
+                // Saturation alone is not incompatibility or a failed attempt.
+                // Check whether an eligible destination exists without the temporary cap.
+                if (!saturated.length || !player.manager.nodes.findNode(selection)) break;
+                if (cancelled() || player.node !== owner) return { status: 'cancelled', attempts };
+                await admission.waitForChange(observedVersion, guard.signal);
+                continue;
+            }
+            const releaseSlot = admission.acquire(target);
+            if (!releaseSlot) {
+                await admission.waitForChange(observedVersion, guard.signal);
+                continue;
+            }
             excluded.add(target.identifier);
             attempts++;
             const transferTicket = ticket + 1;
             let restored = false;
-            const releaseReservation = reserveRecovery(target);
+            let releaseReservation: ((arrived: boolean) => void) | undefined;
             try {
+                releaseReservation = reserveRecovery(target);
                 const transferring = player.transferNode(target);
                 // transferNode owns one increment; a listener may already have issued a newer command.
                 if (guard.ticket > ticket) ticket = transferTicket;
                 restored = await transferring;
             } catch { /* A different candidate may still recover the snapshot. */ }
             finally {
-                releaseReservation(restored && player.node === target && !player.destroyed && !player.manager.destroyed &&
-                    target.connected && !target.destroyed && player.manager.nodes.nodes.get(target.identifier) === target);
+                try {
+                    releaseReservation?.(restored && player.node === target && !player.destroyed && !player.manager.destroyed &&
+                        target.connected && !target.destroyed && player.manager.nodes.nodes.get(target.identifier) === target);
+                } finally { releaseSlot(); }
             }
             if (player.destroyed || source.destroyed || player.manager.destroyed || !guard.isCurrent(ticket)) return { status: 'cancelled', attempts };
             if (restored && player.node === target) {

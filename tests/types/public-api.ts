@@ -456,3 +456,6 @@ void node.rest.updatePlayer('123456789012345678',extendedTrackUpdate);
 // @ts-expect-error nextTrack selectors cannot be combined
 const invalidNextTrack: import('../../dist').NodeLinkNextTrackUpdate = {encoded:'fixture',identifier:'fixture'};
 void invalidNextTrack;
+
+const recoveryNodeOptions: import('../../dist').INodeOptions = {recoveryConcurrency:8,recoveryConcurrencyPerNode:2,recoveryQueueLimit:100};
+void recoveryNodeOptions;

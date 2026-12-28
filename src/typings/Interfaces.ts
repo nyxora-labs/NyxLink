@@ -199,6 +199,8 @@ export interface IVoiceConnectionOptions {
 export interface INodeOptions {
     retryJitter?: number;
     recoveryConcurrency?: number;
+    /** Optional concurrent automatic transfers per destination, 1–100; no cap by default. */
+    recoveryConcurrencyPerNode?: number;
     recoveryQueueLimit?: number;
     circuitBreaker?: CircuitBreakerOptions | false;
     failover?: FailoverOptions;

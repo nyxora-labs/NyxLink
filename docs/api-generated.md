@@ -2196,6 +2196,7 @@ export interface INodeFailoverReport {
 export interface INodeOptions {
     retryJitter?: number;
     recoveryConcurrency?: number;
+    recoveryConcurrencyPerNode?: number;
     recoveryQueueLimit?: number;
     circuitBreaker?: CircuitBreakerOptions | false;
     failover?: FailoverOptions;
