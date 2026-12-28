@@ -114,3 +114,8 @@ Capability registration now snapshots the input sets rather than retaining a mut
 The shared NodeLink JSON extension transport now captures backend/socket/session before awaiting guild ownership, rejects stale acknowledgements and errors, and never follows redirects or retries. This closes a race where a previously constructed session URL could be used after the lease check completed on a replacement session. LavaSearch uses the same origin/timeout fencing. No public declaration changes.
 
 Redis 7 integration at `bc582fb` exposed a regression in the new extension transport: the capability assertion ran before the lost-lease check, hiding the lease error. The lease check is again prioritized for guild mutations, while the backend/socket/session snapshot is still captured before the await and checked afterward. The original Redis integration assertion is unchanged and a targeted regression test covers zero transport/capability calls after lease failure. See [run 46084749215](https://github.com/SebasLoadJs/NyxLink/actions/runs/46084749215). Other general validation, protocol, CodeQL and endurance workflows passed on that revision; XM remains the external matrix blocker.
+
+
+### Stream gateway observation
+
+Native NodeLink ICY radio metadata and EternalBox Info/Jump now have validated typed observations through `nodeLinkStreamEvent` (or `readNodeLinkStreamEvent` for raw messages), with legacy events unchanged. Wire beat indices and nullable station fields are retained without treating them as position or queue events. Live stream acceptance is still separate from synthetic contract tests.

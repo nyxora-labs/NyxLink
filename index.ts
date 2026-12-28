@@ -1,6 +1,8 @@
 export { readNodeLinkLyricsEvent } from './src/backends/NodeLinkLyricsEvents';
 export type { NodeLinkLyricWord, NodeLinkLyricAnnotation, NodeLinkPlaybackLyricLine, NodeLinkLyricsObservation } from './src/backends/NodeLinkLyricsEvents';
 export type { NodeLinkMediaLookup, NodeLinkMediaLookupResult, NodeLinkMediaRecording, NodeLinkMediaCredit } from './src/backends/NodeLinkMediaLookup';
+export { readNodeLinkStreamEvent } from './src/backends/NodeLinkStreamEvents';
+export type { NodeLinkStreamObservation, NodeLinkStreamTrackReference, NodeLinkEternalBoxMetadata, NodeLinkIcyMetadata } from './src/backends/NodeLinkStreamEvents';
 export { readNodeLinkPlayerTelemetry } from './src/backends/NodeLinkPlayerTelemetry';
 export type { NodeLinkPlayerTelemetry, NodeLinkVisualizationSnapshot, NodeLinkMusicAnalysisSnapshot, NodeLinkAudioProcessingSnapshot } from './src/backends/NodeLinkPlayerTelemetry';
 export { readNodeLinkMediaMetadata } from './src/backends/NodeLinkMediaMetadata';

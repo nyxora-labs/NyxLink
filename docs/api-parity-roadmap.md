@@ -195,3 +195,11 @@ if (sample?.visualization) {
     const levels = sample.visualization.rms;
 }
 ```
+
+### Native stream event parity (NodeLink 3.10.0)
+
+The released [gateway constants](https://github.com/PerformanC/NodeLink/blob/c7769333e72a57d287de7fe7c3e7a9b98cd7ab10/src/constants.ts) include StreamMetadataEvent, EternalBoxInfoEvent and EternalBoxJumpEvent. [The player emitter](https://github.com/PerformanC/NodeLink/blob/c7769333e72a57d287de7fe7c3e7a9b98cd7ab10/src/playback/player.ts#L1560-L1594) carries the radio payload as `stream`, not `metadata`, and beat navigation as `eternalbox`. [The ICY decoder](https://github.com/PerformanC/NodeLink/blob/c7769333e72a57d287de7fe7c3e7a9b98cd7ab10/src/playback/icyMetadata.ts) defines nullable station headers, raw/parsed metadata, fields and receivedAt. [The EternalBox source](https://github.com/PerformanC/NodeLink/blob/c7769333e72a57d287de7fe7c3e7a9b98cd7ab10/src/sources/eternalbox.ts#L1490-L1506) sends loop/jump beat indices; these are not timestamps or queue indices.
+
+NyxLink adds `readNodeLinkStreamEvent` and the typed `nodeLinkStreamEvent` manager observation while preserving the original raw streamMetadata, eternalBoxInfo and eternalBoxJump events. The projection validates native field names, bounds untrusted strings/ICY maps, preserves nulls and beat indices, omits full provider/user data, and is detached. Explicit links are untrusted values, never fetched. Events without a usable track encoding remain available through legacy raw events only. Observations are fenced to current node/session/socket/backend, player ownership and track attempt, including same-encoding replacements when wire markers are present; no synthetic starts, queue moves or seeks are generated. Real radio/EternalBox server playback remains acceptance work.
+
+The pinned [Lavalink 4.3.0 WebSocket contract](https://github.com/lavalink-devs/Lavalink/blob/cb2b3b4ad3a302f2c0f511d5ec04788657e2d133/docs/api/websocket.md) lists the five core event names (TrackStart, TrackEnd, TrackException, TrackStuck and WebSocketClosed), already dispatched in NyxLink. This event-name audit is not proof of every payload or live plugin behavior; those remain separately tested.

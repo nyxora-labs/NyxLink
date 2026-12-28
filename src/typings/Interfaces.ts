@@ -114,6 +114,7 @@ export interface IManagerEvents {
     streamMetadata: (player: Player, payload?: any) => void;
     eternalBoxInfo: (player: Player, payload?: any) => void;
     eternalBoxJump: (player: Player, payload?: any) => void;
+    nodeLinkStreamEvent: (player: Player, observation: import('../backends/NodeLinkStreamEvents').NodeLinkStreamObservation) => void;
 }
 
 export type FailoverReasonCode = 'source-cleanup-failed' | 'intent-cancelled' | 'restart-rejected' | 'migration-error';

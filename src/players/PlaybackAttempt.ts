@@ -158,6 +158,16 @@ export class PlaybackAttempt {
         return !!attempt && !attempt.ended;
     }
 
+    /** Passive event correlation: never create, promote or end a playback attempt. */
+    public matchesObservation(node: Node, track: TrackData): boolean {
+        if (this.player.destroyed || this.player.node !== node || !track.encoded || this.player.current?.encoded !== track.encoded) return false;
+        const attempt = this.current;
+        if (!attempt) return true;
+        const identity = attempt.wire ? marker(track) : undefined;
+        return !attempt.ended && attempt.node === node && attempt.ticket === playbackGuard(this.player).ticket &&
+            attempt.encoded === track.encoded && (!identity || identity.id === attempt.id);
+    }
+
     /** The choice belongs to the current playback attempt, not the next-play default. */
     public audioSelection(encoded: string): AudioSelection | undefined {
         const attempt = this.current;

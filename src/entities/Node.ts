@@ -5,6 +5,7 @@ import { requireMixId, requireMixVolume } from '../backends/NodeLinkMixContracts
 import { validateTrackResponse } from '../backends/ProtocolValidation';
 import { normalizeBackendStats } from '../backends/ReleasedApiContracts';
 import { readNodeLinkLyricsEvent } from '../backends/NodeLinkLyricsEvents';
+import { readNodeLinkStreamEvent } from '../backends/NodeLinkStreamEvents';
 import { readLavaLyricsEvent, hasLavaLyricsPlugin } from '../backends/LavaLyricsContracts';
 import { readSponsorBlockEvent } from '../backends/SponsorBlockEvents';
 import type { NodeLinkDiscoveryOptions } from '../backends/NodeLinkSearchContracts';
@@ -158,16 +159,21 @@ type PlayerConnectedEvent = LavalinkEventBase & {
 
 type EternalBoxInfoEvent = LavalinkEventBase & {
   type: "EternalBoxInfoEvent";
+  track?: ITrack;
+  eternalbox?: unknown;
   info?: Record<string, any>;
 };
 
 type EternalBoxJumpEvent = LavalinkEventBase & {
   type: "EternalBoxJumpEvent";
   track?: ITrack;
+  eternalbox?: unknown;
 };
 
 type StreamMetadataEvent = LavalinkEventBase & {
   type: "StreamMetadataEvent";
+  track?: ITrack;
+  stream?: unknown;
   metadata?: Record<string, any>;
 };
 
@@ -1749,16 +1755,31 @@ export class Node {
     this.manager.emit("playerConnected", player, payload);
   }
 
+  private emitStreamObservation(player: Player, payload: EternalBoxInfoEvent | EternalBoxJumpEvent | StreamMetadataEvent,
+    legacy: 'eternalBoxInfo' | 'eternalBoxJump' | 'streamMetadata'): void {
+    const backend = this.backend, session = this.sessionId, socket = this.socket, generation = this.backendGeneration;
+    const guard = playbackGuard(player), ticket = guard.ticket, track = player.current;
+    const observation = backend?.kind === 'nodelink' ? readNodeLinkStreamEvent(payload) : undefined;
+    const matches = observation?.guildId === player.guildId && payload.track &&
+      playbackAttempt(player).matchesObservation(this, payload.track);
+    this.manager.emit(legacy, player, payload);
+    if (!observation || !matches || this.destroyed || this.manager.destroyed || this.backend !== backend ||
+      this.sessionId !== session || this.socket !== socket || this.backendGeneration !== generation ||
+      player.destroyed || player.node !== this || this.manager.players.get(player.guildId) !== player ||
+      !guard.isCurrent(ticket) || player.current !== track) return;
+    this.manager.emit('nodeLinkStreamEvent', player, observation);
+  }
+
   private handleEternalBoxInfo(player: any, payload: EternalBoxInfoEvent): void {
-    this.manager.emit("eternalBoxInfo", player, payload);
+    this.emitStreamObservation(player, payload, "eternalBoxInfo");
   }
 
   private handleEternalBoxJump(player: any, payload: EternalBoxJumpEvent): void {
-    this.manager.emit("eternalBoxJump", player, payload);
+    this.emitStreamObservation(player, payload, "eternalBoxJump");
   }
 
   private handleStreamMetadata(player: any, payload: StreamMetadataEvent): void {
-    this.manager.emit("streamMetadata", player, payload);
+    this.emitStreamObservation(player, payload, "streamMetadata");
   }
 
   private emitLyricsObservation(player: Player, payload: LyricsFoundEvent | LyricsLineEvent | LyricsNotFoundEvent,

@@ -1932,6 +1932,7 @@ export interface IManagerEvents {
     streamMetadata: (player: Player, payload?: any) => void;
     eternalBoxInfo: (player: Player, payload?: any) => void;
     eternalBoxJump: (player: Player, payload?: any) => void;
+    nodeLinkStreamEvent: (player: Player, observation: import('../backends/NodeLinkStreamEvents').NodeLinkStreamObservation) => void;
 }
 ```
 
@@ -3561,6 +3562,22 @@ export declare const nodeLinkDiscoveryTypes: readonly [
 ];
 ```
 
+## NodeLinkEternalBoxMetadata
+
+[Source declaration](../src/backends/NodeLinkStreamEvents.ts)
+
+```ts
+export interface NodeLinkEternalBoxMetadata {
+    id: string;
+    service?: string | null;
+    analysisSummary?: Partial<Record<'durationMs' | 'beats' | 'bars' | 'sections' | 'tatums' | 'segments', number | null>> | null;
+    spotify?: (Partial<Record<'id' | 'url' | 'isrc' | 'artworkUrl' | 'previewUrl', string | null>> & {
+        durationMs?: number | null;
+    }) | null;
+    links?: Partial<Record<'jukeboxPage' | 'analysisUrl' | 'streamUrl' | 'ogAudioSource' | 'spotifyUrl', string | null>>;
+}
+```
+
 ## NodeLinkHlsManifest
 
 [Source declaration](../src/backends/NodeLinkHlsContracts.ts)
@@ -3597,6 +3614,29 @@ export interface NodeLinkHlsOptions {
 export interface NodeLinkHlsReadOptions {
     signal?: AbortSignal;
     timeoutMs?: number;
+}
+```
+
+## NodeLinkIcyMetadata
+
+[Source declaration](../src/backends/NodeLinkStreamEvents.ts)
+
+```ts
+export interface NodeLinkIcyMetadata {
+    receivedAt: number;
+    icy: {
+        name: string | null;
+        description: string | null;
+        genre: string | null;
+        url: string | null;
+        bitrate: string | null;
+    };
+    metadata: {
+        raw: string;
+        streamTitle: string | null;
+        streamUrl: string | null;
+        fields: Record<string, string>;
+    };
 }
 ```
 
@@ -4143,6 +4183,46 @@ export interface NodeLinkStreamFormats {
     seekable: boolean;
     byteRangeSupported: boolean;
     formats: NodeLinkStreamFormat[];
+}
+```
+
+## NodeLinkStreamObservation
+
+[Source declaration](../src/backends/NodeLinkStreamEvents.ts)
+
+```ts
+export type NodeLinkStreamObservation = {
+    guildId: string;
+    track: NodeLinkStreamTrackReference;
+    kind: 'icy';
+    stream: NodeLinkIcyMetadata;
+} | {
+    guildId: string;
+    track: NodeLinkStreamTrackReference;
+    kind: 'eternalBoxInfo';
+    eternalbox: NodeLinkEternalBoxMetadata;
+} | {
+    guildId: string;
+    track: NodeLinkStreamTrackReference;
+    kind: 'eternalBoxJump';
+    eternalbox: {
+        id: string;
+        fromBeat: number;
+        toBeat: number;
+        type: 'jump' | 'loop';
+    };
+};
+```
+
+## NodeLinkStreamTrackReference
+
+[Source declaration](../src/backends/NodeLinkStreamEvents.ts)
+
+```ts
+export interface NodeLinkStreamTrackReference {
+    encoded: string;
+    identifier?: string;
+    sourceName?: string;
 }
 ```
 
@@ -5036,6 +5116,14 @@ export declare function readNodeLinkMediaMetadata(pluginInfo: unknown): NodeLink
 
 ```ts
 export declare function readNodeLinkPlayerTelemetry(player: unknown): NodeLinkPlayerTelemetry | undefined;
+```
+
+## readNodeLinkStreamEvent
+
+[Source declaration](../src/backends/NodeLinkStreamEvents.ts)
+
+```ts
+export declare function readNodeLinkStreamEvent(value: unknown): NodeLinkStreamObservation | undefined;
 ```
 
 ## readSponsorBlockEvent
