@@ -393,3 +393,41 @@ test('destination track decoding respects explicitly disabled source policy', as
   assert.equal(song.backend, 'lavalink');
   assert.equal(song.encoded, 'encoded-blocked-on-destination');
 });
+
+const { resolveMetadata } = require('../dist/src/tracks/MetadataTrackResolver');
+function metadataFixture(sourceName, title, isrc, pluginInfo = {}) {
+  return { encoded: 'fixture-' + title, info: {
+    title, author:'Fixture artist', identifier:'fixture', sourceName, length:120000,
+    position:0, isSeekable:true, isStream:false, uri:null, isrc
+  }, pluginInfo, userData:{} };
+}
+function metadataNode(loadTracks, disabledSources = []) {
+  return { manager:{options:{sources:{disabledSources}}}, rest:{loadTracks} };
+}
+test('metadata fallback prefers nested source ISRC and rejects inconsistent candidates', async () => {
+  const mediaId = (provider, isrc) => ({media:{provider,artists:[],identifiers:{isrc}}});
+  const seed = new Track(metadataFixture('spotify','Fixture song',null,mediaId('spotify','USABC1234567')),undefined,undefined,[]);
+  const wrong = metadataFixture('youtube','Fixture song','USABC1234567',mediaId('youtube','GBABC1234567'));
+  const right = metadataFixture('youtube','Fixture song',null,mediaId('youtube','USABC1234567'));
+  const calls = [];
+  const node = metadataNode(async query => {calls.push(query); return {loadType:'search',data:[wrong,right]};});
+  assert.equal(await resolveMetadata(seed,node,{sources:['youtube']}),right);
+  assert.deepEqual(calls,['ytsearch:USABC1234567']);
+  const conflict = new Track(metadataFixture('spotify','Fixture song','GBABC1234567',mediaId('spotify','USABC1234567')),undefined,undefined,[]);
+  assert.equal(await resolveMetadata(conflict,node,{sources:['youtube']}),undefined);
+  assert.equal(calls.length,1);
+});
+test('metadata fallback excludes mismatched recording versions even at permissive scores', async () => {
+  const seed = new Track(metadataFixture('spotify','Fixture song',null),undefined,undefined,[]);
+  const variants = ['Fixture song (Live)','Fixture song - Remix','Fixture song acoustic'].map(title=>metadataFixture('youtube',title,null));
+  const node = metadataNode(async () => ({loadType:'search',data:variants}));
+  assert.equal(await resolveMetadata(seed,node,{sources:['youtube'],minimumScore:0.5}),undefined);
+  const correct = metadataFixture('youtube','Fixture song',null);
+  node.rest.loadTracks = async () => ({loadType:'search',data:[...variants,correct]});
+  assert.equal(await resolveMetadata(seed,node,{sources:['youtube']}),correct);
+});
+test('metadata fallback respects the ytmusic disabled-source alias', async () => {
+  const seed = new Track(metadataFixture('spotify','Fixture song',null),undefined,undefined,[]);
+  const node = metadataNode(async () => {throw new Error('disabled source must not be queried');},['ytmusic']);
+  assert.equal(await resolveMetadata(seed,node,{sources:['youtubemusic']}),undefined);
+});

@@ -5931,6 +5931,7 @@ export declare class Track {
     getHoloMetadata(): HoloTrackMetadata | undefined;
     getLavaSrcMetadata(): LavaSrcTrackMetadata | undefined;
     getNodeLinkMediaMetadata(): NodeLinkMediaMetadata | undefined;
+    getMediaMetadata(): TrackMediaMetadata;
     isPartialTrack(): boolean;
     get thumbnail(): string | null;
     setRequester(requester: any): this;
@@ -5954,6 +5955,43 @@ export declare class TrackCodec {
         encoded: string;
         position?: number;
     }): Track;
+}
+```
+
+## TrackMediaMetadata
+
+[Source declaration](../src/backends/TrackMediaMetadata.ts)
+
+```ts
+export interface TrackMediaMetadata {
+    sourceName?: string;
+    title: string;
+    author: string;
+    durationMs?: number;
+    isrc?: string;
+    isrcConflict?: boolean;
+    artworkUrl?: string;
+    album?: {
+        name?: string;
+        url?: string;
+        artworkUrl?: string;
+    };
+    artists?: Array<{
+        name: string;
+        url?: string;
+        artworkUrl?: string;
+    }>;
+    canvas?: {
+        url: string;
+        id?: string;
+        uri?: string;
+    };
+    motionArtwork?: {
+        url: string;
+        scope?: 'track' | 'album';
+    };
+    previewUrl?: string;
+    isPreview?: boolean;
 }
 ```
 

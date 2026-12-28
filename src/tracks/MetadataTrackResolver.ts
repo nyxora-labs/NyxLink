@@ -1,6 +1,7 @@
 import type { Node } from '../entities/Node';
 import type { Track } from '../entities/Track';
 import type { ITrack } from '../typings/Interfaces';
+import { readRecordingIdentity } from '../backends/TrackMediaMetadata';
 import { validateLoadResponse } from '../backends/ProtocolValidation';
 import { performance } from 'node:perf_hooks';
 import { awaitWithAbort } from './AbortableLookup';
@@ -19,9 +20,17 @@ const similarity = (a: string, b: string): number => {
     const left = normalized(a), right = new Set(normalized(b));
     return left.length && right.size ? left.filter(token => right.has(token)).length / Math.max(left.length, right.size) : 0;
 };
-const isrc = (value: unknown): string | undefined => {
-    const normalized = typeof value === 'string' ? value.replaceAll('-', '').toUpperCase() : '';
-    return /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(normalized) ? normalized : undefined;
+const canonicalSource = (source: string): string => {
+    const normalized = source.toLowerCase();
+    return normalized === 'ytmusic' ? 'youtubemusic' : normalized;
+};
+// Compare explicit recording-version qualifiers, not ordinary words in song names.
+const versionMarkers = (title: string): string => {
+    const groups = title.toLowerCase().match(/\([^)]*\)|\[[^\]]*\]|\s[-–—]\s[^-–—]+$/g) ?? [];
+    const suffix = title.toLowerCase().match(/\s(live|remix|cover|acoustic|instrumental|karaoke|remaster(?:ed)?|sped up|slowed|nightcore)$/);
+    const qualifiers = [...groups, ...(suffix ? [suffix[1]] : [])].join(' ');
+    const markers = qualifiers.match(/\b(live|remix|cover|acoustic|instrumental|karaoke|remaster(?:ed)?|sped up|slowed|nightcore)\b/g) ?? [];
+    return [...new Set(markers.map(marker => marker.startsWith('remaster') ? 'remaster' : marker))].sort().join(',');
 };
 
 /** Explicit fallback policy against the destination itself, with no native-provider recursion. */
@@ -36,8 +45,11 @@ export async function resolveMetadata(track: Track, node: Node, options: Metadat
     }
     const seed = track.getInfo();
     if (seed.isStream || !seed.title?.trim() || !seed.author?.trim()) return;
-    const code = isrc(seed.isrc);
-    const disabledSources = new Set((node.manager.options.sources?.disabledSources ?? []).map(source => source.toLowerCase()));
+    const seedIdentity = readRecordingIdentity(seed, track.pluginInfo);
+    if (seedIdentity.conflict) return;
+    const code = seedIdentity.isrc;
+    const seedVersion = versionMarkers(seed.title);
+    const disabledSources = new Set((node.manager.options.sources?.disabledSources ?? []).map(canonicalSource));
     const queries = [...new Set([...(code ? [code] : []), `${seed.title} ${seed.author}`])];
     const budgetMs = options.timeoutMs ?? 10000;
     const started = performance.now();
@@ -79,16 +91,19 @@ export async function resolveMetadata(track: Track, node: Node, options: Metadat
                 let selected: ITrack | undefined, best = options.minimumScore ?? 0.8;
                 for (const candidate of candidates.slice(0, options.maxCandidates ?? 10)) {
                     const info = candidate.info;
-                    if (info.isStream || !candidate.encoded || disabledSources.has(info.sourceName.toLowerCase())) continue;
+                    if (info.isStream || !candidate.encoded || disabledSources.has(canonicalSource(info.sourceName))) continue;
                     // Two explicitly different recording identifiers must not
                     // be considered the same recording merely because the
                     // artist/title/duration happen to match.
-                    const candidateIsrc = isrc(info.isrc);
-                    if (code && candidateIsrc && candidateIsrc !== code) continue;
+                    const identity = readRecordingIdentity(info, candidate.pluginInfo);
+                    const candidateIsrc = identity.isrc;
+                    if (identity.conflict || code && candidateIsrc && candidateIsrc !== code) continue;
+                    const exactRecording = !!code && candidateIsrc === code;
+                    if (!exactRecording && seedVersion !== versionMarkers(info.title)) continue;
                     const difference = Math.abs(seed.length - info.length);
                     const tolerance = options.durationToleranceMs ?? 10000;
                     if (seed.length > 0 && info.length > 0 && difference > tolerance) continue;
-                    const score = code && isrc(info.isrc) === code ? 1 :
+                    const score = exactRecording ? 1 :
                         similarity(seed.title, info.title) * 0.5 + similarity(seed.author, info.author) * 0.35 +
                         (seed.length > 0 && info.length > 0 ? Math.max(0, 1 - difference / tolerance) * 0.15 : 0);
                     if (score >= best && (!selected || score > best)) { best = score; selected = candidate; }
