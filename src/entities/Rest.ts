@@ -20,7 +20,7 @@ import { validateLoadResponse, validateTrackResponse, validatePlayerRead, valida
 import { HttpError } from "../errors/HttpError";
 import type { BackendAdapter } from "../backends/BackendAdapter";
 import { resolveExtensionRoute, type ExtensionOperation, type ExtensionRouteParameters } from "../backends/ExtensionRoutes";
-import { preparePlayerUpdate, type PlayerUpdatePayload, type PlayerUpdateAcknowledgement, type SessionUpdateResponse } from "../backends/ProtocolContracts";
+import { preparePlayerUpdate, type PlayerUpdatePayload, type NodeLinkExtendedPlayerUpdate, type PlayerUpdateAcknowledgement, type SessionUpdateResponse } from "../backends/ProtocolContracts";
 import { FeatureUnavailableError } from "../errors/FeatureUnavailableError";
 import { PlayerOperationCancelledError } from "../errors/PlayerOperationCancelledError";
 import { readNodeLinkPlayerTelemetry, type NodeLinkPlayerTelemetry } from "../backends/NodeLinkPlayerTelemetry";
@@ -427,11 +427,13 @@ export class Rest {
         return telemetry;
     }
 
-    public async updatePlayer(guildId: string, data: PlayerUpdatePayload, noReplace: boolean = false): Promise<PlayerUpdateAcknowledgement | null> {
+    public updatePlayer(guildId: string, data: PlayerUpdatePayload, noReplace?: boolean): Promise<PlayerUpdateAcknowledgement | null>;
+    public updatePlayer(guildId: string, data: NodeLinkExtendedPlayerUpdate, noReplace?: boolean): Promise<PlayerUpdateAcknowledgement | null>;
+    public async updatePlayer(guildId: string, data: NodeLinkExtendedPlayerUpdate, noReplace: boolean = false): Promise<PlayerUpdateAcknowledgement | null> {
         return this.updatePlayerRequest(guildId, data, noReplace);
     }
 
-    private async updatePlayerRequest(guildId: string, data: PlayerUpdatePayload, noReplace: boolean): Promise<PlayerUpdateAcknowledgement | null> {
+    private async updatePlayerRequest(guildId: string, data: NodeLinkExtendedPlayerUpdate, noReplace: boolean): Promise<PlayerUpdateAcknowledgement | null> {
         requireGuildId(guildId);
         const requestSession = this.node.sessionId;
         const requestBackend = this.node.backend;

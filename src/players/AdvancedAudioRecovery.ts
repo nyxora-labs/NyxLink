@@ -1,11 +1,11 @@
 import type { Node } from '../entities/Node';
-import type { IFilters, IFadingOptions } from '../typings/Interfaces';
+import type { IFilters, NodeLinkFadingOptions } from '../typings/Interfaces';
 import type { CrossfadeOptions } from '../backends/NodeLinkContracts';
-import type { PlayerUpdatePayload } from '../backends/ProtocolContracts';
+import type { PlayerUpdatePayload, NodeLinkExtendedPlayerUpdate } from '../backends/ProtocolContracts';
 
 export const nativeFilterKeys = ['echo', 'chorus', 'compressor', 'highpass', 'phaser', 'spatial', 'reverb', 'flanger', 'phonograph', 'tesseract'] as const;
 export interface AdvancedAudioIntent {
-    fading?: IFadingOptions;
+    fading?: NodeLinkFadingOptions;
     crossfade?: CrossfadeOptions;
     loudnessNormalizer?: boolean;
     audioTrackId?: string;
@@ -18,7 +18,7 @@ export function canSendNativeAudio(node: Pick<Node, 'isNodeLink' | 'backend'>, f
 }
 
 /** Copy only compatible native controls; never mutate the remembered intent. */
-export function projectAdvancedAudio(payload: PlayerUpdatePayload, node: Pick<Node, 'isNodeLink' | 'backend'>,
+export function projectAdvancedAudio(payload: NodeLinkExtendedPlayerUpdate, node: Pick<Node, 'isNodeLink' | 'backend'>,
     intent: AdvancedAudioIntent, suspended?: string[]): void {
     for (const feature of ['fading', 'crossfade', 'loudnessNormalizer', 'nextTrack'] as const) {
         const value = intent[feature];

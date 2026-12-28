@@ -662,6 +662,36 @@ export interface IFadingOptions {
     ducking?: IFadingSection;
 }
 
+export type NodeLinkFadingType = 'volume' | 'tape' | 'scratch' | 'both';
+
+export type NodeLinkScratchStyle = 'wash' | 'backspin' | 'baby' | 'start' | 'stop' | 'random';
+
+export type NodeLinkFadingCurve = FadingCurve | 'sine' | 'sinusoidal';
+
+export interface NodeLinkFadingSection {
+    duration?: number;
+    curve?: NodeLinkFadingCurve | NodeLinkScratchStyle;
+    type?: NodeLinkFadingType;
+}
+
+export interface NodeLinkDuckingOptions {
+    enabled?: boolean;
+    duration?: number;
+    targetVolume?: number;
+    curve?: NodeLinkFadingCurve;
+}
+
+export interface NodeLinkFadingOptions {
+    enabled?: boolean;
+    trackStart?: NodeLinkFadingSection;
+    trackEnd?: NodeLinkFadingSection;
+    trackStop?: NodeLinkFadingSection;
+    seek?: NodeLinkFadingSection;
+    pause?: NodeLinkFadingSection;
+    resume?: NodeLinkFadingSection;
+    ducking?: NodeLinkDuckingOptions;
+}
+
 export interface ILyricsLine {
     text: string;
     time: number | null;

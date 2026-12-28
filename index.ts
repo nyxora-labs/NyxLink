@@ -52,7 +52,7 @@ export type { LavaLyricsData, LavaLyricsLine, LavaLyricsOptions, LavaLyricsObser
 export { lavalinkSponsorBlockCategories } from './src/backends/LavalinkSponsorBlockContracts';
 export type { LavalinkSponsorBlockCategory } from './src/backends/LavalinkSponsorBlockContracts';
 export type { ExtensionOperation, ExtensionRoute, ExtensionRouteParameters } from './src/backends/ExtensionRoutes';
-export type { CommonPlayerUpdate, NodeLinkPlayerUpdate, PlayerUpdatePayload, PlayerTrackUpdate, PlayerVoiceUpdate, PlayerUpdateAcknowledgement, SessionUpdateResponse } from './src/backends/ProtocolContracts';
+export type { CommonPlayerUpdate, NodeLinkPlayerUpdate, PlayerUpdatePayload, NodeLinkExtendedPlayerUpdate, PlayerTrackUpdate, PlayerVoiceUpdate, PlayerUpdateAcknowledgement, SessionUpdateResponse } from './src/backends/ProtocolContracts';
 export { BackendDetector } from './src/backends/BackendDetector';
 export { LavalinkAdapter } from './src/backends/LavalinkAdapter';
 export { NodeLinkAdapter } from './src/backends/NodeLinkAdapter';

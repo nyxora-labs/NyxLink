@@ -1,5 +1,5 @@
 import { CapabilityRegistry, type CapabilityDescription, type CapabilityState } from './CapabilityRegistry';
-import { nodeLinkPlayerFeatures, preparePlayerUpdate, type PlayerUpdatePayload } from './ProtocolContracts';
+import { nodeLinkPlayerFeatures, preparePlayerUpdate, type PlayerUpdatePayload, type NodeLinkExtendedPlayerUpdate } from './ProtocolContracts';
 import { nodeLinkExtensionFeatures, resolveExtensionRoute, type ExtensionOperation, type ExtensionRouteParameters, type ExtensionRoute } from './ExtensionRoutes';
 export type { CapabilityState } from './CapabilityRegistry';
 export type BackendKind = 'lavalink' | 'nodelink';
@@ -39,7 +39,9 @@ export abstract class BackendAdapter {
         return this.plugins.find(plugin => plugin.name.toLowerCase() === name.toLowerCase());
     }
 
-    public preparePlayerUpdate(payload: PlayerUpdatePayload, channelId?: string): PlayerUpdatePayload {
+    public preparePlayerUpdate(payload: PlayerUpdatePayload, channelId?: string): PlayerUpdatePayload;
+    public preparePlayerUpdate<T extends NodeLinkExtendedPlayerUpdate>(payload: T, channelId?: string): T;
+    public preparePlayerUpdate(payload: NodeLinkExtendedPlayerUpdate, channelId?: string): NodeLinkExtendedPlayerUpdate {
         return preparePlayerUpdate(this.kind, payload, channelId, feature => this.featureStatus(feature) === 'unavailable');
     }
 

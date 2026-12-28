@@ -622,6 +622,7 @@ export declare abstract class BackendAdapter {
     listFeatures(): CapabilityDescription[];
     getPlugin(name: string): BackendPlugin | undefined;
     preparePlayerUpdate(payload: PlayerUpdatePayload, channelId?: string): PlayerUpdatePayload;
+    preparePlayerUpdate<T extends NodeLinkExtendedPlayerUpdate>(payload: T, channelId?: string): T;
     resolveExtension(operation: ExtensionOperation, params?: ExtensionRouteParameters): ExtensionRoute;
     recordFeature(feature: string, state: CapabilityState): void;
 }
@@ -3643,6 +3644,19 @@ export declare const nodeLinkDiscoveryTypes: readonly [
 ];
 ```
 
+## NodeLinkDuckingOptions
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export interface NodeLinkDuckingOptions {
+    enabled?: boolean;
+    duration?: number;
+    targetVolume?: number;
+    curve?: NodeLinkFadingCurve;
+}
+```
+
 ## NodeLinkEternalBoxMetadata
 
 [Source declaration](../src/backends/NodeLinkStreamEvents.ts)
@@ -3657,6 +3671,62 @@ export interface NodeLinkEternalBoxMetadata {
     }) | null;
     links?: Partial<Record<'jukeboxPage' | 'analysisUrl' | 'streamUrl' | 'ogAudioSource' | 'spotifyUrl', string | null>>;
 }
+```
+
+## NodeLinkExtendedPlayerUpdate
+
+[Source declaration](../src/backends/ProtocolContracts.ts)
+
+```ts
+export type NodeLinkExtendedPlayerUpdate = Omit<NodeLinkPlayerUpdate, 'filters' | 'fading'> & {
+    filters?: NodeLinkFilterPayload;
+    fading?: NodeLinkFadingOptions;
+} & Record<string, unknown>;
+```
+
+## NodeLinkFadingCurve
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export type NodeLinkFadingCurve = FadingCurve | 'sine' | 'sinusoidal';
+```
+
+## NodeLinkFadingOptions
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export interface NodeLinkFadingOptions {
+    enabled?: boolean;
+    trackStart?: NodeLinkFadingSection;
+    trackEnd?: NodeLinkFadingSection;
+    trackStop?: NodeLinkFadingSection;
+    seek?: NodeLinkFadingSection;
+    pause?: NodeLinkFadingSection;
+    resume?: NodeLinkFadingSection;
+    ducking?: NodeLinkDuckingOptions;
+}
+```
+
+## NodeLinkFadingSection
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export interface NodeLinkFadingSection {
+    duration?: number;
+    curve?: NodeLinkFadingCurve | NodeLinkScratchStyle;
+    type?: NodeLinkFadingType;
+}
+```
+
+## NodeLinkFadingType
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export type NodeLinkFadingType = 'volume' | 'tape' | 'scratch' | 'both';
 ```
 
 ## NodeLinkFilterPayload
@@ -4123,8 +4193,7 @@ export interface NodeLinkPlayerTelemetry {
 [Source declaration](../src/backends/ProtocolContracts.ts)
 
 ```ts
-export interface NodeLinkPlayerUpdate extends Omit<CommonPlayerUpdate, 'filters'> {
-    filters?: NodeLinkFilterPayload;
+export interface NodeLinkPlayerUpdate extends CommonPlayerUpdate {
     track?: PlayerTrackUpdate & {
         audioTrackId?: string;
         language?: string | null;
@@ -4263,6 +4332,14 @@ export interface NodeLinkProfilerSnapshot {
     workersUnavailable?: boolean;
     sourceWorkersUnavailable?: boolean;
 }
+```
+
+## NodeLinkScratchStyle
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export type NodeLinkScratchStyle = 'wash' | 'backspin' | 'baby' | 'start' | 'stop' | 'random';
 ```
 
 ## NodeLinkStreamFormat
@@ -4813,6 +4890,7 @@ export declare class Player {
     updateData<T>(path?: string, data?: T): Promise<void>;
     exportSnapshot(): Promise<PlayerSnapshot>;
     updatePlayer(payload: PlayerUpdatePayload, noReplace?: boolean): Promise<any>;
+    updatePlayer(payload: NodeLinkExtendedPlayerUpdate, noReplace?: boolean): Promise<any>;
     updateVoice(voice: PlayerVoiceUpdate): Promise<any>;
     connect({ selfDeaf, selfMute }?: {
         selfDeaf?: boolean;
@@ -4848,6 +4926,7 @@ export declare class Player {
     }>;
     getDirectStream(itag?: number | null): Promise<any | null>;
     setFading(fading: IFadingOptions): Promise<this>;
+    setFading(fading: NodeLinkFadingOptions): Promise<this>;
     clearFading(): Promise<this>;
     getCrossfade(): CrossfadeOptions | undefined;
     getCrossfadeStatus(): 'unavailable' | 'suspended' | 'unknown' | 'disabled' | 'configured';
@@ -5438,6 +5517,7 @@ export declare class Rest {
     getPlayer(guildId: string): Promise<IRESTGetPlayers | null>;
     getPlayerTelemetry(guildId: string): Promise<NodeLinkPlayerTelemetry | undefined>;
     updatePlayer(guildId: string, data: PlayerUpdatePayload, noReplace?: boolean): Promise<PlayerUpdateAcknowledgement | null>;
+    updatePlayer(guildId: string, data: NodeLinkExtendedPlayerUpdate, noReplace?: boolean): Promise<PlayerUpdateAcknowledgement | null>;
     destroyPlayer(guildId: string, options?: {
         timeoutMs?: number;
         signal?: AbortSignal;

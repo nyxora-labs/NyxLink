@@ -2,7 +2,7 @@ import { canSendNativeAudio, projectAdvancedAudio } from '../players/AdvancedAud
 import { observeOperation } from '../observability/OpenTelemetry';
 import { normalizeCrossfade, type CrossfadeOptions, type QueuePreloadOptions } from '../backends/NodeLinkContracts';
 import type { NodeLinkPlayerTelemetry } from '../backends/NodeLinkPlayerTelemetry';
-import { preparePlayerUpdate, type PlayerUpdatePayload, type PlayerVoiceUpdate } from '../backends/ProtocolContracts';
+import { preparePlayerUpdate, type PlayerUpdatePayload, type NodeLinkExtendedPlayerUpdate, type PlayerVoiceUpdate } from '../backends/ProtocolContracts';
 import { migratePlayer, migrationRestart, migrationAudioSelection, type RestartOptions } from "../players/PlayerMigration";
 import { PlayerCommandQueue } from "../players/PlayerCommandQueue";
 import { playbackGuard } from "../players/PlaybackGuard";
@@ -14,7 +14,7 @@ import { Queue } from "./Queue";
 import { Manager } from "../core/Manager";
 import { Structure, validate, decodeTrack, delay, nodeLinkOnlyError, type NodeLinkResponse } from "../Util";
 import { PlayerLoop, VoiceState } from "../typings/types";
-import { IPlayerConfig, IFadingOptions, ILyricsData, IChapter, IMeaningResponse, IFilters } from "../typings/Interfaces";
+import { IPlayerConfig, IFadingOptions, NodeLinkFadingOptions, ILyricsData, IChapter, IMeaningResponse, IFilters } from "../typings/Interfaces";
 import { Filters } from "./Filters";
 import { Voice } from "./Voice";
 import { Track } from "./Track";
@@ -66,7 +66,7 @@ export class Player {
     private lastSuccessfulExplicitPlayTicket?: number;
     private volumeRevision = 0;
     private optimisticVolumeRevision = 0;
-    private fading?: IFadingOptions;
+    private fading?: NodeLinkFadingOptions;
     private crossfade?: CrossfadeOptions;
     private nextTrack?: NonNullable<PlayerUpdatePayload['nextTrack']>;
     private nextTrackContext?: { current: () => boolean };
@@ -347,7 +347,7 @@ export class Player {
         return { node, session, socket, backend, current };
     }
 
-    private async sendPlayerUpdate(payload: PlayerUpdatePayload, noReplace?: boolean, reservedTrack?: Track, audioSelection?: AudioSelection): Promise<any> {
+    private async sendPlayerUpdate(payload: NodeLinkExtendedPlayerUpdate, noReplace?: boolean, reservedTrack?: Track, audioSelection?: AudioSelection): Promise<any> {
         const context = payload.nextTrack !== undefined ? this.captureAudioContext() : undefined;
         await this.manager.guildOwnership?.assertCurrent(this.guildId);
         if (context && !context.current()) throw new PlayerOperationCancelledError('nextTrack');
@@ -402,7 +402,9 @@ export class Player {
     }
 
     /** Sends a raw updatePlayer payload with NodeLink extras applied when supported. */
-    public async updatePlayer(payload: PlayerUpdatePayload, noReplace?: boolean): Promise<any> {
+    public updatePlayer(payload: PlayerUpdatePayload, noReplace?: boolean): Promise<any>;
+    public updatePlayer(payload: NodeLinkExtendedPlayerUpdate, noReplace?: boolean): Promise<any>;
+    public async updatePlayer(payload: NodeLinkExtendedPlayerUpdate, noReplace?: boolean): Promise<any> {
         return this.commands.enqueue(() => {
             if (this.destroyed) throw new Error("Cannot update a destroyed player");
             return this.sendPlayerUpdate(payload, noReplace);
@@ -794,7 +796,9 @@ export class Player {
     }
 
     /** NodeLink-only feature. See https://github.com/PerformanC/NodeLink */
-    public async setFading(fading: IFadingOptions): Promise<this> {
+    public setFading(fading: IFadingOptions): Promise<this>;
+    public setFading(fading: NodeLinkFadingOptions): Promise<this>;
+    public async setFading(fading: NodeLinkFadingOptions): Promise<this> {
         const config = structuredClone(fading);
         return this.commands.enqueue(async () => {
             if (this.destroyed) throw new Error("Cannot update a destroyed player");
@@ -1575,7 +1579,7 @@ export class Player {
         } else {
             if (options[migrationRestart]) {
                 if (!await this.restoreVoiceForRestart(ticket, active)) return false;
-                const payload: PlayerUpdatePayload = { filters: this.filters.toPayload({ compatibleOnly: true, suspended: options.suspendedFeatures }), volume: this.volume, paused: this.paused };
+                const payload: NodeLinkExtendedPlayerUpdate = { filters: this.filters.toPayload({ compatibleOnly: true, suspended: options.suspendedFeatures }), volume: this.volume, paused: this.paused };
                 projectAdvancedAudio(payload, this.node, {
                     fading: this.fading, crossfade: this.crossfade, loudnessNormalizer: this.loudnessNormalizer
                 }, options.suspendedFeatures);

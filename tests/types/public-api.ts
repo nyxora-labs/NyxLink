@@ -423,10 +423,19 @@ manager.on('trackStart', (_player, _track, metadata) => {
 });
 
 const animatedFilters: import('../../dist').NodeLinkFilterPayload = {equalizer:{bands:[{band:0,gain:0.25}],transition:{durationMs:100,curve:'linear'}}};
-const filterUpdate: import('../../dist').PlayerUpdatePayload = {filters:animatedFilters};
+const filterUpdate: import('../../dist').NodeLinkExtendedPlayerUpdate = {filters:animatedFilters};
 const transitionOptions: import('../../dist').NodeLinkFilterTransitions = {reverb:{durationMs:250,curve:'sinusoidal'}};
 const ordinaryFilterUpdate: import('../../dist').CommonPlayerUpdate = {filters:{equalizer:[{band:1,gain:0.1}]}};
 void [filterUpdate,transitionOptions,ordinaryFilterUpdate];
 // @ts-expect-error Native animation supports only the three documented curves.
 const invalidTransition: import('../../dist').NodeLinkFilterTransition = {durationMs:100,curve:'bounce'};
 void invalidTransition;
+
+const nativeFading: import('../../dist').NodeLinkFadingOptions = {
+    enabled:true, trackStart:{type:'tape',duration:500,curve:'sinusoidal'},
+    trackEnd:{type:'scratch',duration:250,curve:'backspin'}, pause:{type:'both',duration:200},
+    resume:{type:'volume',duration:200}, ducking:{enabled:true,targetVolume:0.3,duration:500}
+};
+const nativeFadeResult: Promise<Player> = player.setFading(nativeFading);
+const oldPlayerUpdate: import('../../dist').PlayerUpdatePayload = {filters:{equalizer:[{band:1,gain:0.1}]}};
+void [nativeFadeResult,oldPlayerUpdate,player.updatePlayer(filterUpdate),node.rest.updatePlayer('123456789012345678',filterUpdate)];
