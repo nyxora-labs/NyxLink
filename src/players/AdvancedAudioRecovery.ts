@@ -3,7 +3,7 @@ import type { IFilters, IFadingOptions } from '../typings/Interfaces';
 import type { CrossfadeOptions } from '../backends/NodeLinkContracts';
 import type { PlayerUpdatePayload } from '../backends/ProtocolContracts';
 
-export const nativeFilterKeys = ['echo', 'chorus', 'compressor', 'highpass', 'phaser', 'spatial'] as const;
+export const nativeFilterKeys = ['echo', 'chorus', 'compressor', 'highpass', 'phaser', 'spatial', 'reverb', 'flanger', 'phonograph', 'tesseract'] as const;
 export interface AdvancedAudioIntent {
     fading?: IFadingOptions;
     crossfade?: CrossfadeOptions;

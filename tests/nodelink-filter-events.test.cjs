@@ -76,3 +76,18 @@ test('unknown track end reason is raw-observable and cannot advance a queue',asy
     assert.equal(raw.reason,'futureReason');assert.equal(requests.length,0);
   }finally{a();b();}
 });
+
+test('3.10 native effects and coordinates project without server-owned animation fields',()=>{
+  const native={filters:{
+    reverb:{roomSize:0.5,mix:0.2,alpha:1,transition:{durationMs:500}},
+    flanger:{rate:0.4,mix:0.3},phonograph:{crackle:0.1,flutter:0.2},
+    tesseract:{rotationHz:0.15},spatial:{x:0.1,y:0.2,z:0.3},
+    compressor:{makeupGain:2},phaser:{delay:0.002},lowpass:{smoothing:20}
+  }};
+  assert.deepEqual(projectFilterEvent(native),{reverb:{roomSize:0.5,mix:0.2},
+    flanger:{rate:0.4,mix:0.3},phonograph:{crackle:0.1,flutter:0.2},
+    tesseract:{rotationHz:0.15},spatial:{x:0.1,y:0.2,z:0.3},
+    compressor:{makeupGain:2},phaser:{delay:0.002},lowPass:{smoothing:20}});
+  assert.deepEqual(projectFilterEvent({filters:{reverb:{_disabled:true},flanger:{rate:'wrong'},lowpass:null}}),
+    {reverb:undefined,lowPass:undefined});
+});

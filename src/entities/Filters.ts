@@ -2,7 +2,7 @@ import { normalizeLavaDSPX, supportsLavaDSPX, suspendLavaDSPX, type LavaDSPXKey,
 import { FeatureUnavailableError } from '../errors/FeatureUnavailableError';
 import { canSendNativeAudio, suspendNativeFilters } from '../players/AdvancedAudioRecovery';
 import { Player } from "./Player";
-import { IFilters, IEqualizerBand, IKaraoke, ITimescale, ITremolo, IVibrato, IRotation, IDistortion, IChannelMix, ILowPass, IEcho, IChorus, ICompressor, IHighPass, IPhaser, ISpatial } from "../typings/Interfaces";
+import { IFilters, IEqualizerBand, IKaraoke, ITimescale, ITremolo, IVibrato, IRotation, IDistortion, IChannelMix, ILowPass, IEcho, IChorus, ICompressor, IHighPass, IPhaser, ISpatial, IReverb, IFlanger, IPhonograph, ITesseract } from "../typings/Interfaces";
 import { nodeLinkOnlyError, validate } from "../Util";
 
 export class Filters implements IFilters {
@@ -22,6 +22,10 @@ export class Filters implements IFilters {
     public highpass?: IHighPass;
     public phaser?: IPhaser;
     public spatial?: ISpatial;
+    public reverb?: IReverb;
+    public flanger?: IFlanger;
+    public phonograph?: IPhonograph;
+    public tesseract?: ITesseract;
     public pluginFilters?: Record<string, any>;
 
     private readonly activeFilters: Set<string> = new Set();
@@ -158,6 +162,10 @@ export class Filters implements IFilters {
             highpass: this.highpass,
             phaser: this.phaser,
             spatial: this.spatial,
+            reverb: this.reverb,
+            flanger: this.flanger,
+            phonograph: this.phonograph,
+            tesseract: this.tesseract,
             pluginFilters: this.pluginFilters,
             activeFilters: [...this.activeFilters],
         };
@@ -335,6 +343,38 @@ export class Filters implements IFilters {
         return this;
     }
 
+    /** NodeLink-only filter. */
+    public setReverb(reverb?: IReverb): this {
+        this.assertNodeLinkFeature("reverb");
+        this.reverb = reverb === undefined ? undefined : structuredClone(reverb);
+        this._updateFilters();
+        return this;
+    }
+
+    /** NodeLink-only filter. */
+    public setFlanger(flanger?: IFlanger): this {
+        this.assertNodeLinkFeature("flanger");
+        this.flanger = flanger === undefined ? undefined : structuredClone(flanger);
+        this._updateFilters();
+        return this;
+    }
+
+    /** NodeLink-only filter. */
+    public setPhonograph(phonograph?: IPhonograph): this {
+        this.assertNodeLinkFeature("phonograph");
+        this.phonograph = phonograph === undefined ? undefined : structuredClone(phonograph);
+        this._updateFilters();
+        return this;
+    }
+
+    /** NodeLink-only filter. */
+    public setTesseract(tesseract?: ITesseract): this {
+        this.assertNodeLinkFeature("tesseract");
+        this.tesseract = tesseract === undefined ? undefined : structuredClone(tesseract);
+        this._updateFilters();
+        return this;
+    }
+
     public setSpeed(speed: number): this {
         validate(speed, v => Number.isFinite(v) && v >= 0, "Speed must be a finite nonnegative number.");
         if (!this.timescale) this.timescale = {};
@@ -374,6 +414,10 @@ export class Filters implements IFilters {
         else if (filterName === "highpass") this.highpass = undefined;
         else if (filterName === "phaser") this.phaser = undefined;
         else if (filterName === "spatial") this.spatial = undefined;
+        else if (filterName === "reverb") this.reverb = undefined;
+        else if (filterName === "flanger") this.flanger = undefined;
+        else if (filterName === "phonograph") this.phonograph = undefined;
+        else if (filterName === "tesseract") this.tesseract = undefined;
         else if (this.pluginFilters && this.pluginFilters[filterName]) delete this.pluginFilters[filterName];
 
         this._updateFilters();
@@ -417,6 +461,10 @@ export class Filters implements IFilters {
         this.highpass = undefined;
         this.phaser = undefined;
         this.spatial = undefined;
+        this.reverb = undefined;
+        this.flanger = undefined;
+        this.phonograph = undefined;
+        this.tesseract = undefined;
         this.pluginFilters = undefined;
         this.activeFilters.clear();
         this.player.manager.emit("debug", `NyxLink > Filters >> All filters cleared.`);
@@ -455,6 +503,10 @@ export class Filters implements IFilters {
             highpass: this.highpass,
             phaser: this.phaser,
             spatial: this.spatial,
+            reverb: this.reverb,
+            flanger: this.flanger,
+            phonograph: this.phonograph,
+            tesseract: this.tesseract,
             pluginFilters: this.pluginFilters,
         };
 
@@ -480,6 +532,14 @@ export class Filters implements IFilters {
         }
         for (const value of Object.values(payload.timescale ?? {})) {
             if (typeof value !== "number" || !Number.isFinite(value) || value < 0) throw new RangeError("Invalid timescale value");
+        }
+        for (const key of ["reverb", "flanger", "phonograph", "tesseract"] as const) {
+            const value = payload[key];
+            if (value === undefined) continue;
+            if (!value || typeof value !== "object" || Array.isArray(value) ||
+                Object.values(value).some(entry => typeof entry !== "number" || !Number.isFinite(entry))) {
+                throw new RangeError("Invalid " + key + " filter settings");
+            }
         }
         return structuredClone(payload);
     }

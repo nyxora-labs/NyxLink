@@ -68,3 +68,46 @@ test('bass and treble definitions preserve both sets of equalizer bands',t=>{
   player.filters.define('both','bass=g=5,treble=g=5').enable('both');
   assert.equal(player.filters.toPayload().equalizer.length,12);
 });
+
+test('NodeLink 3.10 effects are detached, applied and suspended during Lavalink failover',async t=>{
+  const {node,player,requests}=createPlayer(t);
+  const {BackendDetector}=require('../dist');
+  node.isNodeLink=true;
+  node.backend=BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true,filters:['reverb','flanger','phonograph','tesseract']});
+  const reverb={roomSize:0.5,mix:0.2};
+  player.filters.setReverb(reverb).setFlanger({rate:0.4,mix:0.3})
+    .setPhonograph({crackle:0.1,flutter:0.2}).setTesseract({rotationHz:0.15});
+  reverb.mix=0.9;
+  const expected={reverb:{roomSize:0.5,mix:0.2},flanger:{rate:0.4,mix:0.3},
+    phonograph:{crackle:0.1,flutter:0.2},tesseract:{rotationHz:0.15}};
+  assert.deepEqual(player.filters.toPayload(),expected);
+  await player.filters.apply();
+  assert.deepEqual(requests.at(-1).payload.filters,expected);
+  assert.equal(player.filters.toJSON().reverb.mix,0.2);
+  const native=node.backend;
+  node.isNodeLink=false;node.backend=BackendDetector.detect({version:{semver:'4.3.0'}});
+  const suspended=[];
+  assert.deepEqual(player.filters.toPayload({compatibleOnly:true,suspended}),{});
+  assert.deepEqual(suspended,['filter:reverb','filter:flanger','filter:phonograph','filter:tesseract']);
+  assert.throws(()=>player.filters.toPayload(),/NodeLink/);
+  assert.throws(()=>player.filters.setReverb({mix:0.5}),/NodeLink/);
+  node.isNodeLink=true;node.backend=native;
+  assert.deepEqual(player.filters.toPayload(),expected);
+  native.recordFeature('filter:flanger','unavailable');
+  assert.throws(()=>player.filters.toPayload(),/NodeLink/);
+  native.recordFeature('filter:flanger','available');
+  player.filters.remove('reverb').setFlanger();
+  assert.deepEqual(player.filters.toPayload(),{phonograph:expected.phonograph,tesseract:expected.tesseract});
+  player.filters.clear();
+  assert.deepEqual(player.filters.toPayload(),{});
+});
+
+test('new effects reject nonfinite values and cannot bypass backend checks through presets',t=>{
+  const {node,player}=createPlayer(t);
+  player.filters.define('custom-room',{reverb:{roomSize:0.4}}).enable('custom-room');
+  assert.throws(()=>player.filters.toPayload(),/NodeLink/);
+  node.isNodeLink=true;
+  node.backend=require('../dist').BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true});
+  player.filters.clear().setFlanger({rate:Infinity});
+  assert.throws(()=>player.filters.toPayload(),RangeError);
+});

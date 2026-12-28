@@ -1262,6 +1262,10 @@ export declare class Filters implements IFilters {
     highpass?: IHighPass;
     phaser?: IPhaser;
     spatial?: ISpatial;
+    reverb?: IReverb;
+    flanger?: IFlanger;
+    phonograph?: IPhonograph;
+    tesseract?: ITesseract;
     pluginFilters?: Record<string, any>;
     constructor(player: Player);
     get available(): string[];
@@ -1294,6 +1298,10 @@ export declare class Filters implements IFilters {
     setHighPass(highpass?: IHighPass): this;
     setPhaser(phaser?: IPhaser): this;
     setSpatial(spatial?: ISpatial): this;
+    setReverb(reverb?: IReverb): this;
+    setFlanger(flanger?: IFlanger): this;
+    setPhonograph(phonograph?: IPhonograph): this;
+    setTesseract(tesseract?: ITesseract): this;
     setSpeed(speed: number): this;
     setPitch(pitch: number): this;
     remove(filterName: string): this;
@@ -1576,6 +1584,7 @@ export interface IChorus {
 
 ```ts
 export interface ICompressor {
+    makeupGain?: number;
     threshold?: number;
     ratio?: number;
     attack?: number;
@@ -1714,7 +1723,25 @@ export interface IFilters {
     highpass?: IHighPass;
     phaser?: IPhaser;
     spatial?: ISpatial;
+    reverb?: IReverb;
+    flanger?: IFlanger;
+    phonograph?: IPhonograph;
+    tesseract?: ITesseract;
     pluginFilters?: Record<string, any>;
+}
+```
+
+## IFlanger
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export interface IFlanger {
+    rate?: number;
+    depth?: number;
+    feedback?: number;
+    delay?: number;
+    mix?: number;
 }
 ```
 
@@ -2260,6 +2287,7 @@ export type IpBlockType = "Inet4Address" | "Inet6Address";
 
 ```ts
 export interface IPhaser {
+    delay?: number;
     stages?: number;
     rate?: number;
     depth?: number;
@@ -2267,6 +2295,22 @@ export interface IPhaser {
     mix?: number;
     minFrequency?: number;
     maxFrequency?: number;
+}
+```
+
+## IPhonograph
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export interface IPhonograph {
+    frequency?: number;
+    depth?: number;
+    crackle?: number;
+    flutter?: number;
+    room?: number;
+    micAgc?: number;
+    drive?: number;
 }
 ```
 
@@ -2418,6 +2462,21 @@ export interface IRESTOptions {
 }
 ```
 
+## IReverb
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export interface IReverb {
+    roomSize?: number;
+    damping?: number;
+    wetLevel?: number;
+    dryLevel?: number;
+    width?: number;
+    mix?: number;
+}
+```
+
 ## IRotation
 
 [Source declaration](../src/typings/Interfaces.ts)
@@ -2507,6 +2566,9 @@ export interface ISourceOptions {
 
 ```ts
 export interface ISpatial {
+    x?: number;
+    y?: number;
+    z?: number;
     depth?: number;
     rate?: number;
 }
@@ -2531,6 +2593,16 @@ export interface ISpotifyOptions {
     limitLoadPlaylistPage?: number;
     limitLoadAlbumPage?: number;
     limitLoadRecommendations?: number;
+}
+```
+
+## ITesseract
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export interface ITesseract {
+    rotationHz?: number;
 }
 ```
 

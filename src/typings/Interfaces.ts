@@ -525,6 +525,7 @@ export interface IChorus {
 }
 
 export interface ICompressor {
+    makeupGain?: number;
     threshold?: number;
     ratio?: number;
     attack?: number;
@@ -537,6 +538,7 @@ export interface IHighPass {
 }
 
 export interface IPhaser {
+    delay?: number;
     stages?: number;
     rate?: number;
     depth?: number;
@@ -547,6 +549,9 @@ export interface IPhaser {
 }
 
 export interface ISpatial {
+    x?: number;
+    y?: number;
+    z?: number;
     depth?: number;
     rate?: number;
 }
@@ -573,6 +578,37 @@ export interface ILowPass {
     smoothing?: number;
 }
 
+export interface IReverb {
+    roomSize?: number;
+    damping?: number;
+    wetLevel?: number;
+    dryLevel?: number;
+    width?: number;
+    mix?: number;
+}
+
+export interface IFlanger {
+    rate?: number;
+    depth?: number;
+    feedback?: number;
+    delay?: number;
+    mix?: number;
+}
+
+export interface IPhonograph {
+    frequency?: number;
+    depth?: number;
+    crackle?: number;
+    flutter?: number;
+    room?: number;
+    micAgc?: number;
+    drive?: number;
+}
+
+export interface ITesseract {
+    rotationHz?: number;
+}
+
 export interface IFilters {
     volume?: number;
     equalizer?: IEqualizerBand[];
@@ -590,6 +626,10 @@ export interface IFilters {
     highpass?: IHighPass;
     phaser?: IPhaser;
     spatial?: ISpatial;
+    reverb?: IReverb;
+    flanger?: IFlanger;
+    phonograph?: IPhonograph;
+    tesseract?: ITesseract;
     pluginFilters?: Record<string, any>;
 }
 

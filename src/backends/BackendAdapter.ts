@@ -17,7 +17,7 @@ export abstract class BackendAdapter {
             ...nodeLinkPlayerFeatures, ...nodeLinkExtensionFeatures,
             'nodelink:discovery', 'voiceReceiver', 'youtubeLiveChat',
             'player:telemetry', 'player:visualization', 'player:music-analysis', 'player:audio-processing',
-            'filter:echo', 'filter:chorus', 'filter:compressor', 'filter:highpass', 'filter:phaser', 'filter:spatial'
+            'filter:echo', 'filter:chorus', 'filter:compressor', 'filter:highpass', 'filter:phaser', 'filter:spatial', 'filter:reverb', 'filter:flanger', 'filter:phonograph', 'filter:tesseract'
         ]);
         const pluginsOnly = new Set(['lavasearch', 'lyricskt:video', 'lyricskt:current', 'lyricskt:search', 'java-lyrics:video', 'java-lyrics:current', 'java-lyrics:search:youtube', 'java-lyrics:search:genius', 'lavalyrics', 'lavalyrics:current', 'lavalyrics:subscribe', 'lavalyrics:unsubscribe', 'lavalink:sponsorblock', 'lavadspx', 'lavasrc', 'lavalink:youtube:config:get', 'lavalink:youtube:config:update', 'lavalink:youtube:oauth', 'lavalink:youtube:stream']);
         const known = new Set([...native, ...pluginsOnly]);

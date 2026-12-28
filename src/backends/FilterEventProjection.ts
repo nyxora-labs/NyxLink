@@ -22,10 +22,14 @@ const numericFields = {
     lowPass: ['smoothing'],
     echo: ['delay','feedback','mix'],
     chorus: ['rate','depth','delay','mix','feedback'],
-    compressor: ['threshold','ratio','attack','release','gain'],
+    compressor: ['threshold','ratio','attack','release','gain','makeupGain'],
     highpass: ['smoothing'],
-    phaser: ['stages','rate','depth','feedback','mix','minFrequency','maxFrequency'],
-    spatial: ['depth','rate'],
+    phaser: ['stages','rate','depth','feedback','mix','minFrequency','maxFrequency','delay'],
+    spatial: ['depth','rate','x','y','z'],
+    reverb: ['roomSize','damping','wetLevel','dryLevel','width','mix'],
+    flanger: ['rate','depth','feedback','delay','mix'],
+    phonograph: ['frequency','depth','crackle','flutter','room','micAgc','drive'],
+    tesseract: ['rotationHz'],
 } as const;
 const keys = ['volume','equalizer','pluginFilters', ...Object.keys(numericFields)] as const;
 
@@ -39,8 +43,10 @@ export function projectFilterEvent(value: unknown): Partial<IFilters> | undefine
     if (!record(source)) return undefined;
     const result: Record<string, unknown> = {};
     for (const key of keys) {
-        if (!Object.hasOwn(source, key)) continue;
-        const item = source[key];
+        // NodeLink names its lowpass processor in lowercase; SDK keeps Lavalink's lowPass spelling.
+        const wireKey = key === 'lowPass' && !Object.hasOwn(source, key) ? 'lowpass' : key;
+        if (!Object.hasOwn(source, wireKey)) continue;
+        const item = source[wireKey];
         if (item === null || (record(item) && item._disabled === true)) {
             result[key] = undefined;
             continue;
