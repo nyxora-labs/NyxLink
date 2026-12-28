@@ -24,7 +24,7 @@ import { AutoPlayManager } from "../autoplay/AutoPlayManager";
 import { playbackGuard } from "../players/PlaybackGuard";
 import { playbackAttempt } from "../players/PlaybackAttempt";
 import { recoverVoicePlayer } from '../players/VoiceRecovery';
-import { TrackCodec } from "../tracks/TrackCodec";
+import { serializeActiveTrack } from '../players/ActiveTrackSnapshot';
 import { NodeCircuitBreaker } from '../nodes/NodeCircuitBreaker';
 import { resumeSessionPlayers } from '../nodes/SessionRecovery';
 import { retryDelay, retryJitter } from '../nodes/RetryDelay';
@@ -1331,7 +1331,7 @@ export class Node {
       player.consumePreloadedTrack();
       player.current = new (Structure.get("Track"))(trackData, trackData.userData?.requester ?? player.current?.requester, undefined, this.manager.options.trackPartial ?? []);
       player.current.backend = this.backend?.kind;
-      player.updateData('current', TrackCodec.serialize(player.current));
+      player.updateData('current', serializeActiveTrack(player));
     }
     const trackTitle = trackData?.info?.title ?? player.current?.title ?? "Unknown";
     this.manager.emit("debug", `NyxLink > Node#handleTrackStart >> Track started for player ${player.guildId}: "${trackTitle}".`);

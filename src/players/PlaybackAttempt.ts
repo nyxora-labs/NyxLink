@@ -30,8 +30,14 @@ function cleanPlaybackTrack<T extends TrackData>(track: T): T {
 export class PlaybackAttempt {
     private current?: Attempt;
     private preloaded?: Attempt;
+    private restoredSelection?: { encoded: string; selection: AudioSelection };
 
     constructor(private readonly player: Player) {}
+
+    /** Seed state without inventing a wire attempt or accepting a stale TrackStart. */
+    public restoreAudioSelection(encoded: string, selection: AudioSelection): void {
+        this.restoredSelection = { encoded, selection: { ...selection } };
+    }
 
     private create(node: Node, encoded: string): Attempt {
         return {
@@ -52,6 +58,8 @@ export class PlaybackAttempt {
     public begin<T extends TrackData>(node: Node, track: T, restoring = false, selection = selectionOf(track)) {
         const previous = this.current;
         const previousPreload = this.preloaded;
+        const previousSelection = this.restoredSelection;
+        this.restoredSelection = undefined;
         const attempt = this.create(node, track.encoded!);
         attempt.restoring = restoring;
         attempt.audioSelection = { ...selection };
@@ -66,6 +74,7 @@ export class PlaybackAttempt {
             rollback: () => {
                 if (this.current === attempt && !attempt.started) {
                     this.current = previous;
+                    this.restoredSelection = previousSelection;
                     if (playbackGuard(this.player).isCurrent(attempt.ticket)) {
                         if (previous) previous.ticket = attempt.ticket;
                         if (previousPreload && this.preloaded === previousPreload && previousPreload.node === this.player.node) previousPreload.ticket = attempt.ticket;
@@ -105,6 +114,8 @@ export class PlaybackAttempt {
         if (!this.current) {
             if (this.player.current?.encoded !== track.encoded) return undefined;
             this.current = this.create(node, track.encoded);
+            if (this.restoredSelection?.encoded === track.encoded) this.current.audioSelection = { ...this.restoredSelection.selection };
+            this.restoredSelection = undefined;
             const identity = marker(track);
             const data = this.player.current.userData ?? {};
             this.current.wire = !!identity && identity.hadValue === Object.hasOwn(data, markerKey) &&
@@ -124,6 +135,7 @@ export class PlaybackAttempt {
             this.player.node === node && !this.player.destroyed && pending.encoded === track.encoded &&
             (identity ? identity.id === pending.id : this.player.current?.encoded !== track.encoded)) {
             this.current = pending;
+            this.restoredSelection = undefined;
             this.preloaded = undefined;
             pending.started = true;
             return 'preloaded';
@@ -149,7 +161,8 @@ export class PlaybackAttempt {
     /** The choice belongs to the current playback attempt, not the next-play default. */
     public audioSelection(encoded: string): AudioSelection | undefined {
         const attempt = this.current;
-        return attempt?.encoded === encoded && attempt.audioSelection ? { ...attempt.audioSelection } : undefined;
+        if (attempt?.encoded === encoded && attempt.audioSelection) return { ...attempt.audioSelection };
+        return !attempt && this.restoredSelection?.encoded === encoded ? { ...this.restoredSelection.selection } : undefined;
     }
 
     /** Restoration starts retain local pause/seek intent, including later confirmed controls. */
@@ -167,9 +180,11 @@ export class PlaybackAttempt {
     public checkpoint(): (ticket: number) => void {
         const current = this.current ? { ...this.current } : undefined;
         const preloaded = this.preloaded ? { ...this.preloaded } : undefined;
+        const restoredSelection = this.restoredSelection;
         return ticket => {
             this.current = current ? { ...current } : undefined;
             this.preloaded = preloaded ? { ...preloaded } : undefined;
+            this.restoredSelection = restoredSelection;
             this.retain(ticket);
         };
     }

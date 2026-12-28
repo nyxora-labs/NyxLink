@@ -5,6 +5,7 @@ import type { Node } from '../entities/Node';
 import type { Track } from '../entities/Track';
 import { NodeSelector } from '../nodes/NodeSelector';
 import { TrackCodec } from '../tracks/TrackCodec';
+import { serializeActiveTrack } from './ActiveTrackSnapshot';
 import { TrackResolver } from '../tracks/TrackResolver';
 import { playbackAttempt, type AudioSelection } from './PlaybackAttempt';
 import { playbackGuard } from './PlaybackGuard';
@@ -108,7 +109,7 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
             let confirmed = true;
             // Owner is the final write: a destination must be acknowledged before it owns a session.
             const values: [string, unknown][] = [
-                ['current', player.current ? TrackCodec.serialize(player.current) : null],
+                ['current', serializeActiveTrack(player)],
                 ['queue', player.queue.tracks.map(track => TrackCodec.serialize(track))],
                 ['previous', player.previous.map(track => TrackCodec.serialize(track))],
                 ['playing', player.playing], ['paused', player.paused], ['node', player.node.identifier],

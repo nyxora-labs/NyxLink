@@ -261,3 +261,41 @@ test('soft restart retains absent selection even after a new default is configur
   assert.equal(await player.softRestart('fixture'),true);
   assert.equal(requests.findLast(r=>typeof r.payload.track?.encoded==='string').payload.track.audioTrackId,undefined);
 });
+
+
+test('an acknowledged selection is stored and restored by a reconstructed player',async t=>{
+  const {manager,player,node,requests}=createPlayer(t);
+  node.isNodeLink=true;node.backend=new (require('../dist').NodeLinkAdapter)('3.10.0',new Set(['audioTrackId']));
+  assert.equal(await player.play({track:createTrack('persisted-selection'),audioTrackId:'es.4'}),true);
+  const key=`players.${player.guildId}`;
+  await player.updateData('guildId',player.guildId);
+  await player.updateData('voiceChannelId',player.voiceChannelId);
+  await player.updateData('node',node.identifier);
+  const stored=await manager.database.exportPlayer(player.guildId);
+  assert.deepEqual(stored.data.current.audioTrackSelection,{id:'es.4'});
+  assert.equal(stored.data.current.userData.audioTrackSelection,undefined);
+  const snapshot=await player.exportSnapshot();
+  assert.deepEqual(snapshot.data.current.audioTrackSelection,{id:'es.4'});
+  // Reconstruct from storage with a fresh player/attempt, not the previous in-memory attempt.
+  manager.players.players.delete(player.guildId);player.stopHealthCheck();
+  const restored=new Player(manager,node,stored.data);
+  manager.players.players.set(restored.guildId,restored);restored.stopHealthCheck();
+  restored.voice.sessionId='test-session';restored.voice.token='test-voice-token';restored.voice.endpoint='test.invalid';
+  restored.voice.connect=async()=>{};restored.setAudioTrackId('future.2');
+  const started=await restored.restart();
+  assert.equal(started,true);
+  assert.equal(requests.findLast(r=>r.payload.track?.encoded==='encoded-persisted-selection').payload.track.audioTrackId,'es.4');
+  assert.deepEqual((await manager.database.get(key)).current.audioTrackSelection,{id:'es.4'});
+});
+
+test('a rejected explicit play does not replace the stored active audio selection',async t=>{
+  const {manager,player,node}=createPlayer(t);
+  node.isNodeLink=true;node.backend=new (require('../dist').NodeLinkAdapter)('3.10.0',new Set(['audioTrackId']));
+  assert.equal(await player.play({track:createTrack('accepted'),audioTrackId:'es.4'}),true);
+  node.rest.updatePlayer=async()=>{throw new Error('fixture rejected');};
+  assert.equal(await player.play({track:createTrack('rejected'),audioTrackId:'fr.2'}),false);
+  const saved=await manager.database.get(`players.${player.guildId}.current`);
+  assert.equal(saved.encoded,'encoded-accepted');
+  assert.deepEqual(saved.audioTrackSelection,{id:'es.4'});
+  assert.deepEqual((await player.exportSnapshot()).data.current.audioTrackSelection,{id:'es.4'});
+});

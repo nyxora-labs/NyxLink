@@ -127,6 +127,8 @@ test('early preload promotion remembers its native language alias after restart'
  const updating=ctx.player.updatePlayer({nextTrack:{encoded:next.encoded,audioTrackId:'es.1',language:'en.2'}});
  const wire=await entered.promise;
  await promote(ctx,next,wire);release.resolve();await updating;
+ const saved=await ctx.manager.database.get(`players.${ctx.player.guildId}.current`);
+ assert.deepEqual(saved.audioTrackSelection,{id:'en.2'});
  ctx.player.setAudioTrackId('future.1');ctx.player.set('lastState',undefined);
  assert.equal(await ctx.player.restart(),true);
  assert.equal(ctx.requests.findLast(x=>x.payload.track?.encoded===next.encoded).payload.track.audioTrackId,'en.2');

@@ -328,6 +328,8 @@ test('audio selection survives a NodeLink to Lavalink to NodeLink migration', as
   source.rest.loadTracks=async()=>({loadType:'track',data:fixture('restored-encoding')});
   assert.equal(await player.transferNode(target),true);
   assert.equal(destRequests.findLast(p=>p.track?.encoded==='destination-encoding').track.audioTrackId,undefined);
+  assert.deepEqual((await manager.database.get(`players.${player.guildId}.current`)).audioTrackSelection,{id:'es.4'});
   assert.equal(await player.transferNode(source),true);
   assert.equal(requests.findLast(r=>r.payload.track?.encoded==='restored-encoding').payload.track.audioTrackId,'es.4');
+  assert.deepEqual((await manager.database.get(`players.${player.guildId}.current`)).audioTrackSelection,{id:'es.4'});
 });

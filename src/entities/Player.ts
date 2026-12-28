@@ -6,6 +6,7 @@ import { migratePlayer, migrationRestart, migrationAudioSelection, type RestartO
 import { PlayerCommandQueue } from "../players/PlayerCommandQueue";
 import { playbackGuard } from "../players/PlaybackGuard";
 import { playbackAttempt, type AudioSelection } from "../players/PlaybackAttempt";
+import { readStoredAudioSelection, serializeActiveTrack } from '../players/ActiveTrackSnapshot';
 import { NodeSelector, type NodeRequirements } from '../nodes/NodeSelector';
 import { Node } from "./Node";
 import { Queue } from "./Queue";
@@ -114,6 +115,8 @@ export class Player {
 
         if (config.current) {
             this.current = TrackCodec.restore(config.current);
+            const selection = readStoredAudioSelection('audioTrackSelection' in config.current ? config.current.audioTrackSelection : undefined);
+            if (selection) playbackAttempt(this).restoreAudioSelection(this.current.encoded, selection);
             // TrackCodec restores the explicit or embedded position, including zero.
             this.lastPosition = this.current.getInfo().position;
         }
@@ -566,6 +569,7 @@ export class Player {
         onInjectedQueueChange?.(false);
 
         const oldTrackTitle = this.current?.title ?? "null";
+        const previousSnapshot = serializeActiveTrack(this);
         const positionBeforePlayback = selectedPlaybackTrack.position;
         this.current = selectedPlaybackTrack;
         this.current.position = finalOptions.position || 0;
@@ -602,6 +606,7 @@ export class Player {
             const response = await this.sendPlayerUpdate(payload, finalOptions.noReplace ?? this.manager.options.noReplace, undefined, { id: audioTrackId });
             if (response == null) throw new Error("Backend did not acknowledge playback");
             if (!guard.isCurrent(ticket) || this.destroyed) return false;
+            this.updateData("current", serializeActiveTrack(this));
             this.manager.emit("debug", `NyxLink > Player#play >> Successfully sent play request for track "${this.current.title}" for guild ${this.guildId}`);
         } catch (e) {
             this.manager.emit("debug", `NyxLink > Player#play >> CRITICAL: Failed to send play request for guild ${this.guildId}. Reverting state. Error: ${(e as Error).message}`);
@@ -611,7 +616,7 @@ export class Player {
             // Track object that callers may still hold or that is requeued.
             selectedPlaybackTrack.position = positionBeforePlayback;
             this.current = previousTrack;
-            this.updateData("current", previousTrack ? TrackCodec.serialize(previousTrack) : null);
+            this.updateData("current", previousSnapshot);
             this.updateData("playing", oldPlaying);
             this.updateData("paused", oldPaused);
             this.queue.unshift(queuedTrack);
@@ -1538,6 +1543,9 @@ export class Player {
                 if (!active()) return false;
                 if (!await this.restoreVoiceForRestart(ticket, active)) return false;
                 await this.sendPlayerUpdate(payload, undefined, undefined, audioSelection);
+                if (!active()) return false;
+                // Migration persists this atomically with its own owner/rollback boundary.
+                if (!options[migrationRestart]) this.updateData('current', serializeActiveTrack(this));
                 return active();
             });
             if (!restored) return false;

@@ -121,3 +121,23 @@ test('track origin and optional artwork identifiers cannot violate the snapshot 
   value.data.current.origin = 42;
   assert.throws(() => PlayerSnapshotCodec.parse(value), { code: 'INVALID_SNAPSHOT' });
 });
+
+
+test('active selection is optional, validated, detached and never propagated into queue or history',()=>{
+  for(const selection of [null,[],true,'es', {id:42}, {id:null}]){
+    const value=snapshot();
+    value.data.current={...TrackCodec.serialize(createTrack('invalid-selection')),audioTrackSelection:selection};
+    assert.throws(()=>PlayerSnapshotCodec.parse(value),{code:'INVALID_SNAPSHOT'});
+  }
+  for(const selection of [{},{id:'es.4'}]){
+    const value=snapshot();
+    const track={...TrackCodec.serialize(createTrack('selection')),audioTrackSelection:selection};
+    value.data.current=track;value.data.queue=[track];value.data.previous=[track];
+    const parsed=PlayerSnapshotCodec.parse(JSON.stringify(value));
+    assert.deepEqual(parsed.data.current.audioTrackSelection,selection);
+    assert.equal(parsed.data.queue[0].audioTrackSelection,undefined);
+    assert.equal(parsed.data.previous[0].audioTrackSelection,undefined);
+    parsed.data.current.audioTrackSelection.id='changed';
+    assert.notEqual(selection.id,'changed');
+  }
+});

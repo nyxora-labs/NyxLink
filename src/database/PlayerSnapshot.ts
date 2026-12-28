@@ -2,6 +2,7 @@ import type { Player } from '../entities/Player';
 import type { IPlayerConfig } from '../typings/Interfaces';
 import { NodeSelector } from '../nodes/NodeSelector';
 import { TrackCodec, type TrackSnapshot } from '../tracks/TrackCodec';
+import { readStoredAudioSelection, serializeActiveTrack } from '../players/ActiveTrackSnapshot';
 
 export type PlayerSnapshotData = Omit<IPlayerConfig, 'current' | 'queue' | 'previous'> & {
     current: TrackSnapshot | null;
@@ -53,7 +54,7 @@ export function snapshotJSON<T>(value: T): T {
     }
 }
 
-function track(value: unknown): TrackSnapshot {
+function track(value: unknown, active = false): TrackSnapshot {
     if (!object(value) || typeof value.encoded !== 'string' || !value.encoded) return invalid('Stored track requires an encoding');
     if (value.backend !== undefined && value.backend !== 'lavalink' && value.backend !== 'nodelink') return invalid('Invalid stored track backend');
     if (value.origin !== undefined && typeof value.origin !== 'string') return invalid('Invalid stored track origin');
@@ -73,6 +74,12 @@ function track(value: unknown): TrackSnapshot {
         typeof info.isSeekable !== 'boolean' || typeof info.isStream !== 'boolean' ||
         info.uri !== null && typeof info.uri !== 'string' ||
         !object(restored.pluginInfo) || !object(restored.userData)) return invalid('Invalid stored track metadata');
+    if (active) {
+        try {
+            const selection = readStoredAudioSelection(value.audioTrackSelection);
+            if (selection) restored.audioTrackSelection = selection;
+        } catch { return invalid('Invalid stored audio track selection'); }
+    }
     return restored;
 }
 
@@ -99,7 +106,7 @@ function data(record: unknown): PlayerSnapshotData {
     const tracks = (key: string): TrackSnapshot[] => {
         if (record[key] === undefined) return [];
         if (!Array.isArray(record[key])) return invalid('Invalid snapshot track list');
-        return Array.from(record[key], track);
+        return Array.from(record[key], item => track(item));
     };
     const selection = record.nodeSelection;
     return snapshotJSON({
@@ -114,7 +121,7 @@ function data(record: unknown): PlayerSnapshotData {
         } } : {}),
         volume, loop, ...(record.loopCount !== undefined ? { loopCount: record.loopCount } : {}),
         playing: false, paused: false, autoPlay: false, autoLeave: false, ...flags,
-        current: record.current == null ? null : track(record.current), queue: tracks('queue'), previous: tracks('previous'),
+        current: record.current == null ? null : track(record.current, true), queue: tracks('queue'), previous: tracks('previous'),
         ...(record.filters !== undefined ? { filters: record.filters } : {}),
     });
 }
@@ -145,7 +152,7 @@ export class PlayerSnapshotCodec {
             textChannelId: player.textChannelId, node: player.node.identifier, nodeSelection: player.nodeSelection,
             volume: player.volume, playing: player.playing, paused: player.paused, loop: player.loop, loopCount: player.loopCount,
             autoPlay: player.autoPlay, autoLeave: player.autoLeave, selfDeaf: player.get('selfDeaf'), selfMute: player.get('selfMute'),
-            current: player.current ? TrackCodec.serialize(player.current) : null,
+            current: serializeActiveTrack(player),
             queue: player.queue.tracks.map(item => TrackCodec.serialize(item)), previous: player.previous.map(item => TrackCodec.serialize(item)),
             filters: player.filters.toJSON(),
         });

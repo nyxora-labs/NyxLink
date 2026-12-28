@@ -6030,6 +6030,9 @@ export type TrackSnapshot = ITrack & {
     requester?: any;
     origin?: string;
     backend?: BackendKind;
+    audioTrackSelection?: {
+        id?: string;
+    };
 };
 ```
 
