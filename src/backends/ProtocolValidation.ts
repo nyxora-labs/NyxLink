@@ -1,4 +1,4 @@
-import type { ITrack, IRESTLoadTracks, IRESTGetPlayers } from '../typings/Interfaces';
+import type { ITrack, IRESTLoadTracks, IRESTGetPlayers, INodeStats } from '../typings/Interfaces';
 import type { PlayerUpdateAcknowledgement, SessionUpdateResponse } from './ProtocolContracts';
 
 export class ProtocolResponseError extends TypeError {
@@ -107,5 +107,42 @@ export function validatePlayerAcknowledgement(value: unknown, guildId: string): 
 export function validateSessionResponse(value: unknown): asserts value is SessionUpdateResponse {
     if (!record(value) || typeof value.resuming !== 'boolean' || !nonnegative(value.timeout)) {
         throw new ProtocolResponseError('update session', 'resume configuration');
+    }
+}
+
+
+/** Validate the minimum legacy-compatible scheduling measurements and all known
+ * optional fields when supplied. Native unknown diagnostics stay opaque.
+ * Lavalink frame deficit is signed; NodeLink reports an additional expected count.
+ */
+export function validateStatsResponse(value: unknown): asserts value is INodeStats {
+    const operation = 'node stats';
+    const invalid = (field: string): never => { throw new ProtocolResponseError(operation, field); };
+    const count = (v: unknown): boolean => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+    if (!record(value) || !record(value.cpu) || !record(value.memory)) throw new ProtocolResponseError(operation, 'envelope');
+    if (!count(value.players) || (value.playingPlayers !== undefined && !count(value.playingPlayers)) ||
+        (value.uptime !== undefined && !count(value.uptime))) invalid('player counters');
+    if (!nonnegative(value.cpu.systemLoad) ||
+        (value.cpu.cores !== undefined && (!count(value.cpu.cores) || value.cpu.cores === 0))) invalid('CPU');
+    for (const key of ['lavalinkLoad', 'nodelinkLoad']) {
+        if (value.cpu[key] !== undefined && !nonnegative(value.cpu[key])) invalid('CPU');
+    }
+    if (!count(value.memory.used) || !count(value.memory.allocated)) invalid('memory');
+    for (const key of ['free', 'reservable']) {
+        if (value.memory[key] !== undefined && !count(value.memory[key])) invalid('memory');
+    }
+    if (value.frameStats !== undefined && value.frameStats !== null) {
+        const frame = value.frameStats;
+        if (!record(frame) || !count(frame.sent) || !count(frame.nulled) ||
+            typeof frame.deficit !== 'number' || !Number.isSafeInteger(frame.deficit) ||
+            (frame.expected !== undefined && !count(frame.expected))) invalid('frame statistics');
+    }
+    if (value.detailedStats !== undefined) {
+        const details = value.detailedStats;
+        const counters = (v: unknown): boolean => record(v) && Object.values(v).every(count);
+        if (!record(details) || !record(details.api) || !counters(details.api.requests) ||
+            !counters(details.api.errors) || !record(details.sources) ||
+            !Object.values(details.sources).every(entry => record(entry) && count(entry.success) && count(entry.failure)) ||
+            !record(details.playback) || !counters(details.playback.events)) invalid('detailed counters');
     }
 }

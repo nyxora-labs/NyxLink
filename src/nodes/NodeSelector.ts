@@ -2,6 +2,7 @@ import type { Node } from '../entities/Node';
 import type { INodeOptions } from '../typings/Interfaces';
 import { NodeState } from '../typings/types';
 import { NodeHealthMonitor } from './NodeHealthMonitor';
+import { systemLoadPressure } from './NodeLoadMetrics';
 import type { BackendKind } from '../backends/BackendAdapter';
 import { weightedNodeScore, validateScoreWeights, type NodeScoreWeights } from './NodeScoring';
 
@@ -138,10 +139,10 @@ export class NodeSelector {
                 case 'playingPlayers': return measured(stats?.playingPlayers);
                 case 'memory': return measured(stats?.memory?.used);
                 case 'cpuLavalink': return measured(stats?.cpu?.lavalinkLoad);
-                case 'cpuSystem': return measured(stats?.cpu?.systemLoad);
+                case 'cpuSystem': return measured(systemLoadPressure(node));
                 case 'uptime': return -measured(stats?.uptime, -Infinity);
                 case 'priority': return typeof node.priority === 'number' && Number.isFinite(node.priority) ? node.priority : 0;
-                default: return measured(stats?.players) + measured(stats?.cpu?.systemLoad) * 100;
+                default: return measured(stats?.players) + measured(systemLoadPressure(node)) * 100;
             }
         };
         // Strict comparison preserves insertion order for equal/unknown scores.

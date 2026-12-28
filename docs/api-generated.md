@@ -3553,6 +3553,7 @@ export type NodeHealth = {
     state: 'healthy' | 'unhealthy' | 'unknown' | 'unavailable' | 'draining';
     reason: string;
     cpuPercent?: number;
+    cpuMetric?: 'utilization' | 'load-average-per-core';
     memoryPercent?: number;
 };
 ```
@@ -4206,6 +4207,24 @@ export interface NodeLinkMusicAnalysisSnapshot {
 }
 ```
 
+## NodeLinkNextTrackUpdate
+
+[Source declaration](../src/backends/ProtocolContracts.ts)
+
+```ts
+export type NodeLinkNextTrackUpdate = ({
+    encoded: string | null;
+    identifier?: never;
+} | {
+    identifier: string;
+    encoded?: never;
+}) & {
+    userData?: Record<string, unknown>;
+    audioTrackId?: string | null;
+    language?: string | null;
+};
+```
+
 ## NodeLinkOAuthTokens
 
 [Source declaration](../src/backends/BackendRestContracts.ts)
@@ -4232,24 +4251,6 @@ export interface NodeLinkPlaybackLyricLine {
     words: NodeLinkLyricWord[];
     plugin: NodeLinkLyricAnnotation;
 }
-```
-
-## NodeLinkNextTrackUpdate
-
-[Source declaration](../src/backends/ProtocolContracts.ts)
-
-```ts
-export type NodeLinkNextTrackUpdate = ({
-    encoded: string | null;
-    identifier?: never;
-} | {
-    identifier: string;
-    encoded?: never;
-}) & {
-    userData?: Record<string, unknown>;
-    audioTrackId?: string | null;
-    language?: string | null;
-};
 ```
 
 ## NodeLinkPlayerTelemetry

@@ -1,6 +1,6 @@
 # Node selection and caller-scoped hysteresis
 
-Existing strategies and defaults remain unchanged. Weighted selection is opt-in per `findNode`/`NodeSelector.select` call:
+Existing strategies and defaults remain available. System-load scoring uses backend-aware pressure. Weighted selection is opt-in per `findNode`/`NodeSelector.select` call:
 
 ```ts
 const destination = manager.nodes.findNode({
@@ -14,7 +14,7 @@ const destination = manager.nodes.findNode({
 });
 ```
 
-Cost is the sum of selected metric × weight: player count, system CPU ratio, used/allocated memory ratio, measured WebSocket latency in milliseconds, and configured priority (lower wins; default zero). Weights must be finite nonnegative numbers up to 1,000,000 with at least one positive weight. Zero disables a metric. Invalid options fail before selection.
+Cost is the sum of selected metric × weight: player count, backend-aware system load pressure, used/allocated memory ratio, measured WebSocket latency in milliseconds, and configured priority (lower wins; default zero). Weights must be finite nonnegative numbers up to 1,000,000 with at least one positive weight. Zero disables a metric. Invalid options fail before selection.
 
 CPU/memory/player statistics require a known local `statsReceivedAt` no older than `manager.options.node.maxStatsAgeMs` (default 120,000 ms), and not in the future. Missing, stale, negative or nonfinite telemetry costs Infinity; missing WebSocket latency is not fabricated as zero. Priority may be negative. A finite score beats unknown scores. If every candidate has unknown selected metrics, insertion order remains the fallback; use health/availability requirements to control admission separately.
 
@@ -30,3 +30,7 @@ See [pending acceptance](pending-real-world-acceptance.md) for load/region and a
 On migration, the shared playback state is restored independently of NodeLink-only controls. Native fading, crossfade, loudness normalization, audio track selection and extended filters are projected against the destination. Unsupported settings are retained in the live player and omitted from recovery requests; compatible destinations can receive them again. The recovered `playerNodeFailover` report optionally includes `suspendedFeatures` and `manualPreloadDiscarded`. Queue-backed preloads are rebuilt rather than reusing stale source-node encodings.
 
 Explicit native controls remain capability-gated. Applications can use `filters.apply({ compatibleOnly: true })` to apply the compatible subset while preserving the original filter preferences. This is not a guarantee of audible continuity. LavaDSPX compatibility is projected separately; arbitrary plugin filters are not guaranteed portable. See [optional mixer reconstruction](mixer.md#optional-mixer-reconstruction). Real backend/voice acceptance remains required.
+
+### System load across backends
+
+Lavalink provides measured utilization (0–1). NodeLink reports one-minute OS load average; NyxLink divides that average by the logical core count for `cpuSystem`, `leastLoad`, weighted CPU cost, penalties and health thresholds. This estimates pressure per core, not actual CPU utilization, and can exceed 100%. The native `node.stats.cpu.systemLoad` and application load fields are preserved. `node.health.cpuMetric` identifies the metric underlying `cpuPercent`. A NodeLink snapshot without a valid core count has unknown pressure; its cost is Infinity rather than zero. No added polling or automatic migration.

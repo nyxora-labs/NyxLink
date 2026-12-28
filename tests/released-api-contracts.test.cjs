@@ -94,3 +94,52 @@ test('REST and WebSocket publish native NodeLink stats through the same compatib
     assert.equal(raw.op,'stats');
   }finally{detach();}
 });
+
+
+test('invalid REST and WebSocket stats do not replace the last valid scheduling snapshot',async t=>{
+  const {node,manager}=createPlayer(t);
+  node.backend=BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true});
+  node.isNodeLink=true;
+  const valid={players:2,playingPlayers:1,uptime:500,memory:{free:10,used:20,allocated:30,reservable:40},
+    cpu:{cores:4,systemLoad:2,nodelinkLoad:0.15},frameStats:{sent:10,nulled:2,deficit:-1,expected:10}};
+  let wire=valid;
+  const server=http.createServer((_req,res)=>{
+    res.setHeader('content-type','application/json');res.end(JSON.stringify(wire));
+  });
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve)}));
+  node.port=server.address().port;
+  await node.message({data:JSON.stringify({op:'stats',...valid})});
+  const previous=node.stats,received=node.statsReceivedAt;
+  assert.equal(node.getPenalties(),51);
+  assert.equal(node.stats.cpu.systemLoad,2);
+  let rawCount=0;const detach=manager.on('nodeRaw',()=>rawCount++);
+  try {
+    for(const malformed of [{players:0},{...valid,cpu:{...valid.cpu,cores:0}},{...valid,memory:{used:-1,allocated:10}},{...valid,frameStats:{sent:0,nulled:0,deficit:'bad'}},{...valid,detailedStats:{api:{requests:{stats:-1},errors:{}},sources:{},playback:{events:{}}}}]){
+      wire=malformed;
+      await assert.rejects(node.rest.getStats(),{code:'INVALID_PROTOCOL_RESPONSE'});
+      await node.message({data:JSON.stringify({op:'stats',...malformed})});
+      assert.equal(node.stats,previous);
+      assert.equal(node.statsReceivedAt,received);
+    }
+    assert.equal(rawCount,5);
+  } finally { detach(); }
+  wire=valid;
+  assert.deepEqual((await node.rest.getStats()).frameStats,valid.frameStats);
+});
+
+test('node probe cannot publish statistics from a replaced backend',async t=>{
+  const {node}=createPlayer(t);
+  const {deferred}=require('./helpers/player.cjs');
+  const gate=deferred(),entered=deferred();
+  node.backend=BackendDetector.detect({version:{semver:'4.3.0'}});
+  node.rest.getStats=()=>{entered.resolve();return gate.promise;};
+  const before=node.stats,received=node.statsReceivedAt;
+  const pending=node.probe();
+  await entered.promise;
+  node.backend=BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true});
+  gate.resolve({players:0,cpu:{systemLoad:0.2},memory:{used:10,allocated:100}});
+  assert.equal(await pending,false);
+  assert.equal(node.stats,before);
+  assert.equal(node.statsReceivedAt,received);
+});

@@ -216,3 +216,38 @@ test('failover selection can disallow the legacy overloaded-node fallback', () =
   assert.equal(manager.nodes.findNode({ allowUnhealthyFallback: false }), undefined);
   assert.equal(manager.nodes.findNode(), overloaded);
 });
+
+
+test('mixed backend selection uses per-core NodeLink pressure without changing native statistics',()=>{
+  const now=Date.now();
+  const nl=audioNode('nl',{backend:{kind:'nodelink'},statsReceivedAt:now});
+  const ll=audioNode('ll',{backend:{kind:'lavalink'},statsReceivedAt:now});
+  nl.stats.cpu={cores:8,systemLoad:4,nodelinkLoad:0.2,lavalinkLoad:0.2};
+  ll.stats.cpu={cores:8,systemLoad:0.6,lavalinkLoad:0.3};
+  for(const strategy of ['leastLoad','cpuSystem']){
+    assert.equal(NodeSelector.select([ll,nl],{selectionStrategy:strategy}),nl);
+  }
+  assert.equal(NodeSelector.select([ll,nl],{}, {scoreWeights:{cpu:1}}),nl);
+  const {NodeHealthMonitor}=require('../dist');
+  assert.equal(NodeHealthMonitor.inspect(nl,{},now).cpuPercent,50);
+  assert.equal(NodeHealthMonitor.inspect(nl,{},now).cpuMetric,'load-average-per-core');
+  assert.equal(NodeHealthMonitor.inspect(ll,{},now).cpuMetric,'utilization');
+  assert.equal(nl.stats.cpu.systemLoad,4);
+  nl.stats.cpu.systemLoad=10;
+  assert.equal(NodeHealthMonitor.inspect(nl,{},now).cpuPercent,125);
+  assert.equal(NodeHealthMonitor.inspect(nl,{},now).state,'unhealthy');
+  assert.equal(NodeSelector.select([nl,ll],{avoidUnhealthyNodes:true}),ll);
+});
+
+test('missing NodeLink core count does not become idle load and future stats are not healthy',()=>{
+  const now=Date.now();
+  const unknown=audioNode('unknown',{isNodeLink:true,statsReceivedAt:now});
+  unknown.stats.cpu={systemLoad:0,nodelinkLoad:0};
+  const observed=audioNode('observed',{statsReceivedAt:now});
+  const {NodeHealthMonitor}=require('../dist');
+  assert.equal(NodeHealthMonitor.inspect(unknown,{},now).state,'unknown');
+  assert.equal(NodeSelector.select([unknown,observed],{selectionStrategy:'cpuSystem'}),observed);
+  assert.equal(NodeSelector.select([unknown,observed],{}, {scoreWeights:{cpu:1}}),observed);
+  observed.statsReceivedAt=now+5000;
+  assert.equal(NodeHealthMonitor.inspect(observed,{},now).state,'unknown');
+});

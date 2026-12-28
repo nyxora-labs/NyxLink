@@ -2,7 +2,8 @@ import type { NodeLinkMediaLookup, NodeLinkMediaLookupResult } from '../backends
 import { isSessionId } from '../backends/SessionPath';
 import { projectFilterEvent } from '../backends/FilterEventProjection';
 import { requireMixId, requireMixVolume } from '../backends/NodeLinkMixContracts';
-import { validateTrackResponse } from '../backends/ProtocolValidation';
+import { validateTrackResponse, validateStatsResponse } from '../backends/ProtocolValidation';
+import { systemLoadPressure } from '../nodes/NodeLoadMetrics';
 import { validTrackStuck, validTrackException, validVoiceClose } from '../backends/GatewayFailureContracts';
 import { normalizeBackendStats } from '../backends/ReleasedApiContracts';
 import { readNodeLinkLyricsEvent } from '../backends/NodeLinkLyricsEvents';
@@ -320,9 +321,9 @@ export class Node {
 
   public getPenalties(): number {
     if (!this.stats) return 0;
-    const cpuLoad = this.stats.cpu.systemLoad;
+    const cpuLoad = systemLoadPressure(this);
     const players = this.stats.playingPlayers;
-    
+    if (cpuLoad === undefined || !Number.isFinite(players) || players < 0) return Infinity;
     return players + (cpuLoad * 100);
   }
 
@@ -551,12 +552,16 @@ export class Node {
     if (this.destroyed || this.manager.destroyed || !this.connected) return false;
     const socket = this.socket;
     const session = this.sessionId;
+    const backend = this.backend;
+    const generation = this.backendGeneration;
     const previousStats = this.stats;
     const previousTimestamp = this.statsReceivedAt;
     try {
       const stats = await this.rest.getStats();
       if (!stats || this.destroyed || this.manager.destroyed || !this.connected ||
-          this.socket !== socket || this.sessionId !== session) return false;
+          this.socket !== socket || this.sessionId !== session ||
+          this.backend !== backend || this.backendGeneration !== generation) return false;
+      validateStatsResponse(stats);
       // A newer WebSocket stats event (or another completed probe) wins.
       if (this.stats === previousStats && this.statsReceivedAt === previousTimestamp) {
         this.stats = stats;
@@ -1043,6 +1048,12 @@ export class Node {
         loggedByCase = true;
         break;
       case "stats":
+        const statsPayload: unknown = payload;
+        try { validateStatsResponse(statsPayload); }
+        catch {
+          this.manager.emit('debug', `NyxLink > Node > Rejected invalid node statistics from ${this.identifier}.`);
+          return;
+        }
         delete payload.op;
         this.stats = normalizeBackendStats(this.backend?.kind ?? (this.isNodeLink ? 'nodelink' : undefined), payload as INodeStats);
         this.statsReceivedAt = Date.now();

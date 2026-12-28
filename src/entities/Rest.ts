@@ -18,7 +18,7 @@ import { lyricsParameters, validateNodeLinkLyrics, validateSourceHealth, validat
 import { hasLavaLyricsPlugin, lavaLyricsParameters, lavaLyricsPlayerParameters, validateLavaLyrics, type LavaLyricsData, type LavaLyricsOptions } from '../backends/LavaLyricsContracts';
 import { hasLavalinkSponsorBlockPlugin, lavalinkSponsorBlockPath, sponsorBlockCategoryBody, validateSponsorBlockCategories, type LavalinkSponsorBlockCategory } from '../backends/LavalinkSponsorBlockContracts';
 import type http from "node:http";
-import { validateLoadResponse, validateTrackResponse, validatePlayerRead, validatePlayerAcknowledgement, validateSessionResponse, ProtocolResponseError } from "../backends/ProtocolValidation";
+import { validateLoadResponse, validateTrackResponse, validatePlayerRead, validatePlayerAcknowledgement, validateSessionResponse, validateStatsResponse, ProtocolResponseError } from "../backends/ProtocolValidation";
 import { HttpError } from "../errors/HttpError";
 import type { BackendAdapter } from "../backends/BackendAdapter";
 import { resolveExtensionRoute, type ExtensionOperation, type ExtensionRouteParameters } from "../backends/ExtensionRoutes";
@@ -698,17 +698,15 @@ export class Rest {
 
     public async getStats(): Promise<INodeStats | null> {
         const protectedRequest = this.node.circuit.enabled;
+        const kind = this.node.backend?.kind ?? (this.node.isNodeLink ? 'nodelink' : undefined);
         const res = await this.node.circuit.run(async () => {
             const stats = await this.request<INodeStats>(`${this.url}/v4/stats`, {
                 method: "GET", headers: this.authHeaders, throwOnError: protectedRequest
             }, protectedRequest ? 10000 : undefined, protectedRequest ? 0 : undefined);
-            if (protectedRequest) {
-                const measurements = [stats?.players, stats?.cpu?.systemLoad, stats?.memory?.used, stats?.memory?.allocated];
-                if (!stats?.memory?.allocated || !measurements.every(value => typeof value === 'number' && Number.isFinite(value) && value >= 0)) {
-                    throw new TypeError('Invalid node statistics');
-                }
-            }
-            return stats ? normalizeBackendStats(this.node.backend?.kind ?? (this.node.isNodeLink ? 'nodelink' : undefined), stats) : stats;
+            if (stats == null && !protectedRequest) return null;
+            validateStatsResponse(stats);
+            if (protectedRequest && !stats.memory.allocated) throw new ProtocolResponseError('node stats', 'memory allocation');
+            return normalizeBackendStats(kind, stats);
         });
         return res || null;
     }

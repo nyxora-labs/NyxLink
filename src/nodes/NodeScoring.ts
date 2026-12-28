@@ -1,4 +1,5 @@
 import type { Node } from '../entities/Node';
+import { systemLoadPressure } from './NodeLoadMetrics';
 
 /** Costs use players, CPU/memory ratios, milliseconds and configured priority respectively. */
 export type NodeScoreWeights = Partial<Record<'players' | 'cpu' | 'memory' | 'latency' | 'priority', number>>;
@@ -26,7 +27,7 @@ export function weightedNodeScore(node: Node, weights: NodeScoreWeights, maxAgeM
         let value: number | undefined;
         switch (key) {
             case 'players': value = stats?.players; break;
-            case 'cpu': value = stats?.cpu?.systemLoad; break;
+            case 'cpu': value = systemLoadPressure(node); break;
             case 'memory': {
                 const memory = stats?.memory;
                 value = memory && Number.isFinite(memory.allocated) && memory.allocated > 0 &&
