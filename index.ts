@@ -182,3 +182,5 @@ export type { NodeLinkConnectionQuality, NodeLinkConnectionSnapshot, NodeLinkTra
 export type { NodeLinkJsonValue, NodeLinkMeaningResult } from './src/backends/BackendRestContracts';
 
 export type { NodeLinkOAuthTokens } from './src/backends/BackendRestContracts';
+
+export type { RoutePlannerSnapshot, LavalinkRoutePlannerSnapshot, NodeLinkRoutePlannerSnapshot } from './src/backends/RoutePlannerContracts';

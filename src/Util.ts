@@ -247,11 +247,13 @@ export function Log(message: string, LogPath: string): void {
 export type ResponseWithHeaders<T> = {
   data: T;
   headers: http.IncomingHttpHeaders;
+  /** Present only for explicit includeStatusCode requests. */
+  statusCode?: number;
 };
 
 export function makeRequest<T = any>(
   initialUrl: string,
-  options: http.RequestOptions & { body?: any; returnHeaders: true; throwOnError?: boolean; allowedOrigins?: readonly string[]; noContentAsNull?: boolean },
+  options: http.RequestOptions & { body?: any; returnHeaders: true; throwOnError?: boolean; allowedOrigins?: readonly string[]; noContentAsNull?: boolean; includeStatusCode?: boolean },
   timeout?: number,
   retries?: number,
   retryDelay?: number,
@@ -269,7 +271,7 @@ export function makeRequest<T = any>(
 
 export async function makeRequest<T = any>(
   initialUrl: string,
-  options: http.RequestOptions & { body?: any; returnHeaders?: boolean; throwOnError?: boolean; allowedOrigins?: readonly string[]; noContentAsNull?: boolean },
+  options: http.RequestOptions & { body?: any; returnHeaders?: boolean; throwOnError?: boolean; allowedOrigins?: readonly string[]; noContentAsNull?: boolean; includeStatusCode?: boolean },
   timeout = 100000,
   retries = 3,
   retryDelay = 1000,
@@ -313,6 +315,7 @@ export async function makeRequest<T = any>(
               headers: outgoingHeaders,
             };
             delete (requestOptions as { returnHeaders?: boolean }).returnHeaders;
+            delete (requestOptions as { includeStatusCode?: boolean }).includeStatusCode;
             delete (requestOptions as { throwOnError?: boolean }).throwOnError;
             delete (requestOptions as { allowedOrigins?: readonly string[] }).allowedOrigins;
 
@@ -387,6 +390,7 @@ export async function makeRequest<T = any>(
 
                 const body = Buffer.concat(chunks);
                 const contentType = res.headers["content-type"] || "";
+                const metadata = { headers: res.headers, ...(options.includeStatusCode ? { statusCode: statusCode ?? 0 } : {}) };
 
                 if (body.length === 0) {
                   // An explicit opt-in preserves the HTTP 204 no-body semantics
@@ -395,21 +399,21 @@ export async function makeRequest<T = any>(
                   if (statusCode === 204 && options.noContentAsNull) {
                     const empty = null as T;
                     return resolve(returnHeaders
-                      ? { data: empty, headers: res.headers }
+                      ? { data: empty, ...metadata }
                       : empty);
                   }
                   if (contentType.includes("application/json")) {
                     const emptyJson = {} as T;
                     return resolve(
                       returnHeaders
-                        ? { data: emptyJson, headers: res.headers }
+                        ? { data: emptyJson, ...metadata }
                         : emptyJson
                     );
                   }
                   const emptyText = "" as any as T;
                   return resolve(
                     returnHeaders
-                      ? { data: emptyText, headers: res.headers }
+                      ? { data: emptyText, ...metadata }
                       : emptyText
                   );
                 }
@@ -419,14 +423,14 @@ export async function makeRequest<T = any>(
                     const parsedJson = JSON.parse(body.toString()) as T;
                     return resolve(
                       returnHeaders
-                        ? { data: parsedJson, headers: res.headers }
+                        ? { data: parsedJson, ...metadata }
                         : parsedJson
                     );
                   }
                   const parsedText = body.toString() as any as T;
                   return resolve(
                     returnHeaders
-                      ? { data: parsedText, headers: res.headers }
+                      ? { data: parsedText, ...metadata }
                       : parsedText
                   );
                 } catch (err) {

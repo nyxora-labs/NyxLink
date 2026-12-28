@@ -1,3 +1,4 @@
+import { readRoutePlannerSnapshot, routePlannerAddress, type RoutePlannerSnapshot } from '../backends/RoutePlannerContracts';
 import { readNodeLinkOAuthTokens, type NodeLinkOAuthTokens, nodeLinkMediaQuery, readNodeLinkMeaningResult, readNodeLinkChapters, type NodeLinkMeaningResult, readNodeLinkConnectionSnapshot, nodeLinkEncodeInput, readNodeLinkEncodedTrack, readNodeLinkEncodedTracks, type NodeLinkConnectionSnapshot, type NodeLinkTrackEncodeInput, nodeLinkMetricsHeader, type NodeLinkMetricsOptions, backendRestTimeout, readBackendInfoSnapshot, nodeLinkTrackStreamParameters, readNodeLinkTrackStreamInfo, type BackendInfoSnapshot, type BackendInfoOptions, type NodeLinkTrackStreamOptions, type NodeLinkTrackStreamInfo } from '../backends/BackendRestContracts';
 import { javaTimedLyricsSearchPath, lyricsKtVideoPath, lyricsKtSearchPath, lyricsKtTimeout, readLyricsKtResult, readLyricsKtSearch, type LyricsKtOptions, type LyricsKtResult, type LyricsKtSearchTrack } from '../backends/LyricsKtContracts';
 import { assertNodeLinkAdmin, readNodeLinkYoutubeConfig, nodeLinkYoutubeConfigBody, readNodeLinkYoutubeConfigAcknowledgement, nodeLinkWorkerTerminationBody, readNodeLinkWorkerTermination, type NodeLinkAdminOptions, type NodeLinkYoutubeConfig, type NodeLinkYoutubeConfigUpdate, type NodeLinkYoutubeConfigAcknowledgement, type NodeLinkWorkerTarget, type NodeLinkWorkerTerminationOptions, type NodeLinkWorkerTermination } from '../backends/NodeLinkAdminContracts';
@@ -628,6 +629,47 @@ export class Rest {
             return stats ? normalizeBackendStats(this.node.backend?.kind ?? (this.node.isNodeLink ? 'nodelink' : undefined), stats) : stats;
         });
         return res || null;
+    }
+
+    /** A typed snapshot distinguishes native IP block semantics and disabled Lavalink state. */
+    public async getRoutePlannerSnapshot(options: BackendInfoOptions = {}): Promise<RoutePlannerSnapshot> {
+        const backend = this.node.backend?.kind;
+        if (!backend) throw new FeatureUnavailableError('routeplanner', 'unknown');
+        const response = await this.strictRoutePlannerRequest('status', options);
+        return readRoutePlannerSnapshot(backend, response.statusCode ?? 0, response.data);
+    }
+
+    /** Strict acknowledged variant of the legacy freeFailedAddress helper. */
+    public async freeRoutePlannerAddress(address: string, options: BackendInfoOptions = {}): Promise<void> {
+        const response = await this.strictRoutePlannerRequest('free/address', options, { address: routePlannerAddress(address) });
+        if (response.statusCode !== 204 || response.data !== null) throw new ProtocolResponseError('route planner', 'free address acknowledgement');
+    }
+
+    /** Strict acknowledged variant of the legacy freeAllFailedAddresses helper. */
+    public async freeAllRoutePlannerAddresses(options: BackendInfoOptions = {}): Promise<void> {
+        const response = await this.strictRoutePlannerRequest('free/all', options);
+        if (response.statusCode !== 204 || response.data !== null) throw new ProtocolResponseError('route planner', 'free all acknowledgement');
+    }
+
+    private async strictRoutePlannerRequest(path: 'status' | 'free/address' | 'free/all', options: BackendInfoOptions,
+        body?: { address: string }): Promise<ResponseWithHeaders<unknown>> {
+        const backend = this.node.backend, socket = this.node.socket, session = this.node.sessionId;
+        if (!backend) throw new FeatureUnavailableError('routeplanner', 'unknown');
+        const current = () => !this.node.destroyed && !this.node.manager.destroyed &&
+            this.node.backend === backend && this.node.socket === socket && this.node.sessionId === session;
+        const timeout = backendRestTimeout(options.timeoutMs);
+        options.signal?.throwIfAborted();
+        if (!current()) throw new Error('Route planner context changed');
+        const response = await this.request<unknown>(this.url + '/v4/routeplanner/' + path, {
+            method: path === 'status' ? 'GET' : 'POST', headers: body === undefined ? this.authHeaders : this.jsonHeaders,
+            ...(body === undefined ? {} : { body }), signal: options.signal,
+            returnHeaders: true, includeStatusCode: true, noContentAsNull: true,
+            throwOnError: true, allowedOrigins: [new URL(this.url).origin]
+        }, timeout, 0, 1000, 0);
+        options.signal?.throwIfAborted();
+        if (!current()) throw new Error('Route planner context changed');
+        if (!response) throw new ProtocolResponseError('route planner', 'missing response');
+        return response;
     }
 
     public async getRoutePlannerStatus(): Promise<IRoutePlannerStatus | null> {

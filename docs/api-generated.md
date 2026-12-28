@@ -2770,6 +2770,22 @@ export declare class LavalinkAdapter extends BackendAdapter {
 }
 ```
 
+## LavalinkRoutePlannerSnapshot
+
+[Source declaration](../src/backends/RoutePlannerContracts.ts)
+
+```ts
+export type LavalinkRoutePlannerSnapshot = {
+    backend: 'lavalink';
+    enabled: false;
+} | {
+    backend: 'lavalink';
+    enabled: true;
+    class: RoutePlannerType;
+    details: IRoutePlannerDetails;
+};
+```
+
 ## lavalinkSponsorBlockCategories
 
 [Source declaration](../src/backends/LavalinkSponsorBlockContracts.ts)
@@ -4334,6 +4350,28 @@ export interface NodeLinkProfilerSnapshot {
 }
 ```
 
+## NodeLinkRoutePlannerSnapshot
+
+[Source declaration](../src/backends/RoutePlannerContracts.ts)
+
+```ts
+export interface NodeLinkRoutePlannerSnapshot {
+    backend: 'nodelink';
+    class: 'BalancingIpRoutePlanner';
+    details: {
+        ipBlock: {
+            type: IpBlockType;
+            size: number;
+        };
+        failingAddresses: IFailingAddress[];
+        strategy: string;
+        currentAddress: null;
+        blockIndex: null;
+        ipIndex: null;
+    };
+}
+```
+
 ## NodeLinkScratchStyle
 
 [Source declaration](../src/typings/Interfaces.ts)
@@ -5534,6 +5572,9 @@ export declare class Rest {
     getInfoWithHeaders(): Promise<ResponseWithHeaders<any> | null>;
     getVersion(timeout?: number, retries?: number): Promise<string | null>;
     getStats(): Promise<INodeStats | null>;
+    getRoutePlannerSnapshot(options?: BackendInfoOptions): Promise<RoutePlannerSnapshot>;
+    freeRoutePlannerAddress(address: string, options?: BackendInfoOptions): Promise<void>;
+    freeAllRoutePlannerAddresses(options?: BackendInfoOptions): Promise<void>;
     getRoutePlannerStatus(): Promise<IRoutePlannerStatus | null>;
     freeFailedAddress(address: string): Promise<void>;
     freeAllFailedAddresses(): Promise<void>;
@@ -5631,6 +5672,14 @@ export declare class Rest {
     subscribeLyrics(guildId: string, skipTrackSource?: boolean): Promise<void>;
     unsubscribeLyrics(guildId: string): Promise<void>;
 }
+```
+
+## RoutePlannerSnapshot
+
+[Source declaration](../src/backends/RoutePlannerContracts.ts)
+
+```ts
+export type RoutePlannerSnapshot = LavalinkRoutePlannerSnapshot | NodeLinkRoutePlannerSnapshot;
 ```
 
 ## RoutePlannerType

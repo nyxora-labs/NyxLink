@@ -439,3 +439,8 @@ const nativeFading: import('../../dist').NodeLinkFadingOptions = {
 const nativeFadeResult: Promise<Player> = player.setFading(nativeFading);
 const oldPlayerUpdate: import('../../dist').PlayerUpdatePayload = {filters:{equalizer:[{band:1,gain:0.1}]}};
 void [nativeFadeResult,oldPlayerUpdate,player.updatePlayer(filterUpdate),node.rest.updatePlayer('123456789012345678',filterUpdate)];
+
+const routePlannerState: Promise<import('../../dist').RoutePlannerSnapshot> = node.rest.getRoutePlannerSnapshot();
+const oneRoutePlannerAddress: Promise<void> = node.rest.freeRoutePlannerAddress('192.0.2.1');
+const allRoutePlannerAddresses: Promise<void> = node.rest.freeAllRoutePlannerAddresses({timeoutMs:1000});
+void [routePlannerState,oneRoutePlannerAddress,allRoutePlannerAddresses];
