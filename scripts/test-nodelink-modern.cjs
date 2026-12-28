@@ -19,6 +19,7 @@ function fixtureFrequency(pcm) {
 }
 const guild = '923456789012345678';
 const other = '923456789012345679';
+const mixerGuild = '923456789012345680';
 let version;
 let image;
 let seekEvidence = { status: 'not-run' };
@@ -104,16 +105,6 @@ let seekMetadataProbe = { status: 'not-run' };
         // These assertions process actual bytes streamed by a pinned NodeLink
         // server from a locally synthesized tone. No voice/gateway is involved.
         const encoded = loaded.data.encoded;
-        if(version==='3.10.0'){
-          const duck=await node.rest.updatePlayer(guild,{ducking:false});
-          assert.ok(duck);
-          assert.deepEqual(await node.rest.getMixLayers(guild),{mixes:[]});
-          await assert.rejects(node.rest.updateMixLayerVolume(guild,'missing-layer',0.5),{statusCode:404});
-          await assert.rejects(node.rest.removeMixLayer(guild,'missing-layer'),{statusCode:404});
-          await assert.rejects(node.rest.addMixLayer(guild,{track:{encoded},volume:0.5}),{statusCode:500});
-          assert.deepEqual(await node.rest.getMixLayers(guild),{mixes:[]});
-          checks.push('official 3.10 ducking PATCH and mixer empty/missing/inactive-player contracts (no active mixing)');
-        }
         const full = await streamAudio(node.rest, encoded);
         assert.ok(full.evidence.bytes >= 96000 && full.evidence.bytes <= 210000,
           'Expected decoded full-length 48 kHz stereo samples');
@@ -328,10 +319,31 @@ let seekMetadataProbe = { status: 'not-run' };
         const lyrics = await node.rest.loadLyrics(loaded.data.encoded,{type:'onlyCaptions',source:'youtube',lang:'es'});
         assert.ok(lyrics && ['empty','error','lyrics'].includes(lyrics.loadType));
         checks.push('captions request with disabled providers');
+        if(version==='3.10.0'){
+          const withoutProvider=await node.rest.loadLyrics(encoded,{type:'captions'});
+          assert.equal(withoutProvider.loadType,'empty');
+          assert.deepEqual(withoutProvider.data,{});
+          assert.deepEqual(await node.rest.getNodeLinkChapters(encoded),[]);
+          const legacyChapters=await node.rest.loadChapters(encoded);
+          assert.deepEqual(legacyChapters,{loadType:'chapters',data:[]});
+          await node.rest.subscribeLyrics(other,false);
+          await node.rest.unsubscribeLyrics(other);
+          checks.push('official 3.10 local fixture empty captions/chapters and idle lyrics subscription lifecycle');
+        }
+        if(version==='3.10.0'){
+          const duck=await node.rest.updatePlayer(mixerGuild,{ducking:false,paused:true});
+          assert.ok(duck);
+          assert.deepEqual(await node.rest.getMixLayers(mixerGuild),{mixes:[]});
+          await assert.rejects(node.rest.updateMixLayerVolume(mixerGuild,'missing-layer',0.5),{statusCode:404});
+          await assert.rejects(node.rest.removeMixLayer(mixerGuild,'missing-layer'),{statusCode:404});
+          await assert.rejects(node.rest.addMixLayer(mixerGuild,{track:{encoded},volume:0.5}),{statusCode:500});
+          assert.deepEqual(await node.rest.getMixLayers(mixerGuild),{mixes:[]});
+          checks.push('official 3.10 ducking PATCH and mixer empty/missing/inactive-player contracts (no active mixing)');
+        }
       } finally {
         try {
           if(node?.connected){
-            for(const id of [guild,other]) await node.rest.destroyPlayer(id).catch(()=>{});
+            for(const id of version==='3.10.0'?[guild,other,mixerGuild]:[guild,other]) await node.rest.destroyPlayer(id).catch(()=>{});
           }
         } finally {await manager.shutdown();}
       }

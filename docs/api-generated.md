@@ -3078,7 +3078,7 @@ export interface LyricsKtTrack {
 export type LyricsRequestOptions = {
     lang?: string;
     source?: string;
-    type?: 'lyrics' | 'onlyCaptions';
+    type?: 'lyrics' | 'onlyCaptions' | 'captions';
 };
 ```
 

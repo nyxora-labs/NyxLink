@@ -1,6 +1,6 @@
 import { ProtocolResponseError } from './ProtocolValidation';
 
-export type LyricsRequestOptions = { lang?: string; source?: string; type?: 'lyrics' | 'onlyCaptions' };
+export type LyricsRequestOptions = { lang?: string; source?: string; type?: 'lyrics' | 'onlyCaptions' | 'captions' };
 export type SourceHealthStatus = 'unknown' | 'idle' | 'healthy' | 'degraded' | 'unavailable' | 'rate_limited' | 'restricted' | 'misconfigured';
 export interface SourceHealthEntry {
     status: SourceHealthStatus;
@@ -60,22 +60,57 @@ export function validateSourceHealth(value: unknown): asserts value is SourceHea
 }
 
 export function lyricsParameters(encodedTrack: string, options?: string | LyricsRequestOptions): URLSearchParams {
-    if (typeof encodedTrack !== 'string' || !encodedTrack.trim()) throw new TypeError('Lyrics require an encoded track');
+    if (typeof encodedTrack !== 'string' || !encodedTrack.trim() || encodedTrack.length > 65536 || /[\x00-\x1f\x7f]/.test(encodedTrack)) throw new TypeError('Lyrics require an encoded track');
     const params = new URLSearchParams({ encodedTrack });
     const request = typeof options === 'string' ? { lang: options } : options ?? {};
     if (!obj(request)) throw new TypeError('Invalid lyrics options');
     for (const key of ['lang','source'] as const) {
         const value = request[key];
         if (value !== undefined) {
-            if (typeof value !== 'string') throw new TypeError('Invalid lyrics option: ' + key);
+            if (typeof value !== 'string' || value.length > 128 || /[\x00-\x1f\x7f]/.test(value)) throw new TypeError('Invalid lyrics option: ' + key);
             if (value.trim()) params.set(key, value.trim());
         }
     }
     if (request.type !== undefined) {
-        if (request.type !== 'lyrics' && request.type !== 'onlyCaptions') throw new TypeError('Invalid lyrics request type');
-        params.set('type', request.type);
+        if (request.type !== 'lyrics' && request.type !== 'onlyCaptions' && request.type !== 'captions') throw new TypeError('Invalid lyrics request type');
+        params.set('type', request.type === 'captions' ? 'onlyCaptions' : request.type);
     }
     return params;
+}
+
+/** Native lyrics may be synced, unsynced, captions, raw Lyricsfile, empty, or a provider error.
+ * Keep provider extension fields intact; validate their known envelope and line fields.
+ */
+export function validateNodeLinkLyrics(value: unknown): void {
+    const invalid = (field: string): never => { throw new ProtocolResponseError('NodeLink lyrics', field); };
+    if (!obj(value) || !obj(value.data)) throw new ProtocolResponseError('NodeLink lyrics', 'envelope');
+    const data = value.data;
+    if (value.loadType === 'empty') {
+        if (Object.keys(data).length !== 0) invalid('empty result');
+        return;
+    }
+    if (value.loadType === 'error') {
+        if (typeof data.message !== 'string' || !optional(data.severity, v => typeof v === 'string')) invalid('provider error');
+        return;
+    }
+    if (value.loadType !== 'lyrics') invalid('loadType');
+    if (!optional(data.synced, v => typeof v === 'boolean') ||
+        !optional(data.kind, v => v === 'lyrics' || v === 'captions') ||
+        !optional(data.lyricsfile, v => typeof v === 'string') ||
+        !['introEndMs','outroStartMs'].every(k => optional(data[k], number))) invalid('metadata');
+    if (data.lines !== undefined) {
+        if (!Array.isArray(data.lines) || data.lines.length > 50000) throw new ProtocolResponseError('NodeLink lyrics', 'lines');
+        const time = (v: unknown) => v === null || v === -1 || number(v);
+        for (const line of data.lines) {
+            if (!obj(line) || typeof line.text !== 'string' ||
+                !optional(line.time, time) || !optional(line.duration, time) ||
+                !optional(line.kind, v => v === 'lyric' || v === 'instrumental') ||
+                !optional(line.words, v => Array.isArray(v) && v.every(obj)) ||
+                !optional(line.alternatives, v => Array.isArray(v) && v.every(alt =>
+                    obj(alt) && (alt.kind === 'translation' || alt.kind === 'romanization') &&
+                    typeof alt.text === 'string' && optional(alt.language, lang => typeof lang === 'string')))) invalid('line');
+        }
+    }
 }
 
 export interface SourceHealthSnapshotEvent {

@@ -12,7 +12,7 @@ import { hasLavaSearchPlugin, lavaSearchParameters, validateLavaSearch, type Lav
 import { observeOperation } from '../observability/OpenTelemetry';
 import { getManagerLogRoute } from '../logging/ManagerLogRoute';
 import { requireGroupId, requireGuildId, groupCreateBody, groupPatchBody, validateGroup, validateGroups, validateGroupPatch, sponsorOptionsBody, sponsorSegmentsBody, validateSponsorState, type PlayerGroup, type GroupCreate, type GroupPatch, type GroupPatchResult, type SponsorBlockOptions, type SponsorBlockSegment, type SponsorBlockState } from '../backends/NodeLinkOrchestration';
-import { lyricsParameters, validateSourceHealth, validateNodeLinkStreamFormats, type LyricsRequestOptions, type SourceHealthResponse, type NodeLinkStreamFormats } from '../backends/NodeLinkContracts';
+import { lyricsParameters, validateNodeLinkLyrics, validateSourceHealth, validateNodeLinkStreamFormats, type LyricsRequestOptions, type SourceHealthResponse, type NodeLinkStreamFormats } from '../backends/NodeLinkContracts';
 import { hasLavaLyricsPlugin, lavaLyricsParameters, lavaLyricsPlayerParameters, validateLavaLyrics, type LavaLyricsData, type LavaLyricsOptions } from '../backends/LavaLyricsContracts';
 import { hasLavalinkSponsorBlockPlugin, lavalinkSponsorBlockPath, sponsorBlockCategoryBody, validateSponsorBlockCategories, type LavalinkSponsorBlockCategory } from '../backends/LavalinkSponsorBlockContracts';
 import type http from "node:http";
@@ -23,7 +23,7 @@ import { resolveExtensionRoute, type ExtensionOperation, type ExtensionRoutePara
 import { preparePlayerUpdate, type PlayerUpdatePayload, type PlayerUpdateAcknowledgement, type SessionUpdateResponse } from "../backends/ProtocolContracts";
 import { FeatureUnavailableError } from "../errors/FeatureUnavailableError";
 import { makeRequest, makeStreamRequest, normalizeNodeLinkResponse, type NodeLinkResponse, type ResponseWithHeaders, nodeLinkOnlyError } from "../Util";
-import type { IChapter, IFilters, ILyricsData, ILyricsResponse, IMeaningResponse, INodeConnectionStatus } from "../typings/Interfaces";
+import type { IChapter, IFilters, ILyricsData, IMeaningResponse, INodeConnectionStatus } from "../typings/Interfaces";
 import { Node } from "./Node";
 import type { Player } from "./Player";
 import { IRESTLoadTracks, IRESTGetLyrics, IRESTGetPlayers, ITrack, INodeStats, IRoutePlannerStatus } from "../typings/Interfaces";
@@ -895,9 +895,9 @@ export class Rest {
 
         const params = lyricsParameters(encodedTrack, options);
 
-        const res = await this.featureRequest<ILyricsResponse>("lyrics", { query: params }, {
+        const res = await this.featureRequest<{loadType: string; data: ILyricsData | Record<string, any>}>("lyrics", { query: params }, {
             headers: this.authHeaders
-        });
+        }, validateNodeLinkLyrics);
 
         return res ? normalizeNodeLinkResponse(res, res.loadType) : null;
     }
@@ -1654,7 +1654,10 @@ export class Rest {
         this.node.assertFeature("lyrics:subscribe");
 
         const params = new URLSearchParams();
-        if (skipTrackSource) params.append("skipTrackSource", "true");
+        if (skipTrackSource !== undefined) {
+            if (typeof skipTrackSource !== 'boolean') throw new TypeError('Invalid skipTrackSource');
+            params.set("skipTrackSource", String(skipTrackSource));
+        }
         await this.featureRequest("lyrics:subscribe", { guildId, query: params }, {
             headers: this.authHeaders
         });
