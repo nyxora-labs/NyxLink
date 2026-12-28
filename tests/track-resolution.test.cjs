@@ -511,3 +511,19 @@ test('a rejected seek does not invalidate the previous recovery checkpoint', asy
   assert.equal(player.get('lastState'),state);
   assert.equal(player.get('lastKnownPosition'),90000);
 });
+
+
+test('a stale REST seek failure after backend replacement is a cancellation, not a new-session error',async t=>{
+  const {player,node}=createPlayer(t);
+  player.current=createTrack('seek-backend-replacement');
+  player.current.position=90000;
+  const entered=deferred(),gate=deferred();
+  node.backend=BackendDetector.detect({version:{semver:'4.3.0'}});
+  node.rest.updatePlayer=async()=>{entered.resolve();return gate.promise;};
+  const seeking=player.seek(1000);
+  await entered.promise;
+  node.backend=BackendDetector.detect({isNodelink:true,version:{semver:'3.10.0'}});
+  gate.reject(new Error('Player update session changed'));
+  assert.equal(await seeking,player);
+  assert.equal(player.current.position,90000);
+});

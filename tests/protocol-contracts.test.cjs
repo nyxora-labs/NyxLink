@@ -159,3 +159,17 @@ test('low-level REST accepts identifier preload and validates noReplace before t
   await rest.updatePlayer(player.guildId,{encodedTrack:null});
   assert.deepEqual(bodies,[{nextTrack:{identifier:'fixture'}},{track:{encoded:null}}]);
 });
+
+
+test('explicit raw Player update rejects a stale transport error with a typed cancellation',async t=>{
+  const {player,node}=createPlayer(t);
+  const {deferred}=require('./helpers/player.cjs');
+  const entered=deferred(),gate=deferred();
+  node.sessionId='old-session';
+  node.rest.updatePlayer=async()=>{entered.resolve();return gate.promise;};
+  const pending=player.updatePlayer({volume:50});
+  await entered.promise;
+  node.sessionId='new-session';
+  gate.reject(new Error('Player update session changed'));
+  await assert.rejects(pending,{code:'PLAYER_OPERATION_CANCELLED'});
+});

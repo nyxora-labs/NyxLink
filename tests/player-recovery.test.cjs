@@ -299,3 +299,35 @@ test('a rejected explicit play does not replace the stored active audio selectio
   assert.deepEqual(saved.audioTrackSelection,{id:'es.4'});
   assert.deepEqual((await player.exportSnapshot()).data.current.audioTrackSelection,{id:'es.4'});
 });
+
+
+test('restart returns false when the track restoration acknowledgement crosses sessions',async t=>{
+  const {node,player,manager}=createPlayer(t);
+  node.sessionId='old-session';
+  player.current=createTrack('restore-current');
+  player.voice.connect=async()=>{};
+  const entered=deferred(),gate=deferred(),updates=[];
+  node.rest.updatePlayer=async(_guild,payload)=>{
+    updates.push(payload);
+    if(payload.track){entered.resolve();await gate.promise;}
+    return payload;
+  };
+  let resumed=0;manager.on('playerResumed',()=>resumed++);
+  const pending=player.restart();
+  await entered.promise;
+  node.sessionId='new-session';gate.resolve();
+  assert.equal(await pending,false);
+  assert.equal(updates.length,2);
+  assert.equal(resumed,0);
+  assert.equal(player.destroyed,false);
+});
+
+test('restart still propagates a genuine voice PATCH error in an unchanged session',async t=>{
+  const {node,player}=createPlayer(t);
+  node.sessionId='live-session';
+  player.current=createTrack('restore-current');
+  player.voice.connect=async()=>{};
+  node.rest.updatePlayer=async()=>{throw new Error('fixture voice error');};
+  await assert.rejects(player.restart(),/fixture voice error/);
+  assert.equal(player.destroyed,false);
+});

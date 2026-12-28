@@ -349,8 +349,14 @@ export class Player {
 
     private async sendPlayerUpdate(payload: NodeLinkExtendedPlayerUpdate, noReplace?: boolean, reservedTrack?: Track, audioSelection?: AudioSelection): Promise<any> {
         const context = this.captureAudioContext();
-        await this.manager.guildOwnership?.assertCurrent(this.guildId);
-        if (!context.current()) throw new PlayerOperationCancelledError(payload.nextTrack !== undefined ? 'nextTrack' : 'player update');
+        const operation = payload.nextTrack !== undefined ? 'nextTrack' : 'player update';
+        try {
+            await this.manager.guildOwnership?.assertCurrent(this.guildId);
+        } catch (error) {
+            if (!context.current()) throw new PlayerOperationCancelledError(operation);
+            throw error;
+        }
+        if (!context.current()) throw new PlayerOperationCancelledError(operation);
         const finalPayload = this.node.backend
             ? this.node.backend.preparePlayerUpdate(payload, this.voiceChannelId)
             : preparePlayerUpdate(this.node.isNodeLink ? 'nodelink' : 'unknown', payload, this.voiceChannelId);
@@ -372,9 +378,9 @@ export class Player {
         let acknowledged = false;
         try {
             const response = await this.node.rest.updatePlayer(this.guildId, finalPayload, noReplace);
+            if (!context.current()) throw new PlayerOperationCancelledError(operation);
             if (response == null) throw new Error("Backend did not acknowledge player update");
             acknowledged = true;
-            if (!context.current()) throw new PlayerOperationCancelledError(payload.nextTrack !== undefined ? 'nextTrack' : 'player update');
             if (attempt && !attempt.accepted(response)) throw new Error("Backend did not accept the requested track");
             if (preload && !this.destroyed) {
                 if (trackedNext === null) {
@@ -402,6 +408,9 @@ export class Player {
                 preload?.rollback();
                 if (restoreReservation) this.queuePreload = previousReservation;
             }
+            // The REST layer can reject stale transport results before returning
+            // an acknowledgement. Keep the same cancellation contract either way.
+            if (!context.current()) throw new PlayerOperationCancelledError(operation);
             throw error;
         }
     }
@@ -1298,14 +1307,17 @@ export class Player {
             (!afterPendingPlay && track !== null && this.current !== track)) return this;
 
         const activeTrack = this.current;
-        const node = this.node, session = node.sessionId, socket = node.socket;
-        const active = () => guard.isCurrent(ticket) && !this.destroyed &&
-            this.node === node && node.sessionId === session && node.socket === socket &&
-            this.current === activeTrack;
+        const context = this.captureAudioContext();
+        const active = () => guard.isCurrent(ticket) && context.current() && this.current === activeTrack;
         this.manager.emit("debug", `NyxLink > Player#seek -> Seeking to position ${position}ms for guild ${this.guildId}`);
         this.manager.emit("playerTriggeredSeek", this, position);
         if (!active()) return this;
-        await this.sendPlayerUpdate({ position });
+        try {
+            await this.sendPlayerUpdate({ position });
+        } catch (error) {
+            if (error instanceof PlayerOperationCancelledError && !active()) return this;
+            throw error;
+        }
         // An HTTP acknowledgement is not proof of audible seeking. Preserve the
         // acknowledged intent only for the same playback and node session.
         if (active() && activeTrack) {
@@ -1489,11 +1501,8 @@ export class Player {
     public async restart(options: RestartOptions = {}): Promise<boolean> {
         const guard = playbackGuard(this);
         const ticket = guard.ticket;
-        const node = this.node;
-        const session = node.sessionId;
-        const socket = node.socket;
-        const active = () => !this.destroyed && !this.manager.destroyed && !node.destroyed &&
-            this.node === node && node.sessionId === session && node.socket === socket && guard.isCurrent(ticket);
+        const context = this.captureAudioContext();
+        const active = () => context.current() && guard.isCurrent(ticket);
         const run = (operation: () => Promise<boolean>) => options[migrationRestart] ? operation() : this.commands.enqueue(operation);
         if (!active()) return false;
         this.manager.emit("debug", `NyxLink > Player#restart -> Restarting player for guild ${this.guildId}`);
@@ -1567,8 +1576,7 @@ export class Player {
             const restored = await run(async () => {
                 if (!active()) return false;
                 if (!await this.restoreVoiceForRestart(ticket, active)) return false;
-                await this.sendPlayerUpdate(payload, undefined, undefined, audioSelection);
-                if (!active()) return false;
+                if (!await this.sendRestartUpdate(payload, active, undefined, audioSelection)) return false;
                 // Migration persists this atomically with its own owner/rollback boundary.
                 if (!options[migrationRestart]) this.updateData('current', serializeActiveTrack(this));
                 return active();
@@ -1588,8 +1596,7 @@ export class Player {
                 projectAdvancedAudio(payload, this.node, {
                     fading: this.fading, crossfade: this.crossfade, loudnessNormalizer: this.loudnessNormalizer
                 }, options.suspendedFeatures);
-                await this.sendPlayerUpdate(payload);
-                if (!active()) return false;
+                if (!await this.sendRestartUpdate(payload, active)) return false;
             }
             this.manager.emit("debug", `NyxLink > Player#restart >> No track to restore and queue is empty for guild ${this.guildId}`);
             return active();
@@ -1604,8 +1611,20 @@ export class Player {
         if (!active() || !playbackGuard(this).isCurrent(ticket)) return false;
         const { sessionId, token, endpoint } = this.voice;
         if (!sessionId || !token || !endpoint) return false;
-        await this.sendPlayerUpdate({ voice: { sessionId, token, endpoint, channelId: this.voiceChannelId } }, true);
-        return active() && playbackGuard(this).isCurrent(ticket);
+        return this.sendRestartUpdate({ voice: { sessionId, token, endpoint, channelId: this.voiceChannelId } },
+            () => active() && playbackGuard(this).isCurrent(ticket), true);
+    }
+
+    private async sendRestartUpdate(payload: NodeLinkExtendedPlayerUpdate, active: () => boolean,
+        noReplace?: boolean, selection?: AudioSelection): Promise<boolean> {
+        if (!active()) return false;
+        try {
+            await this.sendPlayerUpdate(payload, noReplace, undefined, selection);
+        } catch (error) {
+            if (error instanceof PlayerOperationCancelledError && !active()) return false;
+            throw error;
+        }
+        return active();
     }
 
     public async transferNode(node: Node | string): Promise<boolean> {
