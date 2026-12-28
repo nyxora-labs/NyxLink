@@ -17,7 +17,7 @@ test('common v4 endTime and plugin fields are available with both adapters',()=>
 
 test('explicit null and false NodeLink options are rejected on Lavalink',()=>{
   const backend=adapter('lavalink');
-  for(const patch of [{nextTrack:null},{loudnessNormalizer:false},{fading:{enabled:false}},{track:{audioTrackId:''}}]){
+  for(const patch of [{nextTrack:null},{loudnessNormalizer:false},{fading:{enabled:false}},{track:{audioTrackId:''}},{ducking:false},{track:{language:null}}]){
     assert.throws(()=>backend.preparePlayerUpdate(patch),{code:'FEATURE_UNAVAILABLE'});
   }
 });
@@ -26,7 +26,11 @@ test('known unavailable NodeLink features cannot be requested',()=>{
   const backend=adapter('nodelink');
   backend.recordFeature('nextTrack','unavailable');
   assert.throws(()=>backend.preparePlayerUpdate({nextTrack:null}),{code:'FEATURE_UNAVAILABLE'});
-  assert.deepEqual(backend.preparePlayerUpdate({loudnessNormalizer:false}),{loudnessNormalizer:false});
+  assert.deepEqual(backend.preparePlayerUpdate({loudnessNormalizer:false,ducking:false,track:{encoded:'fixture',language:'es'}}),{loudnessNormalizer:false,ducking:false,track:{encoded:'fixture',language:'es'}});
+  assert.throws(()=>backend.preparePlayerUpdate({ducking:'false'}),TypeError);
+  assert.throws(()=>backend.preparePlayerUpdate({track:{language:123}}),TypeError);
+  backend.recordFeature('audioTrackId','unavailable');
+  assert.throws(()=>backend.preparePlayerUpdate({track:{language:'es'}}),{code:'FEATURE_UNAVAILABLE'});
 });
 
 test('voice normalization does not mutate the caller payload',()=>{

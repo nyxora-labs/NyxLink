@@ -54,6 +54,17 @@ let seekMetadataProbe = { status: 'not-run' };
         assert.equal(updated.errors?.length ?? 0,0);
         assert.equal(updated.players.length,2);
         assert.ok(updated.players.every(p=>p.volume===25));
+        if(version==='3.10.0'){
+          const removed=await node.rest.updateGroup('lab-radio',{players:{remove:[other]},volume:26});
+          assert.deepEqual(removed.guildIds,[guild]);
+          assert.deepEqual(removed.players.map(p=>p.guildId),[guild]);
+          const restored=await node.rest.updateGroup('lab-radio',{players:{add:[other]},volume:27});
+          assert.equal(restored.players.length,2);assert.equal(restored.errors?.length??0,0);
+          assert.ok(restored.players.every(p=>p.volume===27));
+          const empty=await node.rest.updateGroup('lab-radio',{players:{remove:[guild,other]}});
+          assert.deepEqual(empty.guildIds,[]);assert.deepEqual(empty.players,[]);
+          checks.push('official 3.10 group membership add/remove and empty group outcomes');
+        }
         await node.rest.deleteGroup('lab-radio');
         assert.ok(!(await node.rest.getGroups()).some(g=>g.id==='lab-radio'));
         assert.equal((await node.rest.getPlayers()).length,2);
@@ -93,6 +104,16 @@ let seekMetadataProbe = { status: 'not-run' };
         // These assertions process actual bytes streamed by a pinned NodeLink
         // server from a locally synthesized tone. No voice/gateway is involved.
         const encoded = loaded.data.encoded;
+        if(version==='3.10.0'){
+          const duck=await node.rest.updatePlayer(guild,{ducking:false});
+          assert.ok(duck);
+          assert.deepEqual(await node.rest.getMixLayers(guild),{mixes:[]});
+          await assert.rejects(node.rest.updateMixLayerVolume(guild,'missing-layer',0.5),{statusCode:404});
+          await assert.rejects(node.rest.removeMixLayer(guild,'missing-layer'),{statusCode:404});
+          await assert.rejects(node.rest.addMixLayer(guild,{track:{encoded},volume:0.5}),{statusCode:500});
+          assert.deepEqual(await node.rest.getMixLayers(guild),{mixes:[]});
+          checks.push('official 3.10 ducking PATCH and mixer empty/missing/inactive-player contracts (no active mixing)');
+        }
         const full = await streamAudio(node.rest, encoded);
         assert.ok(full.evidence.bytes >= 96000 && full.evidence.bytes <= 210000,
           'Expected decoded full-length 48 kHz stereo samples');

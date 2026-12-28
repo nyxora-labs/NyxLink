@@ -3971,6 +3971,7 @@ export interface NodeLinkPlayerTelemetry {
 export interface NodeLinkPlayerUpdate extends CommonPlayerUpdate {
     track?: PlayerTrackUpdate & {
         audioTrackId?: string;
+        language?: string | null;
     };
     nextTrack?: {
         encoded: string;
@@ -3979,6 +3980,7 @@ export interface NodeLinkPlayerUpdate extends CommonPlayerUpdate {
     fading?: IFadingOptions;
     crossfade?: CrossfadeOptions;
     loudnessNormalizer?: boolean;
+    ducking?: boolean;
 }
 ```
 

@@ -75,7 +75,9 @@ export function groupPatchBody(value: GroupPatch): GroupPatch {
     const track = value.track;
     if (track !== undefined && track !== null && (!object(track) ||
         !(text(track.encoded) || track.encoded === null || text(track.identifier)) ||
-        !optional(track.userData, object))) throw new TypeError('Invalid group track');
+        !optional(track.userData, object) ||
+        !optional(track.encoded,v=>v===null||text(v)) || !optional(track.identifier,text) ||
+        !optional(track.language,v=>v===null||typeof v==='string') || !optional(track.audioTrackId,v=>v===null||typeof v==='string'))) throw new TypeError('Invalid group track');
     if (!optional(value.position,numeric) || !optional(value.endTime,v=>v===null||numeric(v)) ||
         !optional(value.volume,v=>numeric(v)&&v<=1000) || !optional(value.filters,object) || !optional(value.fading,object) ||
         !['paused','loudnessNormalizer','ducking'].every(key=>optional((value as Record<string,unknown>)[key],v=>typeof v==='boolean'))) throw new TypeError('Invalid group playback control');
@@ -88,7 +90,12 @@ export function validateGroup(value: unknown, expected?: string): asserts value 
 }
 export function validateGroups(value: unknown): asserts value is PlayerGroup[] {
     if (!Array.isArray(value)) throw new ProtocolResponseError('player groups','array');
-    for (const group of value) validateGroup(group);
+    const ids = new Set<string>();
+    for (const group of value) {
+        validateGroup(group);
+        if (ids.has(group.id)) throw new ProtocolResponseError('player groups','duplicate identity');
+        ids.add(group.id);
+    }
 }
 export function validateGroupPatch(value: unknown, id: string): asserts value is GroupPatchResult {
     validateGroup(value,id);
@@ -108,6 +115,8 @@ export function validateGroupPatch(value: unknown, id: string): asserts value is
             seen.add(error.guildId);
         }
     }
+    // The native group handler returns one state or error for each remaining guild.
+    if (seen.size !== value.guildIds.length) throw new ProtocolResponseError('group update','missing member outcome');
 }
 function validSponsorOptions(value: unknown): boolean {
     return object(value) && optional(value.enabled,v=>typeof v==='boolean') &&

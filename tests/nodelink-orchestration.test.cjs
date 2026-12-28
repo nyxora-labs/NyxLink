@@ -60,3 +60,19 @@ test('SponsorBlock validates responses and rejects unsupported backend operation
  await assert.rejects(rest.getGroups(),{code:'FEATURE_UNAVAILABLE'});
  assert.equal(calls.length,1);
 });
+
+test('groups reject omitted member outcomes and duplicate group IDs, but accept empty and all-error outcomes',async t=>{
+ const {rest,respond,calls}=await setup(t);
+ respond({...group,players:[]});
+ await assert.rejects(rest.updateGroup('radio',{}),{code:'INVALID_PROTOCOL_RESPONSE'});
+ respond([group,group]);
+ await assert.rejects(rest.getGroups(),{code:'INVALID_PROTOCOL_RESPONSE'});
+ respond({...group,players:[],errors:[{guildId:guild,error:'failed'},{guildId:other,error:'failed'}]});
+ assert.equal((await rest.updateGroup('radio',{})).errors.length,2);
+ respond({...group,guildIds:[],players:[]});
+ assert.deepEqual((await rest.updateGroup('radio',{players:{remove:[guild,other]}})).players,[]);
+ const count=calls.length;
+ await assert.rejects(rest.updateGroup('radio',{track:{encoded:'fixture',language:42}}),TypeError);
+ await assert.rejects(rest.updateGroup('radio',{track:{encoded:42,identifier:'fixture'}}),TypeError);
+ assert.equal(calls.length,count);
+});

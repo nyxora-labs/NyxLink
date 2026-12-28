@@ -28,11 +28,13 @@ export interface CommonPlayerUpdate {
     voice?: PlayerVoiceUpdate;
 }
 export interface NodeLinkPlayerUpdate extends CommonPlayerUpdate {
-    track?: PlayerTrackUpdate & { audioTrackId?: string };
+    track?: PlayerTrackUpdate & { audioTrackId?: string; language?: string | null };
     nextTrack?: { encoded: string; userData?: Record<string, unknown> } | null;
     fading?: IFadingOptions;
     crossfade?: CrossfadeOptions;
     loudnessNormalizer?: boolean;
+    /** NodeLink auto-ducking toggle; distinct from fading.ducking configuration. */
+    ducking?: boolean;
 }
 /** The extensible boundary preserves plugin fields and legacy raw payload callers. */
 export type PlayerUpdatePayload = NodeLinkPlayerUpdate & Record<string, unknown>;
@@ -46,7 +48,7 @@ export type PlayerUpdateAcknowledgement = Record<string, unknown> & {
     track?: { encoded: string | null; userData?: Record<string, unknown> } & Record<string, unknown> | null;
 };
 
-const extensionFields = ['fading', 'nextTrack', 'loudnessNormalizer', 'crossfade'] as const;
+const extensionFields = ['fading', 'nextTrack', 'loudnessNormalizer', 'crossfade', 'ducking'] as const;
 export const nodeLinkPlayerFeatures = Object.freeze([...extensionFields, 'audioTrackId'] as const);
 
 /** Both adapters use the same wire protocol, with explicit backend-only fields. */
@@ -57,10 +59,12 @@ export function preparePlayerUpdate(
     unavailable?: (feature: string) => boolean,
 ): PlayerUpdatePayload {
     const extensions: string[] = extensionFields.filter(field => payload[field] !== undefined);
-    if (payload.track?.audioTrackId !== undefined) extensions.push('audioTrackId');
+    if (payload.track?.audioTrackId !== undefined || payload.track?.language !== undefined) extensions.push('audioTrackId');
     for (const feature of extensions) {
         if (backend !== 'nodelink' || unavailable?.(feature)) throw new FeatureUnavailableError(feature, backend);
     }
+    if (payload.ducking !== undefined && typeof payload.ducking !== 'boolean') throw new TypeError('Invalid ducking toggle');
+    if (payload.track?.language !== undefined && payload.track.language !== null && typeof payload.track.language !== 'string') throw new TypeError('Invalid track language');
     const result = { ...payload };
     if (payload.crossfade !== undefined) result.crossfade = normalizeCrossfade(payload.crossfade);
     if (payload.voice) {
