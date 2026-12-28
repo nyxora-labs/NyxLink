@@ -4655,6 +4655,7 @@ export declare class Player {
     clearFading(): Promise<this>;
     getCrossfade(): CrossfadeOptions | undefined;
     getCrossfadeStatus(): 'unavailable' | 'suspended' | 'unknown' | 'disabled' | 'configured';
+    getAudioTelemetry(): Promise<NodeLinkPlayerTelemetry | undefined>;
     setCrossfade(options: CrossfadeOptions): Promise<this>;
     clearCrossfade(): Promise<this>;
     setNextTrack(track: Track | string, userData?: Record<string, any>): Promise<this>;
@@ -5231,6 +5232,7 @@ export declare class Rest {
     clearSponsorBlock(guildId: string): Promise<void>;
     getPlayers(): Promise<IRESTGetPlayers[] | null>;
     getPlayer(guildId: string): Promise<IRESTGetPlayers | null>;
+    getPlayerTelemetry(guildId: string): Promise<NodeLinkPlayerTelemetry | undefined>;
     updatePlayer(guildId: string, data: PlayerUpdatePayload, noReplace?: boolean): Promise<PlayerUpdateAcknowledgement | null>;
     destroyPlayer(guildId: string, options?: {
         timeoutMs?: number;

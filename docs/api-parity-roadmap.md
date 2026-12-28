@@ -181,3 +181,17 @@ The current playback attempt retains its own selection separately from the defau
 ### Persisted active audio selection
 
 The optional `current.audioTrackSelection` field is part of the existing v1 player snapshot and storage record, not a new schema version. An omitted field describes legacy/unknown playback; `{}` records an intentional lack of a selection; `{ id: "…" }` records the selected native identifier. New playback writes the selection after acknowledgement, confirmed crossfade promotion stores the selected next-track intent, and migration uses its existing rollback/persistence boundary. Restoration seeds the playback attempt without creating a synthetic track event. Queue/history, raw provider metadata and future-track defaults are not modified. Import is metadata only; it does not start playback or create voice credentials. Actual recovery still requires the caller/server to restore a player and its voice session; process crashes during an unacknowledged PATCH cannot be treated as proof of server state.
+
+### NodeLink audio telemetry and AutoMix boundary
+
+- Released NodeLink [3.10.0 player serialization](https://github.com/PerformanC/NodeLink/blob/c7769333e72a57d287de7fe7c3e7a9b98cd7ab10/src/playback/player.ts#L4517-L4550) exposes optional `visualization` only when an active, unpaused output has a sample. [The released visualization transform](https://github.com/PerformanC/NodeLink/blob/c7769333e72a57d287de7fe7c3e7a9b98cd7ab10/src/playback/processing/AudioVisualization.ts) measures processed PCM output, not the listener's media position. Its own snapshot expires after one second. The pinned development player serializer also exposes visualization, not the proposed music-analysis or audio-processing fields.
+- `Rest.getPlayerTelemetry(guildId)` and `Player.getAudioTelemetry()` use the existing player GET. Return a detached validated projection or `undefined` if a sample is absent; reject incompatible backends and stale node/session/player identities. Only valid observed fields refine capabilities; omission, pause or pipeline inactivity is not endpoint failure. No timer, cache, extra audio pipeline or automatic polling is introduced. Credentials and raw player state are not returned.
+- `musicAnalysis` and `audioProcessing` are separately validated optional proposal-compatible fields, not promised on released servers. AutoMix outro analysis is internal to native next-track preparation ([released player code](https://github.com/PerformanC/NodeLink/blob/c7769333e72a57d287de7fe7c3e7a9b98cd7ab10/src/playback/player.ts#L5100-L5165)); there is no standalone released per-player AutoMix API in this inventory. NyxLink already exposes crossfade mode and next-track preparation, not an invented AutoMix endpoint. Audible transitions and analysis quality still require real backend/voice acceptance tests.
+
+```ts
+const sample = await player.getAudioTelemetry();
+if (sample?.visualization) {
+    // Render only the available output-clock sample.
+    const levels = sample.visualization.rms;
+}
+```

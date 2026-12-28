@@ -1,6 +1,7 @@
 import { canSendNativeAudio, projectAdvancedAudio } from '../players/AdvancedAudioRecovery';
 import { observeOperation } from '../observability/OpenTelemetry';
 import { normalizeCrossfade, type CrossfadeOptions, type QueuePreloadOptions } from '../backends/NodeLinkContracts';
+import type { NodeLinkPlayerTelemetry } from '../backends/NodeLinkPlayerTelemetry';
 import { preparePlayerUpdate, type PlayerUpdatePayload, type PlayerVoiceUpdate } from '../backends/ProtocolContracts';
 import { migratePlayer, migrationRestart, migrationAudioSelection, type RestartOptions } from "../players/PlayerMigration";
 import { PlayerCommandQueue } from "../players/PlayerCommandQueue";
@@ -822,6 +823,21 @@ export class Player {
         if (!backend || backend.kind !== 'nodelink' || !this.node.isNodeLink || !this.node.connected ||
             this.destroyed || this.manager.destroyed || this.node.destroyed) return enabled ? 'suspended' : 'unknown';
         return enabled ? 'configured' : 'disabled';
+    }
+
+    /** Read-only native audio telemetry, fenced to this player and its current playback. */
+    public async getAudioTelemetry(): Promise<NodeLinkPlayerTelemetry | undefined> {
+        this.assertNodeLinkFeature('player:telemetry');
+        const context = this.captureAudioContext();
+        const guard = playbackGuard(this), ticket = guard.ticket, track = this.current;
+        const active = () => context.current() && guard.isCurrent(ticket) && this.current === track;
+        const assertActive = () => { if (!active()) throw new PlayerOperationCancelledError('player:telemetry'); };
+        assertActive();
+        let result: NodeLinkPlayerTelemetry | undefined;
+        try { result = await context.node.rest.getPlayerTelemetry(this.guildId); }
+        catch (error) { assertActive(); throw error; }
+        assertActive();
+        return result;
     }
 
     public async setCrossfade(options: CrossfadeOptions): Promise<this> {

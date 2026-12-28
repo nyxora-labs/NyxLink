@@ -1,4 +1,4 @@
-/** Read-only experimental snapshots based on NodeLink PRs #267–269.
+/** Visualization is released in NodeLink 3.10.0; analysis/processing are optional proposal payloads.
  * The server's processed-output clock is not the listener's media clock.
  */
 export interface NodeLinkVisualizationSnapshot {
@@ -58,7 +58,14 @@ const positive = (v: unknown): v is number => finite(v) && v >= 0;
 const count = (v: unknown): v is number => positive(v) && Number.isSafeInteger(v);
 const unit = (v: unknown): v is number => positive(v) && v <= 1;
 function array(v: unknown, max: number, predicate: (n: unknown) => n is number): number[] | undefined {
-    return Array.isArray(v) && v.length <= max && v.every(predicate) ? [...v] : undefined;
+    if (!Array.isArray(v) || v.length > max) return undefined;
+    const result: number[] = [];
+    // Iteration visits sparse slots; Array.every() does not.
+    for (const item of v) {
+        if (!predicate(item)) return undefined;
+        result.push(item);
+    }
+    return result;
 }
 function pair(v: unknown): [number, number] | undefined {
     const a = array(v, 2, unit);

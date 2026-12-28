@@ -22,6 +22,8 @@ import type { BackendAdapter } from "../backends/BackendAdapter";
 import { resolveExtensionRoute, type ExtensionOperation, type ExtensionRouteParameters } from "../backends/ExtensionRoutes";
 import { preparePlayerUpdate, type PlayerUpdatePayload, type PlayerUpdateAcknowledgement, type SessionUpdateResponse } from "../backends/ProtocolContracts";
 import { FeatureUnavailableError } from "../errors/FeatureUnavailableError";
+import { PlayerOperationCancelledError } from "../errors/PlayerOperationCancelledError";
+import { readNodeLinkPlayerTelemetry, type NodeLinkPlayerTelemetry } from "../backends/NodeLinkPlayerTelemetry";
 import { makeRequest, makeStreamRequest, normalizeNodeLinkResponse, type NodeLinkResponse, type ResponseWithHeaders, nodeLinkOnlyError } from "../Util";
 import type { IChapter, IFilters, ILyricsData, IMeaningResponse, INodeConnectionStatus } from "../typings/Interfaces";
 import { Node } from "./Node";
@@ -396,6 +398,33 @@ export class Rest {
         if (res === undefined || res === null) return null;
         validatePlayerRead(res, guildId);
         return res;
+    }
+
+    /** Read optional native audio snapshots through the existing v4 player GET, not a new route. */
+    public async getPlayerTelemetry(guildId: string): Promise<NodeLinkPlayerTelemetry | undefined> {
+        const feature = 'player:telemetry';
+        this.node.assertFeature(feature);
+        requireGuildId(guildId);
+        const node = this.node, session = node.sessionId, backend = node.backend, socket = node.socket;
+        const registered = node.manager.nodes.nodes.get(node.identifier);
+        const active = () => !node.destroyed && !node.manager.destroyed && node.sessionId === session &&
+            node.backend === backend && node.socket === socket && node.manager.nodes.nodes.get(node.identifier) === registered;
+        const assertActive = () => { if (!active()) throw new PlayerOperationCancelledError(feature); };
+        assertActive();
+        let raw: IRESTGetPlayers | null;
+        try { raw = await this.getPlayer(guildId); }
+        catch (error) { assertActive(); throw error; }
+        assertActive();
+        const telemetry = readNodeLinkPlayerTelemetry(raw);
+        // A paused player or incompatible pipeline may not have a fresh sample.
+        // Missing or malformed data is not evidence that the endpoint is unavailable.
+        if (telemetry) {
+            backend?.recordFeature(feature, 'available');
+            if (telemetry.visualization) backend?.recordFeature('player:visualization', 'available');
+            if (telemetry.musicAnalysis) backend?.recordFeature('player:music-analysis', 'available');
+            if (telemetry.audioProcessing) backend?.recordFeature('player:audio-processing', 'available');
+        }
+        return telemetry;
     }
 
     public async updatePlayer(guildId: string, data: PlayerUpdatePayload, noReplace: boolean = false): Promise<PlayerUpdateAcknowledgement | null> {
