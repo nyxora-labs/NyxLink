@@ -5,6 +5,7 @@ import { playbackGuard } from '../players/PlaybackGuard';
 import { NodeSelector } from './NodeSelector';
 import type { Manager } from '../core/Manager';
 import { RecoveryQueue } from './RecoveryQueue';
+import { reserveRecovery } from './RecoveryPressure';
 import { retryDelay, retryJitter } from './RetryDelay';
 
 export type FailoverOptions = { maxAttempts?: number; retryDelayMs?: number; retryJitter?: number; preserveOnFailure?: boolean };
@@ -82,12 +83,17 @@ export class NodeFailover {
             attempts++;
             const transferTicket = ticket + 1;
             let restored = false;
+            const releaseReservation = reserveRecovery(target);
             try {
                 const transferring = player.transferNode(target);
                 // transferNode owns one increment; a listener may already have issued a newer command.
                 if (guard.ticket > ticket) ticket = transferTicket;
                 restored = await transferring;
             } catch { /* A different candidate may still recover the snapshot. */ }
+            finally {
+                releaseReservation(restored && player.node === target && !player.destroyed && !player.manager.destroyed &&
+                    target.connected && !target.destroyed && player.manager.nodes.nodes.get(target.identifier) === target);
+            }
             if (player.destroyed || source.destroyed || player.manager.destroyed || !guard.isCurrent(ticket)) return { status: 'cancelled', attempts };
             if (restored && player.node === target) {
                 if (player.manager.nodes.nodes.get(target.identifier) === target &&

@@ -1,5 +1,6 @@
 import type { Node } from '../entities/Node';
 import { systemLoadPressure } from './NodeLoadMetrics';
+import { recoveryPressure } from './RecoveryPressure';
 
 /** Costs use players, CPU/memory ratios, milliseconds and configured priority respectively. */
 export type NodeScoreWeights = Partial<Record<'players' | 'cpu' | 'memory' | 'latency' | 'priority', number>>;
@@ -14,7 +15,7 @@ export function validateScoreWeights(weights: NodeScoreWeights): void {
     }
 }
 
-/** No timers, network probes, retained nodes or inferred measurements. */
+/** No timers or network probes; player costs include a separate local scheduling hint. */
 export function weightedNodeScore(node: Node, weights: NodeScoreWeights, maxAgeMs: number, now: number): number {
     let cost = 0;
     for (const key of keys) {
@@ -26,7 +27,11 @@ export function weightedNodeScore(node: Node, weights: NodeScoreWeights, maxAgeM
         const stats = node.stats;
         let value: number | undefined;
         switch (key) {
-            case 'players': value = stats?.players; break;
+            case 'players': {
+                const players = stats?.players;
+                value = typeof players === 'number' && Number.isFinite(players) && players >= 0 ? players + recoveryPressure(node, now) : undefined;
+                break;
+            }
             case 'cpu': value = systemLoadPressure(node); break;
             case 'memory': {
                 const memory = stats?.memory;

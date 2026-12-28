@@ -3531,7 +3531,8 @@ export declare class NodeCircuitBreaker {
     get state(): CircuitState;
     get retryAt(): number;
     invalidateContext(): void;
-    run<T>(operation: () => Promise<T>, isCurrent?: () => boolean): Promise<T>;
+    run<T>(operation: () => Promise<T>): Promise<T>;
+    run<T>(operation: () => Promise<T>, isCurrent: () => boolean): Promise<T>;
 }
 ```
 

@@ -251,3 +251,16 @@ test('missing NodeLink core count does not become idle load and future stats are
   observed.statsReceivedAt=now+5000;
   assert.equal(NodeHealthMonitor.inspect(observed,{},now).state,'unknown');
 });
+
+
+test('known stale or future stats do not outrank a fresh node on legacy measured strategies',()=>{
+  const now=Date.now(),fresh=audioNode('fresh',{statsReceivedAt:now});
+  fresh.stats.players=10;
+  for(const received of [now-200000,now+200000,NaN]){
+    const stale=audioNode('stale',{statsReceivedAt:received});
+    stale.stats.players=0;stale.stats.cpu.systemLoad=0;stale.stats.memory.used=0;
+    for(const strategy of ['leastPlayers','cpuSystem','leastLoad','memory']){
+      assert.equal(NodeSelector.select([stale,fresh],{selectionStrategy:strategy}),fresh);
+    }
+  }
+});

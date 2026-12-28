@@ -7,7 +7,7 @@ export type CircuitState = 'closed' | 'open' | 'half-open';
 
 class NodeRequestCancelledError extends Error {
     public readonly code = 'NODE_REQUEST_CANCELLED';
-    constructor() { super('Node request context changed'); this.name = 'NodeRequestCancelledError'; }
+    constructor() { super('Node request context changed (session changed or connection replaced)'); this.name = 'NodeRequestCancelledError'; }
 }
 
 /** Per-node, bounded state. Requests from an older generation cannot close a newer circuit. */
@@ -66,6 +66,8 @@ export class NodeCircuitBreaker {
         if (this.status === 'half-open') this.status = 'open';
     }
 
+    public run<T>(operation: () => Promise<T>): Promise<T>;
+    public run<T>(operation: () => Promise<T>, isCurrent: () => boolean): Promise<T>;
     public async run<T>(operation: () => Promise<T>, isCurrent: () => boolean = () => true): Promise<T> {
         const context = this.contextGeneration;
         const current = () => context === this.contextGeneration && isCurrent();
