@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { normalizeNodeLinkFading } from '../backends/NodeLinkFading';
-import { filterIntentRevision, filterRequestRevision, rememberFilterWrite } from '../players/FilterEventFence';
+import { captureMigrationFilterIntent, filterIntentRevision, filterRequestRevision, rememberFilterWrite } from '../players/FilterEventFence';
 import { requireIdleFilterRecovery, pendingIdleFilterRecovery, confirmIdleFilterRecovery } from '../players/IdleFilterRecovery';
 import { normalizeNativeAudioPreferences } from '../players/NativeAudioPreferences';
 import { canSendNativeAudio, projectAdvancedAudio } from '../players/AdvancedAudioRecovery';
@@ -8,7 +8,7 @@ import { observeOperation } from '../observability/OpenTelemetry';
 import { normalizeCrossfade, normalizeQueuePreload, type CrossfadeOptions, type QueuePreloadOptions } from '../backends/NodeLinkContracts';
 import type { NodeLinkPlayerTelemetry } from '../backends/NodeLinkPlayerTelemetry';
 import { preparePlayerUpdate, type PlayerUpdatePayload, type NodeLinkExtendedPlayerUpdate, type PlayerVoiceUpdate } from '../backends/ProtocolContracts';
-import { migratePlayer, migrationRestart, migrationAudioSelection, type RestartOptions } from "../players/PlayerMigration";
+import { migratePlayer, migrationRestart, migrationAudioSelection, migrationFilterCheckpoint, type RestartOptions } from "../players/PlayerMigration";
 import { PlayerCommandQueue, playerCommandRevision } from "../players/PlayerCommandQueue";
 import { nativeAudioReadbackContract, nativeAudioReconciliation, type NativeAudioReconciliation } from '../players/NativeAudioReconciliation';
 import { capturePlaybackReadback, playbackStateReconciliation, supportsPlaybackReadback, type PlaybackStateReconciliation } from '../players/PlaybackStateReconciliation';
@@ -1913,8 +1913,9 @@ export class Player {
                 if (!active()) return false;
                 const idleRecovery = pendingIdleFilterRecovery(this);
                 payload.filters = this.filters.toPayload({ compatibleOnly: true, suspended: options.suspendedFeatures });
+                if (options[migrationFilterCheckpoint]) options[migrationFilterCheckpoint](captureMigrationFilterIntent(this, payload.filters), idleRecovery);
                 if (!await this.sendRestartUpdate(payload, active, undefined, audioSelection)) return false;
-                if (active()) confirmIdleFilterRecovery(this, idleRecovery);
+                if (!options[migrationRestart] && active()) confirmIdleFilterRecovery(this, idleRecovery);
                 // Migration persists this atomically with its own owner/rollback boundary.
                 if (!options[migrationRestart]) this.updateData('current', serializeActiveTrack(this));
                 return active();
@@ -1931,12 +1932,13 @@ export class Player {
             if (options[migrationRestart]) {
                 if (!await this.restoreVoiceForRestart(ticket, active)) return false;
                 const idleRecovery = pendingIdleFilterRecovery(this);
-                const payload: NodeLinkExtendedPlayerUpdate = { filters: this.filters.toPayload({ compatibleOnly: true, suspended: options.suspendedFeatures }), volume: this.volume, paused: this.paused };
+                const compatibleFilters = this.filters.toPayload({ compatibleOnly: true, suspended: options.suspendedFeatures });
+                const payload: NodeLinkExtendedPlayerUpdate = { filters: compatibleFilters, volume: this.volume, paused: this.paused };
                 projectAdvancedAudio(payload, this.node, {
                     fading: this.fading, crossfade: this.crossfade, loudnessNormalizer: this.loudnessNormalizer, ducking: this.ducking
                 }, options.suspendedFeatures);
+                if (options[migrationFilterCheckpoint]) options[migrationFilterCheckpoint](captureMigrationFilterIntent(this, compatibleFilters), idleRecovery);
                 if (!await this.sendRestartUpdate(payload, active)) return false;
-                if (active()) confirmIdleFilterRecovery(this, idleRecovery);
             } else {
                 // No current local track to restore; do not modify a potentially
                 // unknown remote player merely because the local queue is idle.

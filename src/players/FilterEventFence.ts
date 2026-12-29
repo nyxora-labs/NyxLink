@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import type { IFilters } from '../typings/Interfaces';
 import type { Player } from '../entities/Player';
 import { playerCommandRevision } from './PlayerCommandQueue';
 import { pendingIdleFilterRecovery } from './IdleFilterRecovery';
@@ -50,6 +51,23 @@ export function captureFilterEventFence(player: Player): () => boolean {
         try {
             return filterEventAllowed(player) && filterIntentRevision(player.filters) === revision &&
                 playerCommandRevision(player) === command && isDeepStrictEqual(state, player.filters.toJSON());
+        } catch { return false; }
+    };
+}
+
+/** Compare effective target settings and setter revisions through the migration
+ * commit boundary. An accepted gateway echo may populate equivalent direct
+ * fields of a preset; only the effective payload (not its local representation)
+ * needs to stay identical. This is not a remote DSP readback. */
+export function captureMigrationFilterIntent(player: Player, projected?: IFilters): () => boolean {
+    const revision = filterIntentRevision(player.filters);
+    let settings: IFilters;
+    try { settings = structuredClone(projected ?? player.filters.toPayload({ compatibleOnly: true })); }
+    catch { return () => false; }
+    return () => {
+        try {
+            return filterIntentRevision(player.filters) === revision &&
+                isDeepStrictEqual(settings, player.filters.toPayload({ compatibleOnly: true }));
         } catch { return false; }
     };
 }

@@ -11,6 +11,8 @@ import { TrackCodec } from '../tracks/TrackCodec';
 import { serializeActiveTrack } from './ActiveTrackSnapshot';
 import { TrackResolver } from '../tracks/TrackResolver';
 import { playbackAttempt, type AudioSelection } from './PlaybackAttempt';
+import { captureMigrationFilterIntent } from './FilterEventFence';
+import { confirmIdleFilterRecovery } from './IdleFilterRecovery';
 import { playbackGuard } from './PlaybackGuard';
 import { getManagerLogRoute } from '../logging/ManagerLogRoute';
 
@@ -28,7 +30,8 @@ export interface MigrationStageObservation {
 /** Internal restart path: the caller already owns the player's command queue. */
 export const migrationRestart: unique symbol = Symbol('migrationRestart');
 export const migrationAudioSelection: unique symbol = Symbol('migrationAudioSelection');
-export type RestartOptions = { destroyOnFailure?: boolean; startQueued?: boolean; /** @internal */ suspendedFeatures?: string[]; [migrationRestart]?: boolean; [migrationAudioSelection]?: AudioSelection };
+export const migrationFilterCheckpoint: unique symbol = Symbol('migrationFilterCheckpoint');
+export type RestartOptions = { destroyOnFailure?: boolean; startQueued?: boolean; /** @internal */ suspendedFeatures?: string[]; [migrationRestart]?: boolean; [migrationAudioSelection]?: AudioSelection; [migrationFilterCheckpoint]?: (current: () => boolean, idleRecovery: symbol | undefined) => void };
 
 /** Runs entirely within one player command, including rollback and cleanup. */
 export async function migratePlayer(player: Player, target: Node, ticket: number, requireExactTrack = false): Promise<boolean> {
@@ -164,18 +167,35 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
         // Source acknowledgements cannot prove that the destination is synchronized.
         player.set('lastState', undefined);
         observe('restore-player', 'started');
-        if (!await player.restart({ destroyOnFailure: false, startQueued: false, suspendedFeatures, [migrationRestart]: true, [migrationAudioSelection]: audioSelection }) || !active()) {
+        // Overrides may not supply a dispatch checkpoint; preserve their existing
+        // contract, but do not commit a known change in their local filter intent.
+        let restoredFilterIntent = captureMigrationFilterIntent(player);
+        let restoredIdleRecovery: symbol | undefined;
+        if (!await player.restart({ destroyOnFailure: false, startQueued: false, suspendedFeatures,
+            [migrationRestart]: true, [migrationAudioSelection]: audioSelection,
+            [migrationFilterCheckpoint]: (current, idleRecovery) => {
+                restoredFilterIntent = current;
+                restoredIdleRecovery = idleRecovery;
+            }
+        }) || !active()) {
             observe('restore-player', active() ? 'failed' : 'cancelled');
             await runRollback();
             report(guard.isCurrent(ticket) ? 'failed' : 'cancelled', undefined, guard.isCurrent(ticket) ? 'restart-rejected' : 'intent-cancelled');
             return false;
         }
-        observe('restore-player', 'acknowledged');
         const filterIntentUnchanged = (): boolean => {
+            if (!restoredFilterIntent()) return false;
             if (!crossBackendPermit) return true;
             try { return samePortableFilters(crossBackendPermit.filters, readPortableFilterState(player.filters.toPayload())); }
             catch { return false; }
         };
+        if (!filterIntentUnchanged()) {
+            observe('restore-player', 'cancelled');
+            await runRollback();
+            report('cancelled', undefined, 'intent-cancelled');
+            return false;
+        }
+        observe('restore-player', 'acknowledged');
         if (crossBackendPermit && Object.keys(crossBackendPermit.filters).length &&
             (!filterIntentUnchanged() || !await confirmPortableFilters(target, player.guildId, crossBackendPermit.filters, guard.signal) ||
                 !active() || !filterIntentUnchanged())) {
@@ -202,8 +222,15 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
             return false;
         }
         observe('persist-snapshot', 'acknowledged');
+        if (!active() || !filterIntentUnchanged()) {
+            await runRollback();
+            report('cancelled', undefined, 'intent-cancelled');
+            return false;
+        }
         committed = true;
         rollback = undefined;
+        // A destination filter write is not ownership until migration commits.
+        confirmIdleFilterRecovery(player, restoredIdleRecovery);
         // Never replay a source-node reservation. Queue-backed preparation is
         // recalculated on the new node; a manual reservation must be requested again.
         try {

@@ -374,3 +374,54 @@ test('commands queued during committed source cleanup operate on the destination
   assert.equal(await manager.database.get(`players.${player.guildId}.node`), target.identifier);
   assert.ok(payloads.some(payload => payload.track?.encoded === null));
 });
+
+for(const mode of ['setter','direct']){
+ test(`migration rolls back when a ${mode} filter edit supersedes the target track PATCH`,async t=>{
+  const {manager,source,target,player,current}=await migration(t);
+  player.filters.setLowPass({smoothing:10});const entered=deferred(),gate=deferred();
+  let sourceCleanup=0,targetCleanup=0,restored,report;
+  manager.on('playerNodeFailover',(_p,value)=>report=value);
+  source.rest.destroyPlayer=async()=>{sourceCleanup++;};target.rest.destroyPlayer=async()=>{targetCleanup++;};
+  target.rest.updatePlayer=async(_guild,payload)=>{if(payload.track){restored=payload.filters;entered.resolve();await gate.promise;}return payload;};
+  const pending=player.transferNode(target);await entered.promise;
+  if(mode==='setter')player.filters.setLowPass({smoothing:30});else player.filters.lowPass.smoothing=30;
+  gate.resolve();assert.equal(await pending,false);
+  assert.deepEqual(restored,{lowPass:{smoothing:10}});assert.equal(player.filters.lowPass.smoothing,30);
+  assert.equal(player.node,source);assert.equal(player.current,current);
+  assert.equal(sourceCleanup,0);assert.equal(targetCleanup,1);assert.equal(report.status,'cancelled');
+  assert.equal(await manager.database.get(`players.${player.guildId}.node`),source.identifier);
+ });
+}
+
+test('filter edits before the target voice acknowledgement are included in the actual migration PATCH',async t=>{
+ const {source,target,player}=await migration(t);player.filters.setLowPass({smoothing:10});
+ const entered=deferred(),gate=deferred();let restored;
+ target.rest.updatePlayer=async(_guild,payload)=>{if(payload.voice){entered.resolve();await gate.promise;}if(payload.track)restored=payload.filters;return payload;};
+ source.rest.destroyPlayer=async()=>{};
+ const pending=player.transferNode(target);await entered.promise;player.filters.setLowPass({smoothing:30});gate.resolve();
+ assert.equal(await pending,true);assert.equal(player.node,target);
+ assert.deepEqual(restored,{lowPass:{smoothing:30}});
+});
+
+test('filter edits during target owner persistence cancel commit and preserve source ownership',async t=>{
+ const {manager,source,target,player}=await migration(t);player.filters.setLowPass({smoothing:10});
+ const set=manager.database.set.bind(manager.database),entered=deferred(),gate=deferred();
+ manager.database.set=async(key,value)=>{if(key===`players.${player.guildId}.node`&&value===target.identifier){entered.resolve();await gate.promise;}return set(key,value);};
+ let sourceCleanup=0,targetCleanup=0;source.rest.destroyPlayer=async()=>{sourceCleanup++;};target.rest.destroyPlayer=async()=>{targetCleanup++;};
+ const pending=player.transferNode(target);await entered.promise;player.filters.setLowPass({smoothing:40});gate.resolve();
+ assert.equal(await pending,false);assert.equal(player.node,source);
+ assert.equal(player.filters.lowPass.smoothing,40);assert.equal(sourceCleanup,0);assert.equal(targetCleanup,1);
+ assert.equal(await manager.database.get(`players.${player.guildId}.node`),source.identifier);
+});
+
+test('idle filter restoration remains owed on the source when an acknowledged destination rolls back',async t=>{
+ const {manager,source,target,player,requests}=await migration(t);
+ player.current=null;player.playing=false;player.paused=false;player.queue.clear();
+ player.filters.setLowPass({smoothing:20});assert.equal(await player.restart(),true);
+ const set=manager.database.set.bind(manager.database);
+ manager.database.set=async(key,value)=>{if(key===`players.${player.guildId}.node`&&value===target.identifier)throw new Error('fixture storage rejection');return set(key,value);};
+ source.rest.destroyPlayer=async()=>{throw new Error('source must not be cleaned');};
+ assert.equal(await player.transferNode(target),false);assert.equal(player.node,source);
+ assert.equal(await player.play({track:createTrack('after-idle-rollback')}),true);
+ assert.deepEqual(requests.findLast(r=>r.payload.track).payload.filters,{lowPass:{smoothing:20}});
+});
