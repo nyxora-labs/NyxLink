@@ -18,7 +18,7 @@ import type { LyricsRequestOptions, SourceHealthResponse, NodeLinkStreamFormats 
 import type { LavaLyricsData, LavaLyricsOptions } from '../backends/LavaLyricsContracts';
 import type { LavalinkSponsorBlockCategory } from '../backends/LavalinkSponsorBlockContracts';
 import { SourceHealthMonitor } from '../nodes/SourceHealthMonitor';
-import { NodeFailover } from "../nodes/NodeFailover";
+import { NodeFailover, considerAutoRebalance } from "../nodes/NodeFailover";
 import { BackendDetector } from "../backends/BackendDetector";
 import type { BackendAdapter } from "../backends/BackendAdapter";
 import { FeatureUnavailableError } from '../errors/FeatureUnavailableError';
@@ -573,6 +573,7 @@ export class Node {
         this.stats = stats;
         this.statsReceivedAt = Date.now();
         observeNodeLoad(this, 'rest');
+        considerAutoRebalance(this);
       }
       return this.circuit.state === 'closed';
     } catch { return false; }
@@ -1069,6 +1070,7 @@ export class Node {
         this.stats = normalizeBackendStats(this.backend?.kind ?? (this.isNodeLink ? 'nodelink' : undefined), payload as INodeStats);
         this.statsReceivedAt = Date.now();
         observeNodeLoad(this, 'websocket');
+        considerAutoRebalance(this);
         if (
           !this.lastStats ||
           this.stats.players !== this.lastStats.players ||

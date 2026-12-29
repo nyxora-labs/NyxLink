@@ -6,13 +6,108 @@ import { NodeSelector } from './NodeSelector';
 import type { Manager } from '../core/Manager';
 import { RecoveryQueue } from './RecoveryQueue';
 import { RecoveryAdmission } from './RecoveryAdmission';
-import { reserveRecovery } from './RecoveryPressure';
+import { recoveryPressure, reserveRecovery } from './RecoveryPressure';
 import { retryDelay, retryJitter } from './RetryDelay';
+import { readNodeLoadTrend } from './NodeLoadTrend';
+import { NodeHealthMonitor } from './NodeHealthMonitor';
 
 export type FailoverOptions = { maxAttempts?: number; retryDelayMs?: number; retryJitter?: number; preserveOnFailure?: boolean };
 export type FailoverResult = { status: 'recovered' | 'failed' | 'cancelled'; attempts: number; node?: Node; reason?: 'queue-full' };
 const pending = new WeakMap<Player, Promise<FailoverResult>>();
 const queues = new WeakMap<Manager, { queue: RecoveryQueue<FailoverResult>; admission: RecoveryAdmission }>();
+
+function coordinatorFor(manager: Manager) {
+    let coordinator = queues.get(manager);
+    if (!coordinator) {
+        const settings = manager.options.node;
+        coordinator = {
+            queue: new RecoveryQueue<FailoverResult>(settings?.recoveryConcurrency, settings?.recoveryQueueLimit),
+            admission: new RecoveryAdmission(settings?.recoveryConcurrencyPerNode),
+        };
+        queues.set(manager, coordinator);
+    }
+    return coordinator;
+}
+
+// A discretionary migration must not consume a queued disaster-recovery slot,
+// supersede an already queued player command, or move a guild repeatedly.
+const rebalancing = new WeakSet<Manager>();
+const sourceCooldown = new WeakMap<Node, number>();
+const playerCooldown = new WeakMap<Player, number>();
+const sourceCooldownMs = 120000;
+const playerCooldownMs = 300000;
+
+function mayRebalance(source: Node, now: number): boolean {
+    return source.manager.options.node?.autoRebalance === true &&
+        !source.manager.destroyed && readNodeLoadTrend(source, now).rebalanceCandidate &&
+        now >= (sourceCooldown.get(source) ?? 0);
+}
+
+function eligiblePlayer(player: Player, source: Node, now: number): boolean {
+    return !player.destroyed && player.node === source &&
+        player.manager.players.get(player.guildId) === player && !pending.has(player) &&
+        player.pendingCommands === 0 && !player.isResuming &&
+        (!player.playing || player.paused) && now >= (playerCooldown.get(player) ?? 0);
+}
+
+function rebalanceDestination(source: Node, player: Player, admission: RecoveryAdmission, now: number): Node | undefined {
+    const options = source.manager.options.node ?? {};
+    const saturated = new Set(admission.saturated(source.manager.nodes.nodes.values()));
+    const candidates = [...source.manager.nodes.nodes.values()].filter(node => {
+        if (node === source || !source.backend || node.backend?.kind !== source.backend.kind ||
+            saturated.has(node.identifier) || recoveryPressure(node, now) > 0 ||
+            readNodeLoadTrend(node, now).state !== 'healthy') return false;
+        const health = NodeHealthMonitor.inspect(node, options, now);
+        return health.state === 'healthy' &&
+            health.cpuPercent !== undefined && health.cpuPercent < (options.maxCpuLoad ?? 80) * 0.85 &&
+            health.memoryPercent !== undefined && health.memoryPercent < (options.maxMemoryUsage ?? 90) * 0.85;
+    });
+    return NodeSelector.select(candidates, options, { ...player.nodeSelection, allowUnhealthyFallback: false });
+}
+
+/** Internal stats-driven, opt-in maintenance; no polling, backlog or destructive fallback. */
+export function considerAutoRebalance(source: Node): void {
+    const manager = source.manager;
+    if (!mayRebalance(source, Date.now()) || rebalancing.has(manager)) return;
+    try {
+        const { queue, admission } = coordinatorFor(manager);
+        const now = Date.now();
+        const player = manager.players.filter(candidate => eligiblePlayer(candidate, source, now))
+            .find(candidate => rebalanceDestination(source, candidate, admission, now));
+        if (!player) return;
+        const ticket = playbackGuard(player).ticket;
+        const operation = queue.tryRun(async () => {
+            const at = Date.now();
+            if (!mayRebalance(source, at) || !eligiblePlayer(player, source, at) ||
+                !playbackGuard(player).isCurrent(ticket)) return { status: 'cancelled', attempts: 0 };
+            const target = rebalanceDestination(source, player, admission, at);
+            if (!target) return { status: 'cancelled', attempts: 0 };
+            const releaseSlot = admission.acquire(target);
+            if (!releaseSlot) return { status: 'cancelled', attempts: 0 };
+            sourceCooldown.set(source, at + sourceCooldownMs);
+            playerCooldown.set(player, at + playerCooldownMs);
+            let restored = false;
+            let releaseReservation: ((arrived: boolean) => void) | undefined;
+            try {
+                releaseReservation = reserveRecovery(target);
+                restored = await player.transferNode(target);
+                const arrived = restored && player.node === target && !player.destroyed && !manager.destroyed &&
+                    target.connected && !target.destroyed && manager.nodes.nodes.get(target.identifier) === target;
+                return arrived ? { status: 'recovered', attempts: 1, node: target } : { status: 'cancelled', attempts: 1 };
+            } catch {
+                return { status: 'failed', attempts: 1 };
+            } finally {
+                try {
+                    releaseReservation?.(restored && player.node === target && !player.destroyed && !manager.destroyed &&
+                        target.connected && !target.destroyed && manager.nodes.nodes.get(target.identifier) === target);
+                } finally { releaseSlot(); }
+            }
+        });
+        if (!operation) return;
+        rebalancing.add(manager);
+        void operation.catch(() => {}).finally(() => rebalancing.delete(manager));
+    } catch { /* Discretionary maintenance must not disrupt stats ingestion. */ }
+}
 
 /** A superseding playback command must release a recovery slot immediately. */
 function waitForRetry(ms: number, signal: AbortSignal): Promise<void> {
@@ -40,16 +135,7 @@ export class NodeFailover {
         // Publish the shared recovery before transfer callbacks can request it again.
         const operation = Promise.resolve().then(() => {
             if (cancelled()) return { status: 'cancelled' as const, attempts: 0 };
-            let coordinator = queues.get(player.manager);
-            if (!coordinator) {
-                const settings = player.manager.options.node;
-                coordinator = {
-                    queue: new RecoveryQueue<FailoverResult>(settings?.recoveryConcurrency, settings?.recoveryQueueLimit),
-                    admission: new RecoveryAdmission(settings?.recoveryConcurrencyPerNode),
-                };
-                queues.set(player.manager, coordinator);
-            }
-            const { queue, admission } = coordinator;
+            const { queue, admission } = coordinatorFor(player.manager);
             return queue.run(() => {
                 if (cancelled()) return Promise.resolve({ status: 'cancelled' as const, attempts: 0 });
                 return observeOperation(player.manager, 'nyxlink.failover', () => this.attempt(player, source, options, admission),

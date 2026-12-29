@@ -10,6 +10,12 @@ export class RecoveryQueue<T> {
         }
     }
 
+    /** Opportunistic maintenance must never join or jump the recovery backlog. */
+    public tryRun(operation: () => Promise<T>): Promise<T> | undefined {
+        if (this.active >= this.concurrency || this.waiting.length) return undefined;
+        return this.run(operation, () => { throw new Error('Unexpected recovery admission overflow'); });
+    }
+
     public run(operation: () => Promise<T>, overflow: () => T): Promise<T> {
         return new Promise((resolve, reject) => {
             const start = () => {
