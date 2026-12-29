@@ -541,15 +541,15 @@ export class Player {
         });
     }
 
-    private async playNext(options: { track?: Track; encoded?: string, requester?: any, position?: number, noReplace?: boolean, audioTrackId?: string } | Track, ticket: number, allowed = () => true, onInjectedQueueChange?: (queued: boolean) => void, suppressHistory = false, recoverySelection?: AudioSelection): Promise<boolean> {
+    private async playNext(options: { track?: Track; encoded?: string, requester?: any, position?: number, noReplace?: boolean, audioTrackId?: string } | Track, ticket: number, allowed = () => true, onInjectedQueueChange?: (queued: boolean) => void, suppressHistory = false, recoverySelection?: AudioSelection, recoveryFilters?: Pick<RestartOptions, 'suspendedFeatures'>): Promise<boolean> {
         try {
-            return await this.applyPlayback(options, ticket, allowed, onInjectedQueueChange, suppressHistory, recoverySelection);
+            return await this.applyPlayback(options, ticket, allowed, onInjectedQueueChange, suppressHistory, recoverySelection, recoveryFilters);
         } finally {
             playbackAttempt(this).retain(ticket);
         }
     }
 
-    private async applyPlayback(options: { track?: Track; encoded?: string, requester?: any, position?: number, noReplace?: boolean, audioTrackId?: string } | Track, ticket: number, allowed: () => boolean, onInjectedQueueChange?: (queued: boolean) => void, suppressHistory = false, recoverySelection?: AudioSelection): Promise<boolean> {
+    private async applyPlayback(options: { track?: Track; encoded?: string, requester?: any, position?: number, noReplace?: boolean, audioTrackId?: string } | Track, ticket: number, allowed: () => boolean, onInjectedQueueChange?: (queued: boolean) => void, suppressHistory = false, recoverySelection?: AudioSelection, recoveryFilters?: Pick<RestartOptions, 'suspendedFeatures'>): Promise<boolean> {
         const guard = playbackGuard(this);
         if (this.destroyed || !guard.isCurrent(ticket) || !allowed()) return false;
         this.recommendations = [];
@@ -670,6 +670,13 @@ export class Player {
         this.manager.emit("debug", `NyxLink > Player#play -> Sending play request to node ${this.node.identifier} for guild ${this.guildId}.`);
 
         try {
+            // Ordinary track changes keep the existing backend effects. A queued
+            // recovery has no such guarantee: restore compatible intent in its
+            // track PATCH, after resolution and before sending to the same session.
+            if (recoveryFilters) {
+                if (!allowed() || this.destroyed || !guard.isCurrent(ticket)) throw new PlayerOperationCancelledError('restart');
+                payload.filters = this.filters.toPayload({ compatibleOnly: true, suspended: recoveryFilters.suspendedFeatures });
+            }
             const response = await this.sendPlayerUpdate(payload, finalOptions.noReplace ?? this.manager.options.noReplace, undefined, { id: audioTrackId });
             if (response == null) throw new Error("Backend did not acknowledge playback");
             if (!guard.isCurrent(ticket) || this.destroyed) return false;
@@ -1875,8 +1882,7 @@ export class Player {
                 track: { encoded: this.current.encoded, userData: this.current.userData },
                 volume: this.volume,
                 playing: this.playing,
-                paused: this.paused,
-                filters: this.filters.toPayload({ compatibleOnly: true, suspended: options.suspendedFeatures })
+                paused: this.paused
             };
 
             if (resumePosition > 0 && this.current.getInfo().isSeekable && !isAlreadySync) {
@@ -1895,6 +1901,9 @@ export class Player {
             const restored = await run(async () => {
                 if (!active()) return false;
                 if (!await this.restoreVoiceForRestart(ticket, active)) return false;
+                // Direct filter setters may change intent while voice acknowledgement is pending.
+                if (!active()) return false;
+                payload.filters = this.filters.toPayload({ compatibleOnly: true, suspended: options.suspendedFeatures });
                 if (!await this.sendRestartUpdate(payload, active, undefined, audioSelection)) return false;
                 // Migration persists this atomically with its own owner/rollback boundary.
                 if (!options[migrationRestart]) this.updateData('current', serializeActiveTrack(this));
@@ -1906,7 +1915,7 @@ export class Player {
             this.manager.emit("debug", `NyxLink > Player#restart -> No current track, playing first from queue for guild ${this.guildId}`);
             if (!await run(async () => {
                 if (!await this.restoreVoiceForRestart(ticket, active)) return false;
-                return this.playNext({}, ticket);
+                return this.playNext({}, ticket, active, undefined, false, undefined, options);
             }).catch(() => false)) return false;
         } else {
             if (options[migrationRestart]) {

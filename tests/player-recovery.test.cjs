@@ -331,3 +331,53 @@ test('restart still propagates a genuine voice PATCH error in an unchanged sessi
   await assert.rejects(player.restart(),/fixture voice error/);
   assert.equal(player.destroyed,false);
 });
+
+test('queued restart sends compatible remembered filters with the track and normal playback does not replay them',async t=>{
+ const {player,node,requests}=createPlayer(t);
+ node.isNodeLink=true;node.backend=new (require('../dist').NodeLinkAdapter)('3.10.0',new Set(['filter:echo','filter:chorus']));
+ player.voice.connect=async()=>{};
+ player.filters.setEqualizer([{band:2,gain:0.1}]).setEcho({delay:50,mix:0.2}).setChorus({rate:1});
+ node.backend.recordFeature('filter:chorus','unavailable');
+ const first=createTrack('queued-recovery'),next=createTrack('ordinary');
+ player.queue.add(first);player.queue.add(next);
+ const suspendedFeatures=[];
+ assert.equal(await player.restart({suspendedFeatures}),true);
+ const play=requests.find(r=>typeof r.payload.track?.encoded==='string').payload;
+ assert.deepEqual(play.filters,{equalizer:[{band:2,gain:0.1}],echo:{delay:50,mix:0.2}});
+ assert.deepEqual(suspendedFeatures,['filter:chorus']);assert.deepEqual(player.filters.chorus,{rate:1});
+ assert.equal(player.current.encoded,first.encoded);assert.equal(player.queue.size,1);
+ assert.equal(await player.play(),true);
+ assert.equal(requests.findLast(r=>typeof r.payload.track?.encoded==='string').payload.filters,undefined);
+ assert.equal(player.current.encoded,next.encoded);
+});
+test('active restart projects the latest direct filter intent after its voice acknowledgement',async t=>{
+ const {player,node}=createPlayer(t);player.voice.connect=async()=>{};player.current=createTrack('current-filter-recovery');
+ player.filters.setLowPass({smoothing:10});
+ const gate=deferred(),entered=deferred(),updates=[];
+ node.rest.updatePlayer=async(_guild,payload)=>{
+  updates.push(payload);
+  if(payload.voice){entered.resolve();await gate.promise;}
+  return payload;
+ };
+ const pending=player.restart();
+ await entered.promise;player.filters.setLowPass({smoothing:30});gate.resolve();
+ assert.equal(await pending,true);
+ assert.deepEqual(updates.find(update=>update.track).filters,{lowPass:{smoothing:30}});
+});
+test('invalid queued recovery filter settings never consume a queued track or send a play PATCH',async t=>{
+ const {player,requests}=createPlayer(t);player.voice.connect=async()=>{};
+ const queued=createTrack('invalid-filter');player.queue.add(queued);player.filters.volume=99;
+ assert.equal(await player.restart(),false);
+ assert.equal(player.current,null);assert.equal(player.queue.first,queued);
+ assert.equal(requests.some(r=>r.payload.track),false);
+});
+test('queued recovery cannot restore filters or consume a track after voice acknowledgement crosses sessions',async t=>{
+ const {player,node,manager}=createPlayer(t);player.voice.connect=async()=>{};node.sessionId='old-session';
+ const queued=createTrack('session-filter');player.queue.add(queued);player.filters.setLowPass({smoothing:20});
+ const gate=deferred(),entered=deferred(),updates=[];
+ node.rest.updatePlayer=async(_guild,payload)=>{updates.push(payload);if(payload.voice){entered.resolve();await gate.promise;}return payload;};
+ let resumed=0;manager.on('playerResumed',()=>resumed++);
+ const pending=player.restart();await entered.promise;node.sessionId='new-session';gate.resolve();
+ assert.equal(await pending,false);assert.equal(resumed,0);
+ assert.deepEqual(player.queue.tracks,[queued]);assert.equal(updates.length,1);assert.equal(updates[0].filters,undefined);
+});
