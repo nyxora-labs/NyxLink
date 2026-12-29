@@ -206,3 +206,7 @@ Official latest release metadata still identifies Lavalink 4.3.0 and NodeLink 3.
 | profiler.file, profiler.socket, profiler.ui | Intentionally excluded; server-owned administrative surface |
 
 The newly added HEAD route is verified by a specific transport test; the historical November route baseline is preserved unmodified. No new provider or audible acceptance is inferred.
+
+### HLS HEAD tranche
+
+The three canonical released HLS HEAD resource operations are now implemented with an independent `hls:head` capability, verified MIME and bounded length. HEAD aliases and HTTP OPTIONS remain equivalent routing/CORS rather than separate SDK operations. Segment HEAD requires explicit permission for native preparation; no claim is made that it only inspects cached state. The earlier inventory's pending HLS HEAD item is superseded by this implementation, pending CI.

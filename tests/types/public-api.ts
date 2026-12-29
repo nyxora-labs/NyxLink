@@ -491,3 +491,9 @@ const decodedHead: Promise<import('../../dist').NodeLinkDecodedStreamInfo> = nod
 void decodedHead;
 // @ts-expect-error HEAD intentionally excludes provider passthrough
 void node.rest.getNodeLinkDecodedStreamInfo('fixture',{format:'passthrough'});
+
+const hlsResourceInfo:Promise<import('../../dist').NodeLinkHlsResourceInfo>=node.rest.getHlsResourceInfo('existing',{kind:'segment',index:0,allowPreparation:true});
+const hlsResource:import('../../dist').NodeLinkHlsResource={kind:'playlist'};
+void [hlsResourceInfo,hlsResource];
+// @ts-expect-error Media HEAD can prepare native media; explicit acknowledgement is required.
+void node.rest.getHlsResourceInfo('existing',{kind:'segment',index:0});

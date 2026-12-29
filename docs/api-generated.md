@@ -3973,6 +3973,36 @@ export interface NodeLinkHlsReadOptions {
 }
 ```
 
+## NodeLinkHlsResource
+
+[Source declaration](../src/backends/NodeLinkHlsContracts.ts)
+
+```ts
+export type NodeLinkHlsResource = {
+    kind: 'playlist';
+} | {
+    kind: 'init';
+} | {
+    kind: 'segment';
+    index: number;
+    allowPreparation: true;
+};
+```
+
+## NodeLinkHlsResourceInfo
+
+[Source declaration](../src/backends/NodeLinkHlsContracts.ts)
+
+```ts
+export interface NodeLinkHlsResourceInfo {
+    kind: 'playlist' | 'init' | 'segment';
+    contentType: 'application/vnd.apple.mpegurl' | 'video/mp4' | 'video/iso.segment';
+    contentLength: number;
+    statusCode: 200;
+    segmentIndex?: number;
+}
+```
+
 ## NodeLinkIcyMetadata
 
 [Source declaration](../src/backends/NodeLinkStreamEvents.ts)
@@ -5962,6 +5992,7 @@ export declare class Rest {
     getHlsPlaylist(sessionId: string, options?: NodeLinkHlsReadOptions): Promise<NodeLinkHlsManifest>;
     getHlsInitSegment(sessionId: string, options?: NodeLinkHlsReadOptions): Promise<Buffer>;
     getHlsSegment(sessionId: string, index: number, options?: NodeLinkHlsReadOptions): Promise<Buffer>;
+    getHlsResourceInfo(sessionId: string, resource: NodeLinkHlsResource, options?: NodeLinkHlsReadOptions): Promise<NodeLinkHlsResourceInfo>;
     getNodeLinkDecodedStreamInfo(encodedTrack: string, options?: NodeLinkDecodedStreamOptions): Promise<NodeLinkDecodedStreamInfo>;
     getStreamFormats(encodedTrack: string, options?: {
         itag?: number;

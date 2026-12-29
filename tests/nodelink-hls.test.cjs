@@ -10,7 +10,7 @@ const fragment=Buffer.concat([box('styp'),box('moof'),box('mdat')]);
 const manifest=id=>'#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MAP:URI="init.mp4?sessionId='+id+'"\n#EXTINF:4.000,\nsegment.m4s?sessionId='+id+'&segment=0\n#EXT-X-ENDLIST\n';
 async function setup(t,handler){
  const {node}=createPlayer(t),calls=[];
- const server=http.createServer((req,res)=>{const url=new URL(req.url,'http://localhost');calls.push({url,auth:req.headers.authorization});handler(url,res);});
+ const server=http.createServer((req,res)=>{const url=new URL(req.url,'http://localhost');calls.push({url,auth:req.headers.authorization,method:req.method});handler(url,res,req);});
  server.listen(0,'127.0.0.1');await once(server,'listening');
  t.after(()=>{server.closeAllConnections();return new Promise(resolve=>server.close(resolve));});
  node.port=server.address().port;node.backend=BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true});node.isNodeLink=true;
@@ -90,4 +90,58 @@ test('HLS media MIME alone cannot certify fMP4 framing, and expired sessions do 
  assert.equal(node.backend.featureStatus('hls'),'available');
  mode='ok';
  assert.deepEqual(await node.rest.getHlsSegment(session.sessionId,0),fragment);
+});
+
+test('HLS HEAD validates selected metadata and requires explicit segment preparation',()=>{
+ const {hlsHeadQuery,readHlsResourceInfo}=require('../dist/src/backends/NodeLinkHlsContracts');
+ assert.equal(hlsHeadQuery('fixture',{kind:'playlist'}).query.toString(),'sessionId=fixture');
+ assert.equal(hlsHeadQuery('fixture',{kind:'init'}).operation,'hls:init:head');
+ const segment=hlsHeadQuery('fixture',{kind:'segment',index:0,allowPreparation:true});
+ assert.equal(segment.query.toString(),'sessionId=fixture&segment=0');
+ for(const bad of [{kind:'segment',index:0},{kind:'segment',index:0,allowPreparation:false},{kind:'segment',index:-1,allowPreparation:true},{kind:'segment',index:0.5,allowPreparation:true},{kind:'segment',allowPreparation:true},{kind:'playlist',encodedTrack:'fixture'},{kind:'init',index:0}]) assert.throws(()=>hlsHeadQuery('fixture',bad),TypeError);
+ assert.throws(()=>hlsHeadQuery('../bad',{kind:'playlist'}),TypeError);
+ const header={'content-type':'video/iso.segment','content-length':'36','set-cookie':'secret'};
+ assert.deepEqual(readHlsResourceInfo(header,200,'segment',0),{kind:'segment',contentType:'video/iso.segment',contentLength:36,statusCode:200,segmentIndex:0});
+ for(const bad of [{...header,'content-type':'text/html'},{...header,'content-length':'0'},{...header,'content-length':'9007199254740992'},{...header,'content-length':'16777217'},{...header,'content-range':'bytes 0-35/36'},{...header,'content-encoding':'gzip'}]) assert.throws(()=>readHlsResourceInfo(bad,200,'segment',0),{code:'INVALID_PROTOCOL_RESPONSE'});
+ assert.throws(()=>readHlsResourceInfo(header,206,'segment',0),{code:'INVALID_PROTOCOL_RESPONSE'});
+});
+test('HLS HEAD never creates a session, consumes no body and preserves independent feature status',async t=>{
+ let status=200;
+ const {node,calls}=await setup(t,(url,res,req)=>{
+   const expected=url.pathname.endsWith('/playlist.m3u8')?'application/vnd.apple.mpegurl; charset=utf-8':url.pathname.endsWith('/init.mp4')?'video/mp4':'video/iso.segment';
+   if(status===302){res.writeHead(302,{location:'/unexpected'});res.end();return;}
+   res.writeHead(status,{'content-type':expected,'content-length':'36',...(status===429?{'retry-after':'2'}:{})});res.end();
+ });
+ const rest=node.rest,id='existing-session';
+ const playlist=await rest.getHlsResourceInfo(id,{kind:'playlist'});
+ assert.deepEqual(playlist,{kind:'playlist',contentType:'application/vnd.apple.mpegurl',contentLength:36,statusCode:200});
+ assert.equal((await rest.getHlsResourceInfo(id,{kind:'init'})).contentType,'video/mp4');
+ assert.equal((await rest.getHlsResourceInfo(id,{kind:'segment',index:0,allowPreparation:true})).segmentIndex,0);
+ assert.deepEqual(calls.map(c=>[c.method,c.url.pathname,c.url.searchParams.toString()]),[
+   ['HEAD','/v4/hls/playlist.m3u8','sessionId=existing-session'],
+   ['HEAD','/v4/hls/init.mp4','sessionId=existing-session'],
+   ['HEAD','/v4/hls/segment.m4s','sessionId=existing-session&segment=0'],
+ ]);
+ assert.equal(node.backend.featureStatus('hls:head'),'available');assert.equal(node.backend.featureStatus('hls'),'unknown');
+ await assert.rejects(rest.getHlsResourceInfo(id,{kind:'segment',index:0}),TypeError);
+ status=404;await assert.rejects(rest.getHlsResourceInfo(id,{kind:'init'}),{statusCode:404});
+ assert.equal(node.backend.featureStatus('hls:head'),'available');
+ status=302;await assert.rejects(rest.getHlsResourceInfo(id,{kind:'playlist'}),{statusCode:302});
+ status=429;await assert.rejects(rest.getHlsResourceInfo(id,{kind:'init'}),e=>e.statusCode===429&&e.retryAfterMs===2000&&e.body===undefined);
+ assert.equal(calls.length,6);
+ node.isNodeLink=false;node.backend=BackendDetector.detect({version:{semver:'4.3.0'}});
+ await assert.rejects(rest.getHlsResourceInfo(id,{kind:'playlist'}),{code:'FEATURE_UNAVAILABLE'});
+ assert.equal(calls.length,6);
+});
+test('HLS HEAD abort and backend replacement fence late replies',async t=>{
+ let release,arrived;
+ const entered=new Promise(resolve=>{arrived=resolve;});
+ const {node,calls}=await setup(t,(_url,res)=>{release=()=>{res.writeHead(200,{'content-type':'video/mp4','content-length':'36'});res.end();};arrived();});
+ const pending=node.rest.getHlsResourceInfo('existing',{kind:'init'});await entered;
+ const old=node.backend;node.backend=BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true});release();
+ await assert.rejects(pending,/context changed/);
+ assert.equal(old.featureStatus('hls:head'),'unknown');assert.equal(node.backend.featureStatus('hls:head'),'unknown');
+ const controller=new AbortController();controller.abort();
+ await assert.rejects(node.rest.getHlsResourceInfo('existing',{kind:'init'},{signal:controller.signal}),{name:'AbortError'});
+ assert.equal(calls.length,1);
 });

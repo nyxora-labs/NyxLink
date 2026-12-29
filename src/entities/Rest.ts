@@ -5,7 +5,7 @@ import { readNodeLinkOAuthTokens, type NodeLinkOAuthTokens, nodeLinkMediaQuery, 
 import { javaTimedLyricsSearchPath, lyricsKtVideoPath, lyricsKtSearchPath, lyricsKtTimeout, readLyricsKtResult, readLyricsKtSearch, type LyricsKtOptions, type LyricsKtResult, type LyricsKtSearchTrack } from '../backends/LyricsKtContracts';
 import { assertNodeLinkAdmin, readNodeLinkYoutubeConfig, nodeLinkYoutubeConfigBody, readNodeLinkYoutubeConfigAcknowledgement, nodeLinkWorkerTerminationBody, readNodeLinkWorkerTermination, type NodeLinkAdminOptions, type NodeLinkYoutubeConfig, type NodeLinkYoutubeConfigUpdate, type NodeLinkYoutubeConfigAcknowledgement, type NodeLinkWorkerTarget, type NodeLinkWorkerTerminationOptions, type NodeLinkWorkerTermination } from '../backends/NodeLinkAdminContracts';
 import { profilerCommandBody, readProfilerCommandResult, type NodeLinkProfilerCommandOptions, type NodeLinkProfilerCommandResult, profilerQuery, diagnosticsTimeout, readNodeLinkProfilerSnapshot, readNodeLinkWorkerSnapshots, type NodeLinkProfilerOptions, type NodeLinkProfilerSnapshot, type NodeLinkWorkerSnapshot } from '../backends/NodeLinkDiagnostics';
-import { hlsCreateQuery, hlsReadQuery, hlsTimeout, validateHlsManifest, validateHlsFragment, type NodeLinkHlsOptions, type NodeLinkHlsReadOptions, type NodeLinkHlsManifest } from '../backends/NodeLinkHlsContracts';
+import { hlsCreateQuery, hlsReadQuery, hlsHeadQuery, readHlsResourceInfo, type NodeLinkHlsResource, type NodeLinkHlsResourceInfo, hlsTimeout, validateHlsManifest, validateHlsFragment, type NodeLinkHlsOptions, type NodeLinkHlsReadOptions, type NodeLinkHlsManifest } from '../backends/NodeLinkHlsContracts';
 import { assertYoutubeAdmin, youtubeTimeout, youtubeConfig, youtubeConfigBody, youtubeOAuthPath, youtubeOAuthToken, youtubeStreamPath, type LavalinkYoutubeAdminOptions, type LavalinkYoutubeConfig, type LavalinkYoutubeConfigUpdate, type LavalinkYoutubeOAuthToken, type LavalinkYoutubeStreamOptions, type LavalinkYoutubeStream } from '../backends/LavalinkYoutubeContracts';
 import { renderBackendPluginPath, type BackendPluginRoute, type BackendPluginRequest, type BackendPluginBinaryResponse } from '../backends/BackendPluginRoutes';
 import { mediaLookupQuery, validateMediaLookup, type NodeLinkMediaLookup, type NodeLinkMediaLookupResult } from '../backends/NodeLinkMediaLookup';
@@ -1768,6 +1768,42 @@ export class Rest {
         return this.hlsBytes('hls:segment', hlsReadQuery(sessionId, index), options);
     }
 
+    /** HEAD an existing HLS resource. Segment preparation is explicit; no client body is read. */
+    public async getHlsResourceInfo(sessionId: string, resource: NodeLinkHlsResource, options: NodeLinkHlsReadOptions = {}): Promise<NodeLinkHlsResourceInfo> {
+        const { operation, query, kind, index } = hlsHeadQuery(sessionId, resource);
+        if (!options || typeof options !== 'object' || Array.isArray(options) ||
+            Object.keys(options).some(key => key !== 'signal' && key !== 'timeoutMs')) throw new TypeError('Invalid HLS HEAD options');
+        const timeout = hlsTimeout(options.timeoutMs);
+        const node = this.node, backend = node.backend;
+        if (!node.isNodeLink || backend?.kind !== 'nodelink' || backend.version !== '3.10.0') throw new FeatureUnavailableError('hls:head', backend?.kind ?? 'unknown');
+        const route = this.extensionRoute(operation, { query });
+        node.assertFeature(route.feature);
+        const current = this.circuitContext();
+        const signal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
+        signal.throwIfAborted();
+        if (!current()) throw new Error('NodeLink HLS HEAD context changed');
+        try {
+            const response = await this.streamRequest(this.url + route.path, {
+                method: route.method, headers: { ...this.authHeaders, 'Accept-Encoding': 'identity' }, signal
+            }, timeout);
+            try {
+                signal.throwIfAborted();
+                if (!current()) throw new Error('NodeLink HLS HEAD context changed');
+                const result = readHlsResourceInfo(response.headers, response.statusCode, kind, index);
+                backend.recordFeature(route.feature, 'available');
+                return result;
+            } finally { response.stream.destroy(); }
+        } catch (error) {
+            signal.throwIfAborted();
+            if (!current()) throw new Error('NodeLink HLS HEAD context changed');
+            // HEAD has no response error body: missing session and disabled endpoint cannot be distinguished.
+            if (error instanceof HttpError) throw new HttpError(error.statusCode, undefined,
+                error.retryAfterMs === undefined ? undefined : String(Math.ceil(error.retryAfterMs / 1000)));
+            if (error instanceof ProtocolResponseError) throw error;
+            throw new Error('NodeLink HLS resource probe failed');
+        }
+    }
+
     /** Metadata-only HEAD for the pinned released decoded representation; never opens a client audio stream. */
     public async getNodeLinkDecodedStreamInfo(encodedTrack: string, options: NodeLinkDecodedStreamOptions = {}): Promise<NodeLinkDecodedStreamInfo> {
         const { query, format, timeout } = decodedStreamQuery(encodedTrack, options);
@@ -1794,7 +1830,8 @@ export class Rest {
         } catch (error) {
             signal.throwIfAborted();
             if (!current()) throw new Error('NodeLink decoded stream context changed');
-            if (error instanceof HttpError) throw new HttpError(error.statusCode);
+            if (error instanceof HttpError) throw new HttpError(error.statusCode, undefined,
+                error.retryAfterMs === undefined ? undefined : String(Math.ceil(error.retryAfterMs / 1000)));
             if (error instanceof ProtocolResponseError) throw error;
             throw new Error('NodeLink decoded stream probe failed');
         }

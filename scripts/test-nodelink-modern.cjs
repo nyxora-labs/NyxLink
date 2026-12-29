@@ -316,6 +316,13 @@ let seekMetadataProbe = { status: 'not-run' };
             assert.ok(mediaPayloadBytes(fragment)>300,'Expected populated media payload, not single silence packet');
           }
           assert.notDeepEqual(first,second);
+          const playlistHead=await node.rest.getHlsResourceInfo(vod.sessionId,{kind:'playlist'});
+          assert.equal(playlistHead.contentLength,Buffer.byteLength(vod.playlist));
+          const initHead=await node.rest.getHlsResourceInfo(vod.sessionId,{kind:'init'});
+          assert.equal(initHead.contentLength,init.length);
+          const mediaHead=await node.rest.getHlsResourceInfo(vod.sessionId,{kind:'segment',index:2,allowPreparation:true});
+          assert.equal(mediaHead.contentLength,third.length);
+          checks.push('official NodeLink 3.10 HLS HEAD playlist, init and cached media length');
           await assert.rejects(node.rest.getHlsInitSegment('missing-fixture-session'),{statusCode:404});
           await assert.rejects(node.rest.getHlsPlaylist('missing-fixture-session'),{statusCode:400});
           assert.equal(node.backend.featureStatus('hls'),'available');

@@ -12,6 +12,50 @@ export interface NodeLinkHlsReadOptions {
     signal?: AbortSignal;
     timeoutMs?: number;
 }
+/** Existing-session HEAD resources. A segment probe can generate server-side media. */
+export type NodeLinkHlsResource =
+    | { kind: 'playlist' }
+    | { kind: 'init' }
+    | { kind: 'segment'; index: number; allowPreparation: true };
+
+export interface NodeLinkHlsResourceInfo {
+    kind: 'playlist' | 'init' | 'segment';
+    contentType: 'application/vnd.apple.mpegurl' | 'video/mp4' | 'video/iso.segment';
+    contentLength: number;
+    statusCode: 200;
+    segmentIndex?: number;
+}
+
+export function hlsHeadQuery(sessionId: string, resource: NodeLinkHlsResource): {
+    operation: 'hls:playlist:head' | 'hls:init:head' | 'hls:segment:head';
+    query: URLSearchParams;
+    kind: NodeLinkHlsResource['kind'];
+    index?: number;
+} {
+    if (!resource || typeof resource !== 'object' || Array.isArray(resource)) throw new TypeError('Invalid HLS HEAD resource');
+    const kind = resource.kind;
+    if (kind === 'playlist' || kind === 'init') {
+        if (Object.keys(resource).some(key => key !== 'kind')) throw new TypeError('Invalid HLS HEAD resource options');
+        return { operation: kind === 'playlist' ? 'hls:playlist:head' : 'hls:init:head', query: hlsReadQuery(sessionId), kind };
+    }
+    if (kind !== 'segment' || resource.allowPreparation !== true || resource.index === undefined ||
+        Object.keys(resource).some(key => !['kind','index','allowPreparation'].includes(key))) throw new TypeError('HLS segment HEAD requires explicit preparation permission');
+    const index = resource.index;
+    return { operation: 'hls:segment:head', query: hlsReadQuery(sessionId, index), kind, index };
+}
+
+export function readHlsResourceInfo(headers: Record<string, unknown>, status: number, kind: NodeLinkHlsResource['kind'], index?: number): NodeLinkHlsResourceInfo {
+    const fail = (field: string): never => { throw new ProtocolResponseError('NodeLink HLS HEAD', field); };
+    const expected = kind === 'playlist' ? 'application/vnd.apple.mpegurl' : kind === 'init' ? 'video/mp4' : 'video/iso.segment';
+    if (status !== 200 || typeof headers['content-type'] !== 'string' || headers['content-type'].split(';')[0].trim().toLowerCase() !== expected) return fail('status or content type');
+    if (headers['content-range'] !== undefined || headers['content-encoding'] !== undefined && headers['content-encoding'] !== 'identity') return fail('unexpected representation framing');
+    const raw = headers['content-length'];
+    const limit = kind === 'playlist' ? 4 * 1024 * 1024 : 16 * 1024 * 1024;
+    if (typeof raw !== 'string' || !/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw)) || Number(raw) <= 0 || Number(raw) > limit) return fail('content length');
+    return { kind, contentType: expected, contentLength: Number(raw), statusCode: 200,
+        ...(kind === 'segment' ? { segmentIndex: index } : {}) };
+}
+
 export interface NodeLinkHlsManifest {
     sessionId: string;
     playlist: string;
