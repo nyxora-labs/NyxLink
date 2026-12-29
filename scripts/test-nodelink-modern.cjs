@@ -110,20 +110,23 @@ let seekMetadataProbe = { status: 'not-run' };
           });
           try{
             const [,native]=await Promise.all([
-              node.rest.updatePlayer(guild,{filters:{equalizer:[{band:1,gain:0.2}],timescale:{speed:1.1},lowpass:{smoothing:20}}}),
+              node.rest.updatePlayer(guild,{filters:{equalizer:[{band:1,gain:0.2}],timescale:{speed:1.1},lowpass:{smoothing:20},echo:{delay:50,mix:0.2}}}),
               observed,
             ]);
             const projected=projectFilterEvent(native);
             assert.deepEqual(projected.equalizer,[{band:1,gain:0.2}]);
             assert.equal(projected.timescale.speed,1.1);
             assert.equal(projected.lowPass.smoothing,20);
+            assert.deepEqual(projected.echo,{delay:50,mix:0.2});
             const remote=await node.rest.getPlayer(guild);
             assert.equal(remote.filters.filters.lowpass.smoothing,20);
             const {playbackStateReconciliation}=require('../dist/src/players/PlaybackStateReconciliation');
-            const local={track:null,volume:remote.volume,paused:remote.paused,connected:false,channel:'',filters:{lowPass:{smoothing:20}},native:{},suspended:false};
+            const local={track:null,volume:remote.volume,paused:remote.paused,connected:false,channel:'',filters:{lowPass:{smoothing:20},echo:{delay:50,mix:0.2}},native:{},suspended:false};
             const readback=playbackStateReconciliation(node,local,'read',remote);
             assert.equal(readback.filters.controls.lowPass,Object.hasOwn(remote.filters.filters.lowpass,'transition')?'unknown':'match');
-            checks.push('official 3.10 native gateway filter event and lowercase lowpass GET configuration projected (not audible DSP evidence)');
+            assert.equal(remote.filters.filters.echo.delay,50);
+            assert.equal(readback.filters.nativeControls.echo,Object.hasOwn(remote.filters.filters.echo,'transition')?'unknown':'match');
+            checks.push('official 3.10 native gateway filter event and lowpass/echo GET configuration projected (not audible DSP evidence)');
           }finally{clearTimeout(timer);detach?.();}
         }
         const loaded = await node.rest.loadTracks(lab.mediaUrl);

@@ -1,6 +1,7 @@
 import type { Node } from '../entities/Node';
 import type { Player } from '../entities/Player';
 import type { IFilters } from '../typings/Interfaces';
+import { nativeFilterSettingFields } from '../backends/FilterEventProjection';
 import { readPortableFilterState, samePortableFilters } from '../backends/FilterPortability';
 import { nativeAudioReconciliation, type NativeAudioReconciliation } from './NativeAudioReconciliation';
 
@@ -22,6 +23,7 @@ export interface PlaybackStateReconciliation {
     filters: {
         status: PlaybackReadbackStatus;
         controls: Record<SharedFilterReadbackKey, PlaybackReadbackStatus>;
+        nativeControls: Record<'echo' | 'chorus' | 'compressor' | 'highpass' | 'phaser' | 'spatial' | 'reverb' | 'flanger' | 'phonograph' | 'tesseract', PlaybackReadbackStatus>;
         unverified: boolean;
         suspended: boolean;
     };
@@ -117,6 +119,45 @@ function compareFilter(key: SharedFilterReadbackKey, local: unknown, remote: unk
     return samePortableFilters(a as ReturnType<typeof readPortableFilterState>, b as ReturnType<typeof readPortableFilterState>) ? 'match' : 'mismatch';
 }
 
+type NativeFilterKey = keyof typeof nativeFilterSettingFields;
+
+/** Compare only explicitly stored parameter maps, without inventing DSP defaults.
+ * No transitional or runtime telemetry is interpreted as acknowledged settings. */
+function compareNativeFilter(key: NativeFilterKey, local: unknown, remote: unknown): PlaybackReadbackStatus {
+    const fields: readonly string[] = nativeFilterSettingFields[key];
+    const valid = (value: unknown): value is Record<string, number> => record(value) &&
+        Object.keys(value).length > 0 && Object.entries(value).every(([field, entry]) => fields.includes(field) && number(entry));
+    if (local === undefined && remote === undefined) return 'match';
+    if ((local !== undefined && !valid(local)) || (remote !== undefined && !valid(remote))) return 'unknown';
+    if (local === undefined || remote === undefined) return 'mismatch';
+    if (!valid(local) || !valid(remote)) return 'unknown';
+    const keys = Object.keys(local);
+    if (keys.length !== Object.keys(remote).length || keys.some(field => !Object.hasOwn(remote, field))) return 'unknown';
+    // These are NodeLink's stored JSON settings, not floating-point DSP samples.
+    return keys.every(field => local[field] === remote[field]) ? 'match' : 'mismatch';
+}
+
+function compareNativeFilters(local: LocalState, remote: Record<string, unknown> | undefined, node: Identity,
+    read: boolean): PlaybackStateReconciliation['filters']['nativeControls'] {
+    const keys = Object.keys(nativeFilterSettingFields) as NativeFilterKey[];
+    const controls = keys.map(key => {
+        let status: PlaybackReadbackStatus = 'unknown';
+        if (node.backend?.kind === 'lavalink' && !node.isNodeLink) status = 'not-applicable';
+        else if (read && supportsPlaybackReadback(node) && node.isNodeLink && local.filters !== undefined && remote !== undefined) {
+            const localMap = local.filters as Record<string, unknown>;
+            const ambiguous = [localMap, remote].some(map => Object.keys(map).some(name => name !== key && name.toLowerCase() === key));
+            if (!ambiguous) {
+                const a = localMap[key], b = remote[key];
+                if (node.backend?.featureStatus('filter:' + key) === 'unavailable') {
+                    if (a === undefined && b === undefined) status = 'not-applicable';
+                } else status = compareNativeFilter(key, a, b);
+            }
+        }
+        return [key, status];
+    });
+    return Object.fromEntries(controls) as PlaybackStateReconciliation['filters']['nativeControls'];
+}
+
 function compareFilters(local: LocalState, raw: unknown, node: Identity, read: boolean): PlaybackStateReconciliation['filters'] {
     const remote = remoteFilterMap(raw, node.isNodeLink);
     const known = local.filters !== undefined && remote.map !== undefined && read;
@@ -126,7 +167,7 @@ function compareFilters(local: LocalState, raw: unknown, node: Identity, read: b
         !!remote.map && opaqueFilters(remote.map);
     const states = Object.values(controls);
     return { status: states.includes('mismatch') ? 'mismatch' : unverified || states.includes('unknown') ? 'unknown' : 'match',
-        controls, unverified, suspended: local.suspended };
+        controls, nativeControls: compareNativeFilters(local, remote.map, node, read), unverified, suspended: local.suspended };
 }
 
 function compareTrack(local: LocalState, raw: Record<string, unknown>): PlaybackReadbackStatus {

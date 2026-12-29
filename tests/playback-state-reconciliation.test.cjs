@@ -118,3 +118,40 @@ test('NodeLink lowpass alias is read without mutation and duplicate aliases rema
  const lavaWire=raw();delete lavaWire.filters.lowPass;lavaWire.filters.lowpass={smoothing:20};
  assert.notEqual(playbackStateReconciliation(lava,state,'read',lavaWire).filters.controls.lowPass,'match');
 });
+
+test('the ten released NodeLink-native controls compare explicit stored settings without changing shared-filter safety',()=>{
+ const state=local(),wire=raw();
+ const settings={echo:{delay:10,mix:0.2},chorus:{rate:1},compressor:{makeupGain:2},highpass:{smoothing:5},
+  phaser:{delay:0.001},spatial:{x:0.1,y:0.2,z:0.3},reverb:{roomSize:0.5},flanger:{mix:0.2},phonograph:{drive:0.2},tesseract:{rotationHz:0.2}};
+ Object.assign(state.filters,structuredClone(settings));
+ wire.filters={filters:{equalizer:{bands:[{band:2,gain:0.1}]},timescale:{speed:1.2},lowpass:{smoothing:20},...structuredClone(settings)}};
+ const read=()=>playbackStateReconciliation(nl,state,'read',wire).filters;
+ const snapshot=structuredClone(wire);
+ const report=read();assert.deepEqual(Object.keys(report.nativeControls).sort(),Object.keys(settings).sort());
+ assert.ok(Object.values(report.nativeControls).every(status=>status==='match'));
+ assert.equal(report.unverified,true);assert.equal(report.status,'unknown');
+ assert.deepEqual(wire,snapshot);
+ wire.filters.filters.echo.delay=11;assert.equal(read().nativeControls.echo,'mismatch');
+ wire.filters.filters.echo={delay:10};assert.equal(read().nativeControls.echo,'unknown');
+ wire.filters.filters.echo={delay:10,mix:0.2,transition:{durationMs:100}};assert.equal(read().nativeControls.echo,'unknown');
+ wire.filters.filters.echo={delay:10,mix:0.2,alpha:1};assert.equal(read().nativeControls.echo,'unknown');
+ wire.filters.filters.echo={_disabled:true};assert.equal(read().nativeControls.echo,'unknown');
+ wire.filters.filters.echo={delay:NaN,mix:0.2};assert.equal(read().nativeControls.echo,'unknown');
+ wire.filters.filters.echo={};assert.equal(read().nativeControls.echo,'unknown');
+ delete wire.filters.filters.echo;assert.equal(read().nativeControls.echo,'mismatch');
+ delete state.filters.echo;assert.equal(read().nativeControls.echo,'match');
+ wire.filters.filters.highPass={smoothing:5};assert.equal(read().nativeControls.highpass,'unknown');
+ assert.ok(Object.values(playbackStateReconciliation(lava,state,'read',raw()).filters.nativeControls).every(status=>status==='not-applicable'));
+ assert.ok(Object.values(playbackStateReconciliation(nl,state,'unavailable').filters.nativeControls).every(status=>status==='unknown'));
+ const unknown={isNodeLink:true,backend:new NodeLinkAdapter('3.11.0',new Set())};
+ assert.ok(Object.values(playbackStateReconciliation(unknown,state,'read',wire).filters.nativeControls).every(status=>status==='unknown'));
+});
+test('unavailable native filter capability does not become positive readback evidence',()=>{
+ const backend=new NodeLinkAdapter('3.10.0',new Set());
+ backend.recordFeature('filter:echo','unavailable');
+ const node={isNodeLink:true,backend},state=local(),wire=raw();
+ wire.filters={filters:{}};
+ assert.equal(playbackStateReconciliation(node,state,'read',wire).filters.nativeControls.echo,'not-applicable');
+ wire.filters.filters.echo={delay:10};
+ assert.equal(playbackStateReconciliation(node,state,'read',wire).filters.nativeControls.echo,'unknown');
+});

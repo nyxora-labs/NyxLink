@@ -5223,6 +5223,7 @@ export interface PlaybackStateReconciliation {
     filters: {
         status: PlaybackReadbackStatus;
         controls: Record<SharedFilterReadbackKey, PlaybackReadbackStatus>;
+        nativeControls: Record<'echo' | 'chorus' | 'compressor' | 'highpass' | 'phaser' | 'spatial' | 'reverb' | 'flanger' | 'phonograph' | 'tesseract', PlaybackReadbackStatus>;
         unverified: boolean;
         suspended: boolean;
     };

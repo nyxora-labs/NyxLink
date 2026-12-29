@@ -11,15 +11,8 @@ function finite(value: unknown): value is number {
 // instance. NodeLink 3.10 nests settings under filters, wraps equalizer in
 // {bands}, and emits {_disabled, transition} during removal. Transition state
 // is server-owned telemetry, not a value to replay to a different backend.
-const numericFields = {
-    karaoke: ['level','monoLevel','filterBand','filterWidth'],
-    timescale: ['speed','pitch','rate'],
-    tremolo: ['frequency','depth'],
-    vibrato: ['frequency','depth'],
-    rotation: ['rotationHz'],
-    distortion: ['sinOffset','sinScale','cosOffset','cosScale','tanOffset','tanScale','offset','scale'],
-    channelMix: ['leftToLeft','leftToRight','rightToLeft','rightToRight'],
-    lowPass: ['smoothing'],
+/** Explicit SDK settings shared with NodeLink stored-configuration diagnostics. */
+export const nativeFilterSettingFields = {
     echo: ['delay','feedback','mix'],
     chorus: ['rate','depth','delay','mix','feedback'],
     compressor: ['threshold','ratio','attack','release','gain','makeupGain'],
@@ -30,6 +23,18 @@ const numericFields = {
     flanger: ['rate','depth','feedback','delay','mix'],
     phonograph: ['frequency','depth','crackle','flutter','room','micAgc','drive'],
     tesseract: ['rotationHz'],
+} as const;
+
+const numericFields = {
+    karaoke: ['level','monoLevel','filterBand','filterWidth'],
+    timescale: ['speed','pitch','rate'],
+    tremolo: ['frequency','depth'],
+    vibrato: ['frequency','depth'],
+    rotation: ['rotationHz'],
+    distortion: ['sinOffset','sinScale','cosOffset','cosScale','tanOffset','tanScale','offset','scale'],
+    channelMix: ['leftToLeft','leftToRight','rightToLeft','rightToRight'],
+    lowPass: ['smoothing'],
+    ...nativeFilterSettingFields,
 } as const;
 const keys = ['volume','equalizer','pluginFilters', ...Object.keys(numericFields)] as const;
 
