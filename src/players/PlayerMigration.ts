@@ -1,5 +1,5 @@
 import { captureMixRecovery, restoreMixRecovery, type MixRecoveryReport } from './MixRecovery';
-import type { FailoverReasonCode } from '../typings/Interfaces';
+import type { FailoverReasonCode, INodeFailoverReport } from '../typings/Interfaces';
 import type { Player } from '../entities/Player';
 import type { Node } from '../entities/Node';
 import type { Track } from '../entities/Track';
@@ -13,6 +13,8 @@ import { TrackResolver } from '../tracks/TrackResolver';
 import { playbackAttempt, type AudioSelection } from './PlaybackAttempt';
 import { captureMigrationFilterIntent } from './FilterEventFence';
 import { confirmIdleFilterRecovery } from './IdleFilterRecovery';
+import { verifyMigrationTarget } from './MigrationTargetVerification';
+import { supportsPlaybackReadback } from './PlaybackStateReconciliation';
 import { playbackGuard } from './PlaybackGuard';
 import { getManagerLogRoute } from '../logging/ManagerLogRoute';
 
@@ -40,6 +42,9 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
     const suspendedFeatures: string[] = [];
     let manualPreloadDiscarded = false;
     let mixRecovery: MixRecoveryReport | undefined;
+    let targetVerification: INodeFailoverReport['targetVerification'];
+    let targetVerificationCurrent = () => true;
+    const verifyTarget = player.manager.options.node?.verifyMigrationTarget === true;
     let currentStage: MigrationStage = 'select-target';
     const observe = (stage: MigrationStage, status: MigrationStageObservation['status']) => {
         currentStage = stage;
@@ -67,6 +72,7 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
             ...(status === 'recovered' && suspendedFeatures.length ? { suspendedFeatures: [...new Set(suspendedFeatures)] } : {}),
             ...(status === 'recovered' && manualPreloadDiscarded ? { manualPreloadDiscarded: true } : {}),
             ...(status === 'recovered' && mixRecovery ? { mixRecovery } : {}),
+            ...(targetVerification ? { targetVerification } : {}),
         });
     };
     const cleanup = async (node: Node): Promise<string | undefined> => {
@@ -97,6 +103,11 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
         report('in-progress');
         observe('select-target', 'acknowledged');
         if (!active()) { report('cancelled', undefined, 'intent-cancelled'); return false; }
+        if (verifyTarget && !supportsPlaybackReadback(target)) {
+            targetVerification = { status: 'unsupported' };
+            report('failed', undefined, 'target-verification-failed');
+            return false;
+        }
         const mixOptions = player.manager.options.node?.mixRecovery;
         const mixes = !crossBackendPermit && mixOptions && source.isNodeLink ? await captureMixRecovery(player, source, mixOptions, active, guard.signal) : undefined;
         if (!active()) { report('cancelled', undefined, 'intent-cancelled'); return false; }
@@ -203,6 +214,23 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
             report('failed', undefined, 'restart-rejected');
             return false;
         }
+        if (verifyTarget) {
+            const verification = await verifyMigrationTarget(player, target, guard.signal, () => active() && filterIntentUnchanged());
+            targetVerification = verification.report;
+            if (targetVerification.status === 'verified' && suspendedFeatures.length) targetVerification = { ...targetVerification, status: 'partial' };
+            targetVerificationCurrent = verification.current;
+            if (targetVerification.status === 'cancelled' || !targetVerificationCurrent()) {
+                targetVerification = { status: 'cancelled' };
+                await runRollback();
+                report('cancelled', undefined, 'intent-cancelled');
+                return false;
+            }
+            if (targetVerification.status !== 'verified' && targetVerification.status !== 'partial') {
+                await runRollback();
+                report('failed', undefined, 'target-verification-failed');
+                return false;
+            }
+        }
         if (preparedLists && !preparedLists.install()) {
             await runRollback();
             report('cancelled', undefined, 'intent-cancelled');
@@ -216,13 +244,15 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
         }
         observe('persist-snapshot', 'started');
         await persist();
-        if (!active() || !filterIntentUnchanged() || preparedLists && !preparedLists.matchesInstalled()) {
+        if (!active() || !filterIntentUnchanged() || !targetVerificationCurrent() || preparedLists && !preparedLists.matchesInstalled()) {
+            if (targetVerification && !targetVerificationCurrent()) targetVerification = { status: 'cancelled' };
             await runRollback();
             report('cancelled', undefined, 'intent-cancelled');
             return false;
         }
         observe('persist-snapshot', 'acknowledged');
-        if (!active() || !filterIntentUnchanged()) {
+        if (!active() || !filterIntentUnchanged() || !targetVerificationCurrent()) {
+            if (targetVerification && !targetVerificationCurrent()) targetVerification = { status: 'cancelled' };
             await runRollback();
             report('cancelled', undefined, 'intent-cancelled');
             return false;

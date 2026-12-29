@@ -425,3 +425,144 @@ test('idle filter restoration remains owed on the source when an acknowledged de
  assert.equal(await player.play({track:createTrack('after-idle-rollback')}),true);
  assert.deepEqual(requests.findLast(r=>r.payload.track).payload.filters,{lowPass:{smoothing:20}});
 });
+
+function verificationFixture(fixture, nodeLink = false) {
+  const { manager, source, target, player } = fixture;
+  manager.options.node.verifyMigrationTarget = true;
+  const info = nodeLink ? { isNodelink: true, version: { semver: '3.10.0' } } : { version: { semver: '4.3.0' } };
+  source.backend = BackendDetector.detect(info);
+  target.backend = BackendDetector.detect(info);
+  source.isNodeLink = target.isNodeLink = nodeLink;
+  const reports = [];
+  manager.on('playerNodeFailover', (_player, report) => reports.push(report));
+  const response = () => ({
+    guildId: player.guildId,
+    track: player.current?.toJSON() ?? null,
+    volume: player.volume, paused: player.paused,
+    state: { position: player.current?.position ?? 0, connected: true },
+    voice: { channelId: player.voiceChannelId, token: 'private-voice-token' },
+    filters: nodeLink ? { filters: player.filters.toPayload({ compatibleOnly: true }) } : player.filters.toPayload({ compatibleOnly: true })
+  });
+  target.rest.getPlayer = async () => response();
+  return { reports, response };
+}
+
+test('migration destination verification is opt-in', async t => {
+  const { target, player } = await migration(t);
+  let reads = 0;
+  target.rest.getPlayer = async () => { reads++; throw new Error('unexpected read'); };
+  assert.equal(await player.transferNode(target), true);
+  assert.equal(reads, 0);
+});
+
+for (const nodeLink of [false, true]) {
+  test(`released ${nodeLink ? 'NodeLink' : 'Lavalink'} destination is observed before owner persistence and origin cleanup`, async t => {
+    const fixture = await migration(t);
+    const { manager, source, target, player } = fixture;
+    const { reports, response } = verificationFixture(fixture, nodeLink);
+    let reads = 0, cleanup = 0;
+    target.rest.getPlayer = async (_guild, options) => {
+      reads++;
+      assert.ok(options.signal);
+      assert.equal(options.timeoutMs, 2000);
+      assert.equal(await manager.database.get(`players.${player.guildId}.node`), source.identifier);
+      return response();
+    };
+    source.rest.destroyPlayer = async () => {
+      cleanup++;
+      assert.equal(reads, 1);
+      assert.equal(await manager.database.get(`players.${player.guildId}.node`), target.identifier);
+    };
+    assert.equal(await player.transferNode(target), true);
+    assert.equal(reads, 1);
+    assert.equal(cleanup, 1);
+    const terminal = reports.at(-1);
+    assert.equal(terminal.status, 'recovered');
+    assert.equal(terminal.targetVerification.status, nodeLink ? 'partial' : 'verified');
+    assert.equal(terminal.targetVerification.observation.playback.track, 'match');
+    assert.equal(JSON.stringify(terminal).includes('private-voice-token'), false);
+  });
+}
+
+for (const scenario of ['volume', 'track', 'filter', 'wrong-guild', 'missing-track', 'unavailable']) {
+  test(`destination verification rejects ${scenario} without deleting the source`, async t => {
+    const fixture = await migration(t);
+    const { manager, source, target, player, current } = fixture;
+    const { reports, response } = verificationFixture(fixture);
+    let sourceCleanup = 0, targetCleanup = 0;
+    source.rest.destroyPlayer = async () => { sourceCleanup++; };
+    target.rest.destroyPlayer = async () => { targetCleanup++; };
+    target.rest.getPlayer = async () => {
+      const raw = response();
+      if (scenario === 'volume') raw.volume = 11;
+      if (scenario === 'track') raw.track = createTrack('other').toJSON();
+      if (scenario === 'filter') raw.filters = { ...raw.filters, equalizer: [{ band: 0, gain: 0.5 }] };
+      if (scenario === 'wrong-guild') raw.guildId = '999999999999999999';
+      if (scenario === 'missing-track') delete raw.track;
+      if (scenario === 'unavailable') return null;
+      return raw;
+    };
+    assert.equal(await player.transferNode(target), false);
+    assert.equal(sourceCleanup, 0);
+    assert.equal(targetCleanup, 1);
+    assert.equal(player.node, source);
+    assert.equal(player.current, current);
+    assert.equal(await manager.database.get(`players.${player.guildId}.node`), source.identifier);
+    assert.equal(reports.at(-1).reasonCode, 'target-verification-failed');
+    assert.equal(reports.at(-1).targetVerification.status, ['volume', 'track', 'filter'].includes(scenario) ? 'mismatch' : 'unavailable');
+  });
+}
+
+test('verification rejects an unverified backend before destination writes', async t => {
+  const fixture = await migration(t);
+  const { source, target, player } = fixture;
+  const { reports } = verificationFixture(fixture);
+  target.backend = BackendDetector.detect({ version: { semver: '4.2.2' } });
+  let writes = 0;
+  target.rest.updatePlayer = async () => { writes++; };
+  assert.equal(await player.transferNode(target), false);
+  assert.equal(writes, 0);
+  assert.equal(player.node, source);
+  assert.equal(reports.at(-1).targetVerification.status, 'unsupported');
+});
+
+test('stop during a non-cooperative destination read cancels verification and preserves the source', async t => {
+  const fixture = await migration(t);
+  const { source, target, player } = fixture;
+  const { reports, response } = verificationFixture(fixture);
+  const started = deferred(), release = deferred();
+  let sourceCleanup = 0, targetCleanup = 0;
+  source.rest.destroyPlayer = async () => { sourceCleanup++; };
+  target.rest.destroyPlayer = async () => { targetCleanup++; };
+  target.rest.getPlayer = async () => { started.resolve(); await release.promise; return response(); };
+  const moving = player.transferNode(target);
+  await started.promise;
+  const stop = player.stop();
+  try {
+    assert.equal(await moving, false);
+    await stop;
+    assert.equal(player.node, source);
+    assert.equal(sourceCleanup, 0);
+    assert.equal(targetCleanup, 1);
+    assert.equal(reports.at(-1).targetVerification.status, 'cancelled');
+  } finally { release.resolve(); }
+});
+
+test('local volume change during ownership persistence invalidates a successful destination read', async t => {
+  const fixture = await migration(t);
+  const { manager, source, target, player } = fixture;
+  const { reports } = verificationFixture(fixture);
+  const set = manager.database.set.bind(manager.database);
+  manager.database.set = async (key, value) => {
+    if (key === `players.${player.guildId}.node` && value === target.identifier) player.volume = 19;
+    return set(key, value);
+  };
+  let sourceCleanup = 0;
+  source.rest.destroyPlayer = async () => { sourceCleanup++; };
+  assert.equal(await player.transferNode(target), false);
+  assert.equal(player.node, source);
+  assert.equal(sourceCleanup, 0);
+  assert.equal(player.volume, 19);
+  assert.equal(reports.at(-1).targetVerification.status, 'cancelled');
+  assert.equal(await manager.database.get(`players.${player.guildId}.node`), source.identifier);
+});

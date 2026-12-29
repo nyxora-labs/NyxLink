@@ -1221,7 +1221,7 @@ export type FailoverOptions = {
 [Source declaration](../src/typings/Interfaces.ts)
 
 ```ts
-export type FailoverReasonCode = 'source-cleanup-failed' | 'intent-cancelled' | 'restart-rejected' | 'migration-error';
+export type FailoverReasonCode = 'source-cleanup-failed' | 'intent-cancelled' | 'restart-rejected' | 'migration-error' | 'target-verification-failed';
 ```
 
 ## FailoverReport
@@ -2192,6 +2192,10 @@ export interface INodeFailoverReport {
     suspendedFeatures?: readonly string[];
     manualPreloadDiscarded?: boolean;
     mixRecovery?: import('../players/MixRecovery').MixRecoveryReport;
+    targetVerification?: {
+        status: 'verified' | 'partial' | 'mismatch' | 'unavailable' | 'unsupported' | 'cancelled';
+        observation?: import('../players/PlaybackStateReconciliation').PlaybackStateReconciliation;
+    };
 }
 ```
 
@@ -2208,6 +2212,7 @@ export interface INodeOptions {
     circuitBreaker?: CircuitBreakerOptions | false;
     failover?: FailoverOptions;
     mixRecovery?: import('../players/MixRecovery').MixRecoveryOptions;
+    verifyMigrationTarget?: boolean;
     maxStatsAgeMs?: number;
     selectionStrategy?: NodeSortStrategy;
     retryDelay?: number;

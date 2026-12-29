@@ -119,7 +119,7 @@ export interface IManagerEvents {
     nodeLinkControlEvent: (player: Player, observation: import('../backends/NodeLinkControlEvents').NodeLinkControlObservation) => void;
 }
 
-export type FailoverReasonCode = 'source-cleanup-failed' | 'intent-cancelled' | 'restart-rejected' | 'migration-error';
+export type FailoverReasonCode = 'source-cleanup-failed' | 'intent-cancelled' | 'restart-rejected' | 'migration-error' | 'target-verification-failed';
 export interface INodeFailoverReport {
     source: string;
     target: string;
@@ -133,6 +133,11 @@ export interface INodeFailoverReport {
     manualPreloadDiscarded?: boolean;
     /** Optional explicit mixer reconstruction; never claims seamless layer resume. */
     mixRecovery?: import('../players/MixRecovery').MixRecoveryReport;
+    /** Optional detached observation before destination ownership is committed. */
+    targetVerification?: {
+        status: 'verified' | 'partial' | 'mismatch' | 'unavailable' | 'unsupported' | 'cancelled';
+        observation?: import('../players/PlaybackStateReconciliation').PlaybackStateReconciliation;
+    };
 }
 
 /** Terminal result of one attempted discretionary rebalance, not an emergency failover. */
@@ -228,6 +233,8 @@ export interface INodeOptions {
     circuitBreaker?: CircuitBreakerOptions | false;
     failover?: FailoverOptions;
     mixRecovery?: import('../players/MixRecovery').MixRecoveryOptions;
+    /** Require bounded readback of migrated playback on verified releases. Default false. */
+    verifyMigrationTarget?: boolean;
     maxStatsAgeMs?: number;
     selectionStrategy?: NodeSortStrategy;
     retryDelay?: number;
