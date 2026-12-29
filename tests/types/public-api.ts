@@ -529,3 +529,7 @@ void sourceHead;
 const profilerStreamOptions: import('../../dist').NodeLinkProfilerStreamOptions = { code:'operator-code', allowStreaming:true, scope:'master', sampleCount:2 };
 const profilerSamples: Promise<import('../../dist').NodeLinkProfilerStreamSample[]> = node.rest.collectNodeLinkProfilerSnapshots(profilerStreamOptions);
 void profilerSamples;
+
+const sequenceOptions: import('../../dist').NodeLinkProfilerSequenceOptions = { code:'operator-code', action:'allocTop', scope:'master', confirm:true, allowResourceImpact:true, allowExistingSamplingStop:true, durationMs:1000 };
+const sequenceResult: Promise<import('../../dist').NodeLinkProfilerSequenceResult> = node.rest.runNodeLinkProfilerSequence(sequenceOptions);
+void sequenceResult;

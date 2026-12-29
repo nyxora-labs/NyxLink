@@ -213,6 +213,7 @@ const actions: readonly NodeLinkProfilerAction[] = ['forceGc','cpuStart','cpuSto
 /** Explicit, bounded commands. No arbitrary inspector binding, filenames or worker selector fallback. */
 export function profilerCommandBody(origin: string, options: NodeLinkProfilerCommandOptions): { action: NodeLinkProfilerAction; scope: NodeLinkProfilerScope; name?: string; samplingInterval?: number } {
     profilerQuery(origin, options);
+    if (Object.keys(options).some(key => !['code','scope','allowLoopbackHttp','timeoutMs','signal','confirm','action','name','samplingInterval'].includes(key))) throw new TypeError('Unsupported profiler command option');
     if (options.confirm !== true || !actions.includes(options.action)) throw new TypeError('Profiler command requires explicit confirmation and a supported action');
     if (options.scope === undefined) throw new TypeError('Profiler command requires explicit scope');
     const body: { action: NodeLinkProfilerAction; scope: NodeLinkProfilerScope; name?: string; samplingInterval?: number } = {action:options.action,scope:options.scope};

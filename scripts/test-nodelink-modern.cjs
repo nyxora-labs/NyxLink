@@ -413,6 +413,14 @@ let seekMetadataProbe = { status: 'not-run' };
           assert.equal(snapshots.length,2);
           for(const sample of snapshots){assert.equal(sample.snapshot.scope,'master');assert.equal(sample.snapshot.master.success,true);assert.ok(Number.isSafeInteger(sample.snapshot.master.memory.rss));assert.ok(Array.isArray(sample.warnings));}
           checks.push('official NodeLink 3.10 bounded native profiler master SSE snapshots');
+          assert.equal(snapshots.at(-1).snapshot.master.heapSamplingActive,false);
+          const sequence=await node.rest.runNodeLinkProfilerSequence({code:backend.password,scope:'master',allowLoopbackHttp:true,action:'allocTop',confirm:true,allowResourceImpact:true,allowExistingSamplingStop:true,durationMs:1000,timeoutMs:15000});
+          assert.equal(sequence.durationMs,1000);
+          const started=sequence.steps.started.master,stopped=sequence.steps.stopped.master;
+          assert.equal(typeof started.success,'boolean');assert.equal(typeof stopped.success,'boolean');
+          if(started.success){assert.equal(stopped.success,true);assert.equal(stopped.artifactCreated,true);}
+          else assert.equal(stopped.success,false);
+          checks.push('official NodeLink 3.10 allocation sequence acknowledgement: '+(started.success?'sampling executed and artifact reported':'runtime refused sampling; no success claimed'));
         }
       } finally {
         try {

@@ -545,10 +545,11 @@
               "path": "/v4/profiler",
               "disposition": "partial",
               "sdk": [
-                "runNodeLinkProfilerCommand"
+                "runNodeLinkProfilerCommand",
+                "runNodeLinkProfilerSequence"
               ],
               "operation": "profiler:command",
-              "note": "Bounded explicit commands only; remote inspector and arbitrary file operations excluded."
+              "note": "Six bounded individual actions and both composite sequences. POST status has a GET equivalent. Inspector open/close and unsafe worker-selector fallback intentionally excluded."
             },
             {
               "method": "GET",
@@ -1010,7 +1011,65 @@
           "LyricsLineEvent",
           "LyricsNotFoundEvent"
         ]
-      }
+      },
+      "profilerPostActions": [
+        {
+          "action": "forceGc",
+          "disposition": "sdk",
+          "sdk": "runNodeLinkProfilerCommand"
+        },
+        {
+          "action": "cpuStart",
+          "disposition": "sdk",
+          "sdk": "runNodeLinkProfilerCommand"
+        },
+        {
+          "action": "cpuStop",
+          "disposition": "sdk",
+          "sdk": "runNodeLinkProfilerCommand"
+        },
+        {
+          "action": "heapSamplingStart",
+          "disposition": "sdk",
+          "sdk": "runNodeLinkProfilerCommand"
+        },
+        {
+          "action": "heapSamplingStop",
+          "disposition": "sdk",
+          "sdk": "runNodeLinkProfilerCommand"
+        },
+        {
+          "action": "heapSnapshot",
+          "disposition": "sdk",
+          "sdk": "runNodeLinkProfilerCommand"
+        },
+        {
+          "action": "all",
+          "disposition": "sdk",
+          "sdk": "runNodeLinkProfilerSequence"
+        },
+        {
+          "action": "allocTop",
+          "disposition": "sdk",
+          "sdk": "runNodeLinkProfilerSequence"
+        },
+        {
+          "action": "status",
+          "disposition": "alias",
+          "sdk": "getNodeLinkProfilerStatus",
+          "note": "SDK chooses read-only GET status."
+        },
+        {
+          "action": "openInspector",
+          "disposition": "excluded",
+          "note": "Remote inspector listener and arbitrary host/port are outside SDK scope."
+        },
+        {
+          "action": "closeInspector",
+          "disposition": "excluded",
+          "note": "Inspector ownership is server/operator controlled; no remote inspector lifecycle."
+        }
+      ]
     }
   },
   "experimental": [

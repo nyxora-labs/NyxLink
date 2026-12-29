@@ -4618,6 +4618,52 @@ export interface NodeLinkProfilerProcess {
 export type NodeLinkProfilerScope = 'all' | 'master' | 'workers' | 'sourceWorkers';
 ```
 
+## NodeLinkProfilerSequenceOptions
+
+[Source declaration](../src/backends/NodeLinkProfilerSequence.ts)
+
+```ts
+export interface NodeLinkProfilerSequenceOptions extends NodeLinkProfilerOptions {
+    action: 'all' | 'allocTop';
+    scope: NodeLinkProfilerScope;
+    confirm: true;
+    allowResourceImpact: true;
+    name?: string;
+    durationMs?: number;
+    samplingInterval?: number;
+    allowExistingSamplingStop?: true;
+}
+```
+
+## NodeLinkProfilerSequenceResult
+
+[Source declaration](../src/backends/NodeLinkProfilerSequence.ts)
+
+```ts
+export type NodeLinkProfilerSequenceResult = {
+    action: 'all';
+    scope: NodeLinkProfilerScope;
+    startedAt: number;
+    finishedAt: number;
+    steps: {
+        before: NodeLinkProfilerSnapshot;
+        gc: NodeLinkProfilerCommandResult;
+        afterGc: NodeLinkProfilerSnapshot;
+        heapSnapshot: NodeLinkProfilerCommandResult;
+    };
+} | {
+    action: 'allocTop';
+    scope: NodeLinkProfilerScope;
+    startedAt: number;
+    finishedAt: number;
+    durationMs: number;
+    steps: {
+        started: NodeLinkProfilerCommandResult;
+        stopped: NodeLinkProfilerCommandResult;
+    };
+};
+```
+
 ## NodeLinkProfilerSnapshot
 
 [Source declaration](../src/backends/NodeLinkDiagnostics.ts)
@@ -6143,6 +6189,7 @@ export declare class Rest {
     getNodeLinkProfilerStatus(options: NodeLinkProfilerOptions): Promise<NodeLinkProfilerSnapshot>;
     collectNodeLinkProfilerSnapshots(options: NodeLinkProfilerStreamOptions): Promise<NodeLinkProfilerStreamSample[]>;
     runNodeLinkProfilerCommand(options: NodeLinkProfilerCommandOptions): Promise<NodeLinkProfilerCommandResult>;
+    runNodeLinkProfilerSequence(options: NodeLinkProfilerSequenceOptions): Promise<NodeLinkProfilerSequenceResult>;
     getNodeLinkWorkerSnapshots(): Promise<NodeLinkWorkerSnapshot[]>;
     getWorkers(): Promise<NodeLinkResponse<any[]> | null>;
     patchWorker(payload: Record<string, any>): Promise<any | null>;

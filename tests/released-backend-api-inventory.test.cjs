@@ -72,3 +72,16 @@ test('released gateway names remain accounted for in the dispatch surface',()=>{
   const names=new Set([...ll.declaredEvents,...nl.declaredEvents,...nl.additionalProtocolOperations,...nl.additionalAuditedEvents]);
   for(const name of names) assert.ok(source.includes("'"+name+"'")||source.includes('"'+name+'"'),name);
 });
+
+test('profiler POST classifies all eleven native action names and guards the supported boundary',()=>{
+  const rows=inventory.backends.nodelink.profilerPostActions;
+  const names=rows.map(r=>r.action).sort();
+  assert.deepEqual(names,['all','allocTop','closeInspector','cpuStart','cpuStop','forceGc','heapSamplingStart','heapSamplingStop','heapSnapshot','openInspector','status'].sort());
+  assert.equal(rows.filter(r=>r.disposition==='sdk').length,8);
+  assert.equal(rows.filter(r=>r.disposition==='alias').length,1);
+  assert.equal(rows.filter(r=>r.disposition==='excluded').length,2);
+  for(const row of rows){
+    if(row.disposition==='excluded') assert.ok(row.note&&!row.sdk);
+    else assert.equal(typeof Rest.prototype[row.sdk],'function',row.action);
+  }
+});

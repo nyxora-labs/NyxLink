@@ -1,3 +1,4 @@
+import { profilerSequenceRequest, readProfilerSequenceResult, type NodeLinkProfilerSequenceOptions, type NodeLinkProfilerSequenceResult } from '../backends/NodeLinkProfilerSequence';
 import { profilerStreamQuery, collectProfilerStream, type NodeLinkProfilerStreamOptions, type NodeLinkProfilerStreamSample } from '../backends/NodeLinkProfilerStream';
 import { sourceStreamHeadQuery, readSourceStreamHeadInfo, type NodeLinkSourceStreamHeadOptions, type NodeLinkSourceStreamHeadInfo } from '../backends/NodeLinkSourceStreamHead';
 import { decodedStreamQuery, readDecodedStreamInfo, type NodeLinkDecodedStreamOptions, type NodeLinkDecodedStreamInfo } from '../backends/NodeLinkDecodedStream';
@@ -1414,6 +1415,36 @@ export class Rest {
         const result = readProfilerCommandResult(raw, body.action, body.scope);
         backend?.recordFeature(route.feature, 'available');
         return result;
+    }
+
+    /** Explicit native composite diagnostic action; client timeout never implies server rollback. */
+    public async runNodeLinkProfilerSequence(options: NodeLinkProfilerSequenceOptions): Promise<NodeLinkProfilerSequenceResult> {
+        const {body,timeout}=profilerSequenceRequest(this.url,options);
+        const backend=this.node.backend;
+        if (backend?.kind !== 'nodelink' || backend.version !== '3.10.0' || !this.node.isNodeLink) throw new FeatureUnavailableError('profiler:command',backend?.kind ?? 'unknown');
+        const route=this.extensionRoute('profiler:command');
+        this.node.assertFeature(route.feature);
+        const current=this.circuitContext();
+        const signal=options.signal ? AbortSignal.any([options.signal,AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
+        signal.throwIfAborted();
+        if (!current()) throw new Error('NodeLink profiler sequence context changed');
+        try {
+            const raw=await this.request<unknown>(this.url+route.path,{
+                method:route.method,headers:{...this.jsonHeaders,'X-NodeLink-Code':options.code},body,
+                signal,allowedOrigins:[new URL(this.url).origin],throwOnError:true,
+            },timeout,0,1000,0);
+            signal.throwIfAborted();
+            if (!current()) throw new Error('NodeLink profiler sequence context changed');
+            const result=readProfilerSequenceResult(raw,body);
+            backend.recordFeature(route.feature,'available');
+            return result;
+        } catch(error) {
+            signal.throwIfAborted();
+            if (!current()) throw new Error('NodeLink profiler sequence context changed');
+            if (error instanceof HttpError) throw new HttpError(error.statusCode);
+            if (error instanceof ProtocolResponseError) throw error;
+            throw new Error('NodeLink profiler sequence failed');
+        }
     }
 
     /** Validated, detached worker metrics; legacy getWorkers remains compatible. */

@@ -181,6 +181,7 @@ export type { BackendInfoSnapshot, BackendInfoOptions, LavalinkMetricsOptions, N
 
 export type { NodeLinkProfilerAction, NodeLinkProfilerCommandOptions, NodeLinkProfilerCommandProcess, NodeLinkProfilerCommandResult } from './src/backends/NodeLinkDiagnostics';
 export type { NodeLinkProfilerStreamOptions, NodeLinkProfilerStreamSample, NodeLinkProfilerWarning } from './src/backends/NodeLinkProfilerStream';
+export type { NodeLinkProfilerSequenceOptions, NodeLinkProfilerSequenceResult } from './src/backends/NodeLinkProfilerSequence';
 
 export type { NodeLinkConnectionQuality, NodeLinkConnectionSnapshot, NodeLinkTrackEncodeInput } from './src/backends/BackendRestContracts';
 
