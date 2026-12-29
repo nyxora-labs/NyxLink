@@ -476,3 +476,13 @@ const nativeRebalanceOptions: import('../../dist').INodeOptions = { autoRebalanc
 void nativeRebalanceOptions;
 const simpleNativeIntent: boolean = player.canRebalanceNodeLinkAudio();
 void simpleNativeIntent;
+
+const playbackRepairOptions: import('../../dist').PlaybackRepairOptions = {volume:true,paused:true,filters:true,fading:true,loudnessNormalizer:true};
+const playbackRepair: Promise<import('../../dist').PlaybackRepairReport> = player.repairPlaybackState(playbackRepairOptions);
+const repairField: import('../../dist').PlaybackRepairField = 'fading';
+const repairPatch: import('../../dist').PlaybackRepairPatch = {fading:{enabled:false}};
+void [playbackRepair,repairField,repairPatch];
+// @ts-expect-error Repair never adjusts playback position.
+void player.repairPlaybackState({position:true});
+// @ts-expect-error Crossfade can invalidate native preload state and is deliberately not repairable.
+void player.repairPlaybackState({crossfade:true});

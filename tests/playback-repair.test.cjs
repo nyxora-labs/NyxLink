@@ -61,14 +61,14 @@ function fixture(t){
  const track=createTrack('repair');player.current=track;player.playing=true;player.paused=false;player.volume=65;player.connected=true;
  let remoteVolume=10,reads=0,patches=[];
  node.rest.getPlayer=async()=>{reads++;return {guildId:player.guildId,track:track.toJSON(),volume:remoteVolume,paused:false,state:{position:0,connected:true},voice:{channelId:player.voiceChannelId},filters:{}};};
- node.rest.repairPlaybackSettings=async(guild,patch,opts)=>{assert.ok(opts.authorize());opts.onDispatch();patches.push(structuredClone(patch));remoteVolume=patch.volume;return {guildId,...patch};};
+ node.rest.repairPlaybackSettings=async(guild,patch,opts)=>{assert.ok(opts.authorize());opts.onDispatch();patches.push(structuredClone(patch));remoteVolume=patch.volume;return {guildId:guild,...patch};};
  return {...ctx,reads:()=>reads,patches};
 }
 test('explicit repair sends one minimal PATCH and verifies with a second GET',async t=>{
  const {player,reads,patches}=fixture(t);
  assert.equal((await player.repairPlaybackState({})).status,'no-op');assert.equal(reads(),0);
  const report=await player.repairPlaybackState({volume:true});
- assert.equal(report.status,'confirmed');assert.equal(report.fields.volume,'confirmed');
+ assert.equal(report.status,'confirmed',JSON.stringify(report));assert.equal(report.fields.volume,'confirmed');
  assert.deepEqual(patches,[{volume:65}]);assert.equal(reads(),2);assert.equal(player.volume,65);
 });
 test('changed local intent cancels a pending read without repair',async t=>{
@@ -84,4 +84,53 @@ test('ambiguous dispatch is indeterminate and never retried or followed by a rec
  const report=await player.repairPlaybackState({volume:true});
  assert.equal(report.status,'indeterminate');assert.equal(report.fields.volume,'not-confirmed');
  assert.equal(writes,1);assert.equal(reads(),1);
+});
+
+function fadingWire(enabled,speed=100){
+ const config={enabled};
+ for(const name of ['trackStart','trackEnd','trackStop','seek','pause','resume']) config[name]={duration:name==='trackStart'?speed:0,curve:'linear',type:'volume'};
+ return config;
+}
+test('repair supports canonical NodeLink fading without touching crossfade, ducking or reservations',()=>{
+ const state={...local(),playing:true,native:{fading:{enabled:true,trackStart:{duration:500}}}};
+ const wire=raw();wire.fading=fadingWire(false);wire.crossfade={enabled:true};wire.ducking=true;
+ const before=playbackStateReconciliation(nl,state,'read',wire),plan=planPlaybackRepair(nl,state,before,{fading:true});
+ assert.deepEqual(plan.patch,{fading:state.native.fading});
+ validatePlaybackRepairPatch(nl,plan.patch);
+ assert.throws(()=>validatePlaybackRepairPatch(lava,plan.patch),TypeError);
+ assert.throws(()=>validatePlaybackRepairPatch(nl,{fading:{enabled:true,unknown:true}}),TypeError);
+ assert.throws(()=>normalizePlaybackRepairOptions({crossfade:true}),TypeError);
+ wire.fading={enabled:false};
+ assert.deepEqual(planPlaybackRepair(nl,state,playbackStateReconciliation(nl,state,'read',wire),{fading:true}).patch,{});
+ wire.fading=fadingWire(true,500);
+ assert.equal(verifyPlaybackRepair(playbackStateReconciliation(nl,state,'read',wire),['fading'],plan.fields).fading,'confirmed');
+});
+test('native fading repair confirms the current-session application only after readback',async t=>{
+ const {player,node}=fixture(t);node.isNodeLink=true;node.backend=nl.backend;
+ await player.setFading({enabled:true,trackStart:{duration:500}});
+ const getter=node.rest.getPlayer;let fading=fadingWire(false),patches=[];
+ node.rest.getPlayer=async()=>({...await getter(),fading});
+ node.rest.repairPlaybackSettings=async(guild,patch,opts)=>{
+   assert.ok(opts.authorize());opts.onDispatch();
+   assert.equal(player.getNativeAudioApplicationStatus('fading'),'unconfirmed');
+   patches.push(structuredClone(patch));fading=fadingWire(true,500);
+   return {guildId:guild,...patch};
+ };
+ const report=await player.repairPlaybackState({fading:true});
+ assert.equal(report.status,'confirmed',JSON.stringify(report));assert.equal(report.fields.fading,'confirmed');
+ assert.deepEqual(patches,[{fading:{enabled:true,trackStart:{duration:500}}}]);
+ assert.equal(player.getNativeAudioApplicationStatus('fading'),'acknowledged');
+});
+test('strict transport dispatches once without 404 recovery or retry',async t=>{
+ const {player,node}=fixture(t),rest=node.rest;
+ const {Rest}=require('../dist');
+ const repair=Rest.prototype.repairPlaybackSettings.bind(rest);
+ let calls=0,dispatch=0;
+ rest.request=async(url,options,timeout,retries)=>{
+   calls++;assert.equal(options.method,'PATCH');assert.equal(timeout,2000);assert.equal(retries,0);
+   assert.deepEqual(options.body,{volume:65});
+   return {statusCode:404,data:{}};
+ };
+ await assert.rejects(()=>repair(player.guildId,{volume:65},{signal:new AbortController().signal,authorize:()=>true,onDispatch:()=>{dispatch++;}}));
+ assert.equal(calls,1);assert.equal(dispatch,1);
 });

@@ -1,5 +1,7 @@
 import type { Node } from '../entities/Node';
-import type { IFilters } from '../typings/Interfaces';
+import { isDeepStrictEqual } from 'node:util';
+import { normalizeNodeLinkFading } from '../backends/NodeLinkFading';
+import type { IFilters, NodeLinkFadingOptions } from '../typings/Interfaces';
 import type { capturePlaybackReadback, PlaybackStateReconciliation } from './PlaybackStateReconciliation';
 
 export interface PlaybackRepairOptions {
@@ -7,8 +9,9 @@ export interface PlaybackRepairOptions {
     paused?: boolean;
     filters?: boolean;
     loudnessNormalizer?: boolean;
+    fading?: boolean;
 }
-export type PlaybackRepairField = 'volume' | 'paused' | 'filters' | 'loudnessNormalizer';
+export type PlaybackRepairField = 'volume' | 'paused' | 'filters' | 'loudnessNormalizer' | 'fading';
 export type PlaybackRepairFieldStatus = 'not-requested' | 'matched' | 'unsupported' | 'unsafe' | 'unknown' | 'confirmed' | 'not-confirmed' | 'cancelled';
 export interface PlaybackRepairReport {
     status: 'no-op' | 'blocked' | 'busy' | 'unavailable' | 'unverified' | 'cancelled' | 'confirmed' | 'partial' | 'indeterminate';
@@ -17,9 +20,9 @@ export interface PlaybackRepairReport {
     after?: PlaybackStateReconciliation;
 }
 /** A restricted internal patch; no track, voice, seek or reservation mutation. */
-export type PlaybackRepairPatch = { volume?: number; paused?: boolean; filters?: IFilters; loudnessNormalizer?: boolean };
+export type PlaybackRepairPatch = { volume?: number; paused?: boolean; filters?: IFilters; loudnessNormalizer?: boolean; fading?: NodeLinkFadingOptions };
 
-const fields: PlaybackRepairField[] = ['volume', 'paused', 'filters', 'loudnessNormalizer'];
+const fields: PlaybackRepairField[] = ['volume', 'paused', 'filters', 'loudnessNormalizer', 'fading'];
 const allowedFilters = new Set(['volume','equalizer','karaoke','timescale','tremolo','vibrato','rotation','distortion','channelMix','lowPass','pluginFilters']);
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -46,6 +49,8 @@ export function validatePlaybackRepairPatch(node: Pick<Node, 'backend' | 'isNode
     if (Object.hasOwn(patch, 'volume') && (typeof patch.volume !== 'number' || !Number.isFinite(patch.volume) || patch.volume < 0 || patch.volume > 1000 || lava && !Number.isInteger(patch.volume))) throw new TypeError('Invalid repair volume');
     if (Object.hasOwn(patch, 'paused') && typeof patch.paused !== 'boolean') throw new TypeError('Invalid repair pause state');
     if (Object.hasOwn(patch, 'loudnessNormalizer') && (!nl || typeof patch.loudnessNormalizer !== 'boolean' || node.backend?.featureStatus('loudnessNormalizer') === 'unavailable')) throw new TypeError('Unsupported repair loudness normalization');
+    if (Object.hasOwn(patch, 'fading') && (!nl || node.backend?.featureStatus('fading') === 'unavailable' ||
+        !isDeepStrictEqual(normalizeNodeLinkFading(patch.fading), patch.fading))) throw new TypeError('Unsupported or noncanonical repair fading');
     const filters = patch.filters;
     if (Object.hasOwn(patch, 'filters') && (!lava || !record(filters) ||
         Object.keys(filters).some(key => !allowedFilters.has(key) ||
@@ -74,6 +79,8 @@ export function planPlaybackRepair(node: Pick<Node, 'backend' | 'isNodeLink'>, l
     consider('paused', before.playback.paused, local.track !== null && (local.paused || local.playing), () => { patch.paused = local.paused; });
     consider('loudnessNormalizer', before.nativeAudio.controls.loudnessNormalizer,
         typeof local.native.loudnessNormalizer === 'boolean', () => { patch.loudnessNormalizer = local.native.loudnessNormalizer; });
+    consider('fading', before.nativeAudio.controls.fading, local.native.fading !== undefined,
+        () => { patch.fading = normalizeNodeLinkFading(local.native.fading); });
     if (options.filters && node.isNodeLink) plan.filters = 'unsupported';
     else if (options.filters && (before.filters.unverified || before.filters.suspended || Object.values(before.filters.controls).includes('unknown'))) plan.filters = 'unknown';
     else consider('filters', before.filters.status, local.filters !== undefined && !before.filters.unverified && !before.filters.suspended &&
@@ -86,7 +93,7 @@ export function planPlaybackRepair(node: Pick<Node, 'backend' | 'isNodeLink'>, l
 export function verifyPlaybackRepair(after: PlaybackStateReconciliation, written: PlaybackRepairField[], plan: PlaybackRepairReport['fields']): PlaybackRepairReport['fields'] {
     const result = { ...plan };
     for (const field of fields.filter(key => written.includes(key) || plan[key] === 'matched')) {
-        const observed = field === 'filters' ? after.filters.status : field === 'loudnessNormalizer' ? after.nativeAudio.controls.loudnessNormalizer : after.playback[field];
+        const observed = field === 'filters' ? after.filters.status : field === 'loudnessNormalizer' || field === 'fading' ? after.nativeAudio.controls[field] : after.playback[field];
         result[field] = after.result === 'read' && after.playback.track === 'match' && after.playback.voiceChannel !== 'mismatch' &&
             observed === 'match' && (field !== 'filters' || !after.filters.unverified && !after.filters.suspended) ? (written.includes(field) ? 'confirmed' : 'matched') : 'not-confirmed';
     }

@@ -1077,6 +1077,7 @@ export class Player {
             const onDispatch = () => {
                 attempted = true;
                 if (written.includes('loudnessNormalizer')) delete this.nativeAudioAcknowledgements.loudnessNormalizer;
+                if (written.includes('fading')) delete this.nativeAudioAcknowledgements.fading;
             };
             const failure = (): PlaybackRepairReport => {
                 const fields = { ...plan.fields };
@@ -1095,6 +1096,9 @@ export class Player {
             const fields = verifyPlaybackRepair(after, written, plan.fields);
             if (fields.loudnessNormalizer === 'confirmed' && typeof local.native.loudnessNormalizer === 'boolean') {
                 this.nativeAudioAcknowledgements.loudnessNormalizer = { value: local.native.loudnessNormalizer, current: context.current };
+            }
+            if (fields.fading === 'confirmed' && local.native.fading !== undefined) {
+                this.nativeAudioAcknowledgements.fading = { value: normalizeNodeLinkFading(local.native.fading), current: context.current };
             }
             const completed = Object.values(fields).every(value => value === 'not-requested' || value === 'matched' || value === 'confirmed');
             return { status: completed ? 'confirmed' : written.some(key => fields[key] === 'confirmed') ? 'partial' : 'indeterminate', fields, before, after };

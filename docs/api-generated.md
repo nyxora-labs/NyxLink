@@ -5058,7 +5058,7 @@ export type PlaybackReadbackStatus = 'match' | 'mismatch' | 'unknown' | 'not-app
 [Source declaration](../src/players/PlaybackRepair.ts)
 
 ```ts
-export type PlaybackRepairField = 'volume' | 'paused' | 'filters' | 'loudnessNormalizer';
+export type PlaybackRepairField = 'volume' | 'paused' | 'filters' | 'loudnessNormalizer' | 'fading';
 ```
 
 ## PlaybackRepairFieldStatus
@@ -5079,6 +5079,7 @@ export interface PlaybackRepairOptions {
     paused?: boolean;
     filters?: boolean;
     loudnessNormalizer?: boolean;
+    fading?: boolean;
 }
 ```
 
@@ -5092,6 +5093,7 @@ export type PlaybackRepairPatch = {
     paused?: boolean;
     filters?: IFilters;
     loudnessNormalizer?: boolean;
+    fading?: NodeLinkFadingOptions;
 };
 ```
 
