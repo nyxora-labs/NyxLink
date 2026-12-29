@@ -270,3 +270,5 @@ NyxLink now observes accepted, fresh WebSocket statistics and installed REST pro
 - Opt-in same-backend discretionary rebalance on confirmed overload: idle/paused players only; shared recovery slots, fresh destination headroom and source/player cooldown. Active playback migrations remain pending further validation.
 
 - Automatic rebalance outcome event, process-local aggregate counters, OpenTelemetry span/duration and private Prometheus/JSON diagnostics; failure versus cancellation classified independently of emergency failover.
+
+- Guarded active Lavalink-to-Lavalink rebalance is separately opt-in; requires fresh advancing playback evidence and conservative finite-track bounds. NodeLink active playback and cross-backend discretionary transfers remain pending native-state validation.

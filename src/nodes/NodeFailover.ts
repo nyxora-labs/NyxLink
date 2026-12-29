@@ -12,6 +12,7 @@ import { readNodeLoadTrend } from './NodeLoadTrend';
 import { NodeHealthMonitor } from './NodeHealthMonitor';
 import { NodeState } from '../typings/types';
 import { beginRebalance } from './RebalanceTelemetry';
+import { canRebalancePlaying } from './ActiveRebalance';
 import type { INodeRebalanceReport } from '../typings/Interfaces';
 
 export type FailoverOptions = { maxAttempts?: number; retryDelayMs?: number; retryJitter?: number; preserveOnFailure?: boolean };
@@ -46,11 +47,15 @@ function mayRebalance(source: Node, now: number): boolean {
         now >= (sourceCooldown.get(source) ?? 0);
 }
 
+function eligiblePlayback(player: Player, source: Node, now: number): boolean {
+    return !player.playing || player.paused || canRebalancePlaying(player, source, now);
+}
+
 function eligiblePlayer(player: Player, source: Node, now: number): boolean {
     return !player.destroyed && player.node === source &&
         player.manager.players.get(player.guildId) === player && !pending.has(player) &&
         player.pendingCommands === 0 && !player.isResuming &&
-        (!player.playing || player.paused) && now >= (playerCooldown.get(player) ?? 0);
+        eligiblePlayback(player, source, now) && now >= (playerCooldown.get(player) ?? 0);
 }
 
 function hasHeadroom(node: Node, options: NonNullable<Manager['options']['node']>, now: number): boolean {
@@ -79,8 +84,11 @@ export function considerAutoRebalance(source: Node): void {
     try {
         const { queue, admission } = coordinatorFor(manager);
         const now = Date.now();
-        const player = manager.players.filter(candidate => eligiblePlayer(candidate, source, now))
-            .find(candidate => rebalanceDestination(source, candidate, admission, now));
+        const eligible = manager.players.filter(candidate => eligiblePlayer(candidate, source, now));
+        // Prefer idle/paused players over every active player, even if registered later.
+        const player = eligible.find(candidate => (!candidate.playing || candidate.paused) &&
+            rebalanceDestination(source, candidate, admission, now)) ??
+            eligible.find(candidate => rebalanceDestination(source, candidate, admission, now));
         if (!player) return;
         const ticket = playbackGuard(player).ticket;
         const operation = queue.tryRun(async () => {
@@ -108,7 +116,7 @@ export function considerAutoRebalance(source: Node): void {
                     try {
                         // Instrumentation is host code too: it may synchronously change intent.
                         if (departed() || player.node !== source || pending.has(player) ||
-                            player.pendingCommands !== 0 || player.isResuming || player.playing && !player.paused ||
+                            player.pendingCommands !== 0 || player.isResuming || !eligiblePlayback(player, source, Date.now()) ||
                             manager.options.node?.autoRebalance !== true || !readNodeLoadTrend(source).rebalanceCandidate) {
                             outcome.status = 'cancelled'; outcome.reason = 'intent-cancelled';
                             return outcome.status;

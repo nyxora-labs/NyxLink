@@ -139,3 +139,113 @@ test('private diagnostic route exposes only aggregate rebalance counters and req
   assert.match(metrics,/# TYPE nyxlink_rebalance_in_flight gauge\nnyxlink_rebalance_in_flight 0/);
   assert.doesNotMatch(JSON.stringify(snapshot)+metrics,/private-transfer-error|test-node|123456789012345678|fixture-rebalance-metrics-private-token-32/);
 });
+
+
+function activeFixture(x){
+  const {createTrack}=require('./helpers/player.cjs');
+  const track=createTrack('active-rebalance-fixture');
+  track.backend='lavalink';
+  x.player.current=track;x.player.playing=true;x.player.paused=false;
+  return track;
+}
+
+async function position(t,x,pos,delta=5000,overrides={}){
+  t.mock.timers.tick(delta);
+  await x.node.message({data:JSON.stringify({op:'playerUpdate',guildId:x.player.guildId,state:{
+    connected:true,position:pos,time:Date.now(),ping:30,...overrides,
+  }})});
+}
+async function overloaded(_t,x){
+  await x.sample(x.node,.95);await x.settle();
+}
+
+test('active rebalance requires both opt-ins and two fresh advancing gateway updates',async t=>{
+  const x=setup(t);activeFixture(x);
+  x.manager.options.node.autoRebalancePlaying=true;
+  await x.cycle();await x.cycle();await x.cycle();
+  await position(t,x,10000);await position(t,x,15000);
+  await overloaded(t,x);assert.equal(x.moves(),0);
+  x.manager.options.node.autoRebalance=true;
+  await position(t,x,20000);
+  await overloaded(t,x);assert.equal(x.moves(),0);
+  await position(t,x,25000);
+  await overloaded(t,x);assert.equal(x.moves(),1);
+  assert.equal(x.player.node,x.target);
+});
+
+test('active rebalance rejects stale, duplicate, near-end, non-seekable and cross-session evidence',async t=>{
+  const x=setup(t),track=activeFixture(x);
+  x.manager.options.node.autoRebalance=true;x.manager.options.node.autoRebalancePlaying=true;
+  await x.cycle();await x.cycle();await x.cycle();
+  await position(t,x,10000);await position(t,x,10000);
+  await overloaded(t,x);assert.equal(x.moves(),0);
+  await position(t,x,15000);t.mock.timers.tick(15001);
+  await overloaded(t,x);assert.equal(x.moves(),0);
+  await position(t,x,155000);await position(t,x,160000);
+  await overloaded(t,x);assert.equal(x.moves(),0);
+  track.isStream=true;await position(t,x,20000);await position(t,x,25000);
+  await overloaded(t,x);assert.equal(x.moves(),0);
+  track.isStream=false;track.isSeekable=false;
+  await position(t,x,30000);await position(t,x,35000);
+  await overloaded(t,x);assert.equal(x.moves(),0);
+  track.isSeekable=true;
+  // A new source session invalidates both load and playback evidence.
+  x.node.sessionId='new-source';await x.cycle();await x.cycle();await x.cycle();
+  assert.equal(x.moves(),0);
+  await position(t,x,40000);await overloaded(t,x);assert.equal(x.moves(),0);
+  await position(t,x,45000);await overloaded(t,x);assert.equal(x.moves(),1);
+});
+
+test('active NodeLink remains excluded even with both opt-ins and fresh player updates',async t=>{
+  const x=setup(t);activeFixture(x).backend='nodelink';
+  for(const node of [x.node,x.target]){
+    node.backend=BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true});node.isNodeLink=true;
+  }
+  x.manager.options.node.autoRebalance=true;x.manager.options.node.autoRebalancePlaying=true;
+  await x.cycle(3.8,.1);await x.cycle(3.8,.1);await x.cycle(3.8,.1);
+  await position(t,x,10000);await position(t,x,15000);
+  await x.sample(x.node,3.8);await x.settle();
+  assert.equal(x.node.loadTrend.rebalanceCandidate,true);
+  assert.equal(x.target.loadTrend.state,'healthy');
+  assert.equal(x.moves(),0);
+});
+
+test('guarded active rebalance uses actual migration restoration and preserves acknowledged position, volume and filters',{timeout:5000},async t=>{
+  const {Player}=require('../dist');
+  const x=setup(t),track=activeFixture(x);
+  x.manager.options.node.autoRebalance=true;x.manager.options.node.autoRebalancePlaying=true;
+  x.player.transferNode=Player.prototype.transferNode.bind(x.player);
+  x.player.voice.connect=async()=>{};
+  x.player.volume=73;x.player.filters.volume=.8;
+  const requests=[];
+  x.target.rest.updatePlayer=async(guildId,payload)=>{requests.push(payload);return {guildId,...payload};};
+  x.target.rest.destroyPlayer=async()=>null;
+  let cleanups=0;x.node.rest.destroyPlayer=async()=>{cleanups++;};
+  await x.cycle();await x.cycle();await x.cycle();
+  await position(t,x,20000);await position(t,x,25000);
+  const completed=deferred();x.manager.once('playerNodeRebalance',(_player,report)=>completed.resolve(report));
+  await overloaded(t,x);
+  assert.equal((await completed.promise).status,'recovered');
+  assert.equal(x.player.node,x.target);
+  assert.equal(x.player.current,track);
+  assert.equal(x.player.current.position,25000);
+  assert.equal(x.player.playing,true);assert.equal(x.player.paused,false);
+  const restored=requests.find(request=>request.track?.encoded===track.encoded);
+  assert.equal(restored.position,25000);
+  assert.equal(restored.volume,73);assert.equal(restored.filters.volume,.8);
+  assert.equal(cleanups,1);assert.equal(x.manager.nodes.getRebalanceStats().recovered,1);
+});
+
+test('confirmed idle players are preferred to a registered active candidate',async t=>{
+  const {Player}=require('../dist');
+  const x=setup(t);activeFixture(x);
+  x.manager.options.node.autoRebalance=true;x.manager.options.node.autoRebalancePlaying=true;
+  await x.cycle();await x.cycle();await x.cycle();
+  await position(t,x,20000);await position(t,x,25000);
+  const idle=new Player(x.manager,x.node,{guildId:'323456789012345678',voiceChannelId:'423456789012345678'});
+  idle.stopHealthCheck();
+  x.manager.players.players.set(idle.guildId,idle);
+  let idleMoves=0;idle.transferNode=async to=>{idleMoves++;idle.node=to;return true;};
+  await overloaded(t,x);
+  assert.equal(idleMoves,1);assert.equal(x.moves(),0);
+});

@@ -6,6 +6,7 @@ import { preparePlayerUpdate, type PlayerUpdatePayload, type NodeLinkExtendedPla
 import { migratePlayer, migrationRestart, migrationAudioSelection, type RestartOptions } from "../players/PlayerMigration";
 import { PlayerCommandQueue } from "../players/PlayerCommandQueue";
 import { playbackGuard } from "../players/PlaybackGuard";
+import { clearActiveRebalanceProgress } from '../nodes/ActiveRebalance';
 import { playbackAttempt, type AudioSelection } from "../players/PlaybackAttempt";
 import { readStoredAudioSelection, serializeActiveTrack } from '../players/ActiveTrackSnapshot';
 import { NodeSelector, type NodeRequirements } from '../nodes/NodeSelector';
@@ -1049,6 +1050,7 @@ export class Player {
     }
 
     public async pause(): Promise<this> {
+        clearActiveRebalanceProgress(this);
         return this.commands.enqueue(() => this.pausePlayback());
     }
 
@@ -1073,6 +1075,7 @@ export class Player {
     }
 
     public async resume(options?: { timeout?: number }): Promise<this> {
+        clearActiveRebalanceProgress(this);
         const pending = this.commands.enqueue(() => this.resumePlayback());
         if (!options?.timeout) return pending;
         let timer: NodeJS.Timeout;
@@ -1285,6 +1288,7 @@ export class Player {
     }
 
     public async seek(position: number): Promise<this> {
+        clearActiveRebalanceProgress(this);
         const ticket = playbackGuard(this).ticket;
         const track = this.current;
         const afterPendingPlay = this.pendingPlayTicket === ticket;

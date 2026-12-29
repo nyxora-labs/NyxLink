@@ -25,6 +25,7 @@ import { FeatureUnavailableError } from '../errors/FeatureUnavailableError';
 import { RecommendationResolver } from "../autoplay/RecommendationResolver";
 import { AutoPlayManager } from "../autoplay/AutoPlayManager";
 import { playbackGuard } from "../players/PlaybackGuard";
+import { clearActiveRebalanceProgress, observeActiveRebalanceProgress } from '../nodes/ActiveRebalance';
 import { playbackAttempt } from "../players/PlaybackAttempt";
 import { recoverVoicePlayer } from '../players/VoiceRecovery';
 import { serializeActiveTrack } from '../players/ActiveTrackSnapshot';
@@ -1104,6 +1105,8 @@ export class Node {
           this.manager.emit('debug', `NyxLink > Node > Rejected invalid player state from ${this.identifier}.`);
           return;
         }
+        const observedTrack = player.current;
+        const observedTicket = playbackGuard(player).ticket;
         const lastState = player.get<{
           connected: boolean;
           position: number;
@@ -1194,6 +1197,9 @@ export class Node {
           time: currentState.time,
         });
 
+        if (currentPluginEvent()) {
+          observeActiveRebalanceProgress(player, this, observedTrack, observedTicket, currentState);
+        }
         // The public observation must not alter the validated connection state.
         this.manager.emit("playerUpdate", player, player.current ?? null, structuredClone(payload));
         const stillOwnsPlayer = () => currentPluginEvent() && !player.destroyed &&
@@ -1712,6 +1718,7 @@ export class Node {
 
   private handleSeek(player: any, payload: SeekEvent): void {
     if (typeof payload.position !== "number" || !Number.isFinite(payload.position) || payload.position < 0) return;
+    clearActiveRebalanceProgress(player);
     if (player.current) {
       player.current.position = payload.position;
       player.set("lastKnownPosition", null);
@@ -1727,6 +1734,7 @@ export class Node {
 
   private handlePause(player: any, payload: PauseEvent): void {
     if (typeof payload.paused !== "boolean") return;
+    clearActiveRebalanceProgress(player);
     player.paused = payload.paused;
     player.updateData("paused", player.paused);
     player.updateActivity();

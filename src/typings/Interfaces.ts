@@ -236,6 +236,8 @@ export interface INodeOptions {
     maxMemoryUsage?: number;
     autoMovePlayers?: boolean;
     autoRebalance?: boolean;
+    /** Additional opt-in for guarded active Lavalink-to-Lavalink transfers. */
+    autoRebalancePlaying?: boolean;
 }
 
 export interface ISearchOptions {

@@ -2211,6 +2211,7 @@ export interface INodeOptions {
     maxMemoryUsage?: number;
     autoMovePlayers?: boolean;
     autoRebalance?: boolean;
+    autoRebalancePlaying?: boolean;
 }
 ```
 

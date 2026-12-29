@@ -468,3 +468,6 @@ const rebalanceStats: import('../../dist').INodeRebalanceStats = manager.nodes.g
 manager.on('playerNodeRebalance', (_player, report: import('../../dist').INodeRebalanceReport) => { void report.durationMs; });
 const rebalanceOperation: import('../../dist').TelemetryOperation = 'nyxlink.rebalance';
 void rebalanceStats; void rebalanceOperation;
+
+const guardedRebalanceOptions: import('../../dist').INodeOptions = { autoRebalance: true, autoRebalancePlaying: true };
+void guardedRebalanceOptions;
