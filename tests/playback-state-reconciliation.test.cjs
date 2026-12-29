@@ -1,0 +1,73 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {NodeLinkAdapter,BackendDetector}=require('../dist');
+const {createPlayer,createTrack,deferred}=require('./helpers/player.cjs');
+const {playbackStateReconciliation}=require('../dist/src/players/PlaybackStateReconciliation');
+
+const lava={isNodeLink:false,backend:BackendDetector.detect({version:{semver:'4.3.0'}},{},new Set())};
+const nl={isNodeLink:true,backend:new NodeLinkAdapter('3.10.0',new Set(['nextTrack']))};
+const local=()=>({track:{encoded:'opaque-encoding',identifier:'track-id',sourceName:'youtube',position:20000,length:180000,isSeekable:true,isStream:false},
+ volume:65,paused:true,connected:true,channel:'223456789012345678',
+ filters:{equalizer:[{band:2,gain:0.1}],timescale:{speed:1.2},lowPass:{smoothing:20}},native:{},suspended:false});
+const raw=()=>({track:{encoded:'opaque-encoding',info:{identifier:'track-id',sourceName:'youtube',length:180000,isSeekable:true,isStream:false}},
+ volume:65,paused:true,state:{connected:true,position:20500},voice:{channelId:'223456789012345678',token:'secret-value'},
+ filters:{equalizer:[{band:2,gain:Math.fround(0.1)}],timescale:{speed:1.2,pitch:1,rate:1},lowPass:{smoothing:20},pluginFilters:{}}});
+
+test('Lavalink compares same-session track, paused position, voice and shared filter state without returning identifiers',()=>{
+ const report=playbackStateReconciliation(lava,local(),'read',raw());
+ assert.deepEqual(report.playback,{track:'match',volume:'match',paused:'match',position:'match',voiceConnection:'match',voiceChannel:'match'});
+ assert.equal(report.filters.status,'match');assert.equal(report.nativeAudio.result,'unsupported');
+ for(const secret of ['opaque-encoding','track-id','secret-value','223456789012345678']) assert.equal(JSON.stringify(report).includes(secret),false);
+ const changed=raw();changed.state.position=24000;changed.volume=80;changed.filters.lowPass.smoothing=30;
+ const difference=playbackStateReconciliation(lava,local(),'read',changed);
+ assert.equal(difference.playback.position,'mismatch');assert.equal(difference.playback.volume,'mismatch');assert.equal(difference.filters.controls.lowPass,'mismatch');
+ changed.track.encoded='different';assert.equal(playbackStateReconciliation(lava,local(),'read',changed).playback.position,'not-applicable');
+});
+
+test('NodeLink nested filters preserve uncertainty about animation, opaque plugins and scalar volume',()=>{
+ const state=local();state.filters.volume=0.5;
+ const wire=raw();wire.filters={filters:{equalizer:{bands:[{band:2,gain:0.1}],transition:{durationMs:1000}},timescale:{speed:1.2},
+ lowPass:{smoothing:20},volume:{},echo:{delay:10}}};
+ wire.crossfade={enabled:true,duration:5000,curve:'sinusoidal',mode:'preload',minBufferMs:250,bufferMs:0};
+ state.native.crossfade={enabled:true};
+ const report=playbackStateReconciliation(nl,state,'read',wire);
+ assert.equal(report.filters.controls.equalizer,'unknown');assert.equal(report.filters.controls.volume,'unknown');
+ assert.equal(report.filters.controls.timescale,'match');assert.equal(report.filters.controls.lowPass,'match');
+ assert.equal(report.filters.status,'unknown');assert.equal(report.filters.unverified,true);assert.equal(report.nativeAudio.controls.crossfade,'match');
+ wire.filters.filters.equalizer={_disabled:true};
+ assert.equal(playbackStateReconciliation(nl,state,'read',wire).filters.controls.equalizer,'unknown');
+});
+
+test('missing remote state is unknown; active position is not compared and absent fields are not fabricated',()=>{
+ const state=local();state.paused=false;const wire=raw();wire.paused=false;wire.state.position=100000;delete wire.voice.channelId;delete wire.filters;
+ const report=playbackStateReconciliation(lava,state,'read',wire);
+ assert.equal(report.playback.position,'not-applicable');assert.equal(report.playback.voiceChannel,'unknown');assert.equal(report.filters.status,'unknown');
+ delete wire.track;
+ const unknown=playbackStateReconciliation(lava,state,'read',wire);
+ assert.equal(unknown.playback.track,'unknown');assert.equal(unknown.playback.position,'unknown');
+});
+
+test('one explicit inspection reads common and native fields together and never writes',async t=>{
+ const {player,node,requests}=createPlayer(t);node.isNodeLink=true;node.backend=nl.backend;node.sessionId='inspection-session';
+ await player.setCrossfade({enabled:true});player.filters.setTimescale({speed:1.2});
+ const track=createTrack('inspect');player.current=track;player.paused=true;track.position=20000;player.connected=true;
+ let reads=0;
+ node.rest.getPlayer=async()=>{reads++;return {guildId:player.guildId,track:track.toJSON(),paused:true,volume:player.volume,state:{position:20500,connected:true},voice:{channelId:player.voiceChannelId},filters:{filters:{timescale:{speed:1.2}}},crossfade:{enabled:true,duration:5000,curve:'sinusoidal',mode:'preload',minBufferMs:250,bufferMs:0}};};
+ const count=requests.length,report=await player.inspectPlaybackState();
+ assert.equal(reads,1);assert.equal(requests.length,count);assert.equal(report.playback.track,'match');assert.equal(report.playback.position,'match');
+ assert.equal(report.filters.status,'match');assert.equal(report.nativeAudio.controls.crossfade,'match');
+ node.backend=new NodeLinkAdapter('3.11.0',new Set());
+ assert.equal((await player.inspectPlaybackState()).result,'unverified');assert.equal(reads,1);
+});
+
+test('direct filter changes cancel pending observations but normal active positional progress does not',async t=>{
+ const {player,node}=createPlayer(t);node.backend=lava.backend;node.sessionId='inspection-session';
+ const track=createTrack('progress');player.current=track;player.playing=true;track.position=1000;
+ const row=()=>({guildId:player.guildId,track:track.toJSON(),volume:player.volume,paused:false,state:{position:10000},filters:{}});
+ let entered=deferred(),release=deferred();node.rest.getPlayer=async()=>{entered.resolve();return release.promise;};
+ let pending=player.inspectPlaybackState();await entered.promise;track.position=4000;release.resolve(row());
+ assert.equal((await pending).playback.position,'not-applicable');
+ entered=deferred();release=deferred();pending=player.inspectPlaybackState();
+ const rejected=assert.rejects(pending,{code:'PLAYER_OPERATION_CANCELLED'});
+ await entered.promise;player.filters.setTimescale({speed:1.3});release.resolve(row());await rejected;
+});

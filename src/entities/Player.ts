@@ -9,6 +9,7 @@ import { preparePlayerUpdate, type PlayerUpdatePayload, type NodeLinkExtendedPla
 import { migratePlayer, migrationRestart, migrationAudioSelection, type RestartOptions } from "../players/PlayerMigration";
 import { PlayerCommandQueue, playerCommandRevision } from "../players/PlayerCommandQueue";
 import { nativeAudioReadbackContract, nativeAudioReconciliation, type NativeAudioReconciliation } from '../players/NativeAudioReconciliation';
+import { capturePlaybackReadback, playbackStateReconciliation, supportsPlaybackReadback, type PlaybackStateReconciliation } from '../players/PlaybackStateReconciliation';
 import { awaitWithAbort } from '../tracks/AbortableLookup';
 import { ProtocolResponseError, validatePlayerRead } from '../backends/ProtocolValidation';
 import { playbackGuard } from "../players/PlaybackGuard";
@@ -982,6 +983,40 @@ export class Player {
             this.pendingCommands === 0 && playerCommandRevision(this) === revision &&
             isDeepStrictEqual(preferences, this.getNativeAudioPreferences());
         const assertActive = () => { if (!active()) throw new PlayerOperationCancelledError('native audio readback'); };
+        assertActive();
+        const signal = AbortSignal.any([guard.signal, AbortSignal.timeout(2000)]);
+        try {
+            const raw = await awaitWithAbort(node.rest.getPlayer(this.guildId, { signal, timeoutMs: 2000 }), signal);
+            assertActive();
+            if (raw === null) return report('unavailable');
+            validatePlayerRead(raw, this.guildId);
+            return report('read', raw);
+        } catch (error) {
+            assertActive();
+            return report(error instanceof ProtocolResponseError ? 'invalid-response' : 'unavailable');
+        }
+    }
+
+    /** One bounded read for common playback, compatible shared filters and native observations. */
+    public async inspectPlaybackState(): Promise<PlaybackStateReconciliation> {
+        const context = this.captureAudioContext(), { node } = context;
+        const local = capturePlaybackReadback(this), track = this.current;
+        const report = (result: PlaybackStateReconciliation['result'], raw?: unknown) => playbackStateReconciliation(node, local, result, raw);
+        if (!supportsPlaybackReadback(node)) return report('unverified');
+        if (!node.connected || !node.sessionId || this.destroyed || this.manager.destroyed || node.destroyed) return report('unavailable');
+        if (this.pendingCommands !== 0) return report('busy');
+        const guard = playbackGuard(this), ticket = guard.ticket, revision = playerCommandRevision(this);
+        // Active-track positions can legitimately progress during a read; only compare
+        // stable paused positions. Every other local preference must remain unchanged.
+        const stable = () => {
+            const latest = capturePlaybackReadback(this);
+            if (!local.paused && latest.track && local.track) latest.track.position = local.track.position;
+            return isDeepStrictEqual(local, latest);
+        };
+        const active = () => context.current() && node.connected && guard.isCurrent(ticket) && this.current === track &&
+            this.manager.players.get(this.guildId) === this && this.manager.nodes.nodes.get(node.identifier) === node &&
+            this.pendingCommands === 0 && playerCommandRevision(this) === revision && stable();
+        const assertActive = () => { if (!active()) throw new PlayerOperationCancelledError('playback state readback'); };
         assertActive();
         const signal = AbortSignal.any([guard.signal, AbortSignal.timeout(2000)]);
         try {

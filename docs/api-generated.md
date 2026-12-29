@@ -5045,6 +5045,41 @@ export interface PerformanceSnapshot {
 }
 ```
 
+## PlaybackReadbackStatus
+
+[Source declaration](../src/players/PlaybackStateReconciliation.ts)
+
+```ts
+export type PlaybackReadbackStatus = 'match' | 'mismatch' | 'unknown' | 'not-applicable';
+```
+
+## PlaybackStateReconciliation
+
+[Source declaration](../src/players/PlaybackStateReconciliation.ts)
+
+```ts
+export interface PlaybackStateReconciliation {
+    backend: 'lavalink' | 'nodelink' | 'unknown';
+    version?: string;
+    result: 'read' | 'unverified' | 'unavailable' | 'invalid-response' | 'busy';
+    playback: {
+        track: PlaybackReadbackStatus;
+        volume: PlaybackReadbackStatus;
+        paused: PlaybackReadbackStatus;
+        position: PlaybackReadbackStatus;
+        voiceConnection: PlaybackReadbackStatus;
+        voiceChannel: PlaybackReadbackStatus;
+    };
+    filters: {
+        status: PlaybackReadbackStatus;
+        controls: Record<SharedFilterReadbackKey, PlaybackReadbackStatus>;
+        unverified: boolean;
+        suspended: boolean;
+    };
+    nativeAudio: NativeAudioReconciliation;
+}
+```
+
 ## Player
 
 [Source declaration](../src/entities/Player.ts)
@@ -5139,6 +5174,7 @@ export declare class Player {
     getNativeAudioPreferences(): Pick<IPlayerConfig, 'fading' | 'crossfade' | 'loudnessNormalizer' | 'ducking' | 'audioTrackId' | 'queuePreload'>;
     getNativeAudioApplicationStatus(feature: 'fading' | 'crossfade' | 'loudnessNormalizer' | 'ducking'): 'unconfigured' | 'suspended' | 'unconfirmed' | 'acknowledged';
     inspectNativeAudioState(): Promise<NativeAudioReconciliation>;
+    inspectPlaybackState(): Promise<PlaybackStateReconciliation>;
     requireQueuePreloadClear(): void;
     getAudioTelemetry(): Promise<NodeLinkPlayerTelemetry | undefined>;
     setCrossfade(options: CrossfadeOptions): Promise<this>;
@@ -5939,6 +5975,14 @@ export type SessionUpdateResponse = {
     resuming: boolean;
     timeout: number;
 };
+```
+
+## SharedFilterReadbackKey
+
+[Source declaration](../src/players/PlaybackStateReconciliation.ts)
+
+```ts
+export type SharedFilterReadbackKey = 'volume' | 'equalizer' | 'karaoke' | 'timescale' | 'tremolo' | 'vibrato' | 'rotation' | 'distortion' | 'channelMix' | 'lowPass';
 ```
 
 ## SnapshotConflictError
