@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { normalizeNodeLinkFading } from '../backends/NodeLinkFading';
+import { filterIntentRevision, filterRequestRevision, rememberFilterWrite } from '../players/FilterEventFence';
 import { requireIdleFilterRecovery, pendingIdleFilterRecovery, confirmIdleFilterRecovery } from '../players/IdleFilterRecovery';
 import { normalizeNativeAudioPreferences } from '../players/NativeAudioPreferences';
 import { canSendNativeAudio, projectAdvancedAudio } from '../players/AdvancedAudioRecovery';
@@ -373,8 +374,9 @@ export class Player {
         return { node, session, socket, backend, current };
     }
 
-    private async sendPlayerUpdate(payload: NodeLinkExtendedPlayerUpdate, noReplace?: boolean, reservedTrack?: Track, audioSelection?: AudioSelection): Promise<any> {
+    private async sendPlayerUpdate(payload: NodeLinkExtendedPlayerUpdate, noReplace?: boolean, reservedTrack?: Track, audioSelection?: AudioSelection, filterRevision?: number): Promise<any> {
         const context = this.captureAudioContext();
+        const requestedFilterRevision = filterRevision ?? filterIntentRevision(this.filters);
         const operation = payload.nextTrack !== undefined ? 'nextTrack' : 'player update';
         try {
             await this.manager.guildOwnership?.assertCurrent(this.guildId);
@@ -410,6 +412,7 @@ export class Player {
         if (preload) this.queuePreload = reservation;
         let acknowledged = false;
         try {
+            if (finalPayload.filters !== undefined) rememberFilterWrite(this, requestedFilterRevision, context.current);
             const response = await this.node.rest.updatePlayer(this.guildId, finalPayload, noReplace);
             if (!context.current()) throw new PlayerOperationCancelledError(operation);
             if (response == null) throw new Error("Backend did not acknowledge player update");
@@ -464,11 +467,12 @@ export class Player {
     public updatePlayer(payload: PlayerUpdatePayload, noReplace?: boolean): Promise<any>;
     public updatePlayer(payload: NodeLinkExtendedPlayerUpdate, noReplace?: boolean): Promise<any>;
     public async updatePlayer(payload: NodeLinkExtendedPlayerUpdate, noReplace?: boolean): Promise<any> {
+        const revision = payload.filters !== undefined ? filterRequestRevision(payload, this.filters) : undefined;
         return this.commands.enqueue(async () => {
             if (this.destroyed) throw new Error("Cannot update a destroyed player");
             const explicitCrossfade = payload.crossfade !== undefined;
             const explicitNative = (['fading', 'loudnessNormalizer', 'ducking'] as const).filter(feature => payload[feature] !== undefined);
-            const response = await this.sendPlayerUpdate(payload, noReplace);
+            const response = await this.sendPlayerUpdate(payload, noReplace, undefined, undefined, revision);
             const acknowledgement = this.crossfadeAcknowledgement;
             if (explicitCrossfade && acknowledgement?.current()) this.rememberCrossfade(acknowledgement.config);
             for (const feature of explicitNative) this.rememberNativeAudio(feature);

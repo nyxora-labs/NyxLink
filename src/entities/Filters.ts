@@ -2,6 +2,7 @@ import { animateFilterPayload, rejectStoredFilterTransitions } from "../backends
 import { normalizeLavaDSPX, supportsLavaDSPX, suspendLavaDSPX, type LavaDSPXKey, type LavaDSPXFilters } from '../backends/LavaDSPXContracts';
 import { FeatureUnavailableError } from '../errors/FeatureUnavailableError';
 import { canSendNativeAudio, suspendNativeFilters } from '../players/AdvancedAudioRecovery';
+import { markFilterIntent, tagFilterRequest } from '../players/FilterEventFence';
 import { pendingIdleFilterRecovery, confirmIdleFilterRecovery } from '../players/IdleFilterRecovery';
 import type { Node } from './Node';
 import { inspectCrossBackendFilters } from '../backends/FilterPortability';
@@ -144,6 +145,7 @@ export class Filters implements IFilters {
         validate(name, n => typeof n === "string" && n.length > 0, "Filter name must be a non-empty string.");
         const filter = typeof value === "string" ? this.parseString(value) : value;
         this.customDefinitions.set(name, structuredClone(filter));
+        if (this.activeFilters.has(name)) markFilterIntent(this);
         this.player.manager.emit("debug", `NyxLink > Filters >> Custom filter "${name}" defined.`);
         return this;
     }
@@ -176,6 +178,7 @@ export class Filters implements IFilters {
     }
 
     private _updateFilters(): void {
+        markFilterIntent(this);
         this.player.updateData('filters', this.toJSON());
     }
 
@@ -583,8 +586,10 @@ export class Filters implements IFilters {
 
         const idleRecovery = pendingIdleFilterRecovery(this.player);
         const session = node.sessionId, socket = node.socket, adapter = node.backend;
+        const request = { filters: payload };
+        tagFilterRequest(request, this);
         this.player.manager.emit("debug", "NyxLink > Filters > Applying filters");
-        const updatedPlayer = await this.player.updatePlayer({ filters: payload });
+        const updatedPlayer = await this.player.updatePlayer(request);
         if (updatedPlayer == null) throw new Error("Backend did not acknowledge filters");
         if (!this.player.destroyed) {
             if (this.player.node === node && !node.destroyed && node.sessionId === session && node.socket === socket && node.backend === adapter) {

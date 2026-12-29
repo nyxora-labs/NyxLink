@@ -104,3 +104,47 @@ test('duplicate lowpass aliases do not replace or clear local intent',async t=>{
  await node.message({data:JSON.stringify({op:'event',type:'FiltersChangedEvent',guildId:player.guildId,filters:{filters:{lowpass:{smoothing:20}}}})});
  assert.equal(player.filters.lowPass.smoothing,20);
 });
+
+test('raw filter observers cannot overwrite newer local setter or direct property edits',async t=>{
+ const {node,player,manager}=createPlayer(t);
+ node.backend=BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true});node.isNodeLink=true;
+ const data=JSON.stringify({op:'event',type:'FiltersChangedEvent',guildId:player.guildId,filters:{filters:{lowpass:{smoothing:20}}}});
+ let raw=0,updates=0;manager.on('filtersUpdate',()=>updates++);
+ let detach=manager.on('nodeRaw',()=>{raw++;player.filters.setLowPass({smoothing:30});});
+ await node.message({data});assert.equal(player.filters.lowPass.smoothing,30);assert.equal(updates,0);detach();
+ detach=manager.on('nodeRaw',()=>{raw++;player.filters.lowPass.smoothing=40;});
+ await node.message({data});assert.equal(player.filters.lowPass.smoothing,40);assert.equal(updates,0);detach();
+ await node.message({data});assert.equal(player.filters.lowPass.smoothing,20);assert.equal(updates,1);assert.equal(raw,2);
+});
+test('a filter echo during and after a superseded write cannot overwrite a newer setter intent',async t=>{
+ const {node,player,manager}=createPlayer(t);const {deferred}=require('./helpers/player.cjs');
+ node.backend=BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true});node.isNodeLink=true;
+ const gate=deferred(),entered=deferred();let delayed=true;
+ node.rest.updatePlayer=async(_guild,payload)=>{if(payload.filters&&delayed){delayed=false;entered.resolve();await gate.promise;}return payload;};
+ let raw=0;const dispose=manager.on('nodeRaw',()=>raw++);
+ const emit=value=>node.message({data:JSON.stringify({op:'event',type:'FiltersChangedEvent',guildId:player.guildId,filters:{filters:{lowpass:{smoothing:value}}}})});
+ player.filters.setLowPass({smoothing:10});const pending=player.filters.apply();
+ await entered.promise;player.filters.setLowPass({smoothing:30});
+ await emit(10);assert.equal(player.filters.lowPass.smoothing,30);
+ gate.resolve();await pending;await emit(10);assert.equal(player.filters.lowPass.smoothing,30);
+ await player.filters.apply();await emit(35);assert.equal(player.filters.lowPass.smoothing,35);assert.equal(raw,3);dispose();
+});
+test('a filter request queued before a newer edit is fenced even when sent after that edit',async t=>{
+ const {node,player}=createPlayer(t);const {deferred}=require('./helpers/player.cjs');
+ node.backend=BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true});node.isNodeLink=true;
+ const gate=deferred(),entered=deferred();
+ node.rest.updatePlayer=async(_guild,payload)=>{if(payload.position!==undefined){entered.resolve();await gate.promise;}return payload;};
+ const blocker=player.updatePlayer({position:0});await entered.promise;
+ player.filters.setLowPass({smoothing:10});const pending=player.filters.apply();
+ player.filters.setLowPass({smoothing:30});gate.resolve();await blocker;await pending;
+ await node.message({data:JSON.stringify({op:'event',type:'FiltersChangedEvent',guildId:player.guildId,filters:{filters:{lowpass:{smoothing:10}}}})});
+ assert.equal(player.filters.lowPass.smoothing,30);
+});
+test('idle recovery protects remembered filters until a current owned settings write',async t=>{
+ const {node,player}=createPlayer(t);player.voice.connect=async()=>{};
+ node.backend=BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true});node.isNodeLink=true;
+ player.filters.setLowPass({smoothing:30});assert.equal(await player.restart(),true);
+ const emit=value=>node.message({data:JSON.stringify({op:'event',type:'FiltersChangedEvent',guildId:player.guildId,filters:{filters:{lowpass:{smoothing:value}}}})});
+ await emit(10);assert.equal(player.filters.lowPass.smoothing,30);
+ await player.filters.apply();await emit(20);assert.equal(player.filters.lowPass.smoothing,20);
+});

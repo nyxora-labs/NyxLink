@@ -1,5 +1,6 @@
 import type { NodeLinkMediaLookup, NodeLinkMediaLookupResult } from '../backends/NodeLinkMediaLookup';
 import { isSessionId } from '../backends/SessionPath';
+import { captureFilterEventFence, filterEventAllowed } from '../players/FilterEventFence';
 import { projectFilterEvent } from '../backends/FilterEventProjection';
 import { requireMixId, requireMixVolume } from '../backends/NodeLinkMixContracts';
 import { validateTrackResponse, validateStatsResponse } from '../backends/ProtocolValidation';
@@ -968,6 +969,7 @@ export class Node {
     const eventGuard = eventPlayer ? playbackGuard(eventPlayer) : undefined;
     const eventTicket = eventGuard?.ticket;
     const eventTrack = eventPlayer?.current;
+    const filterFence = payload.type === 'FiltersChangedEvent' && eventPlayer ? captureFilterEventFence(eventPlayer) : undefined;
     // All raw observers receive detached messages, including ready, stats and
     // playerUpdate. Observers cannot rewrite core state or plugin contracts.
     this.manager.emit("nodeRaw", this, structuredClone(payload));
@@ -1240,6 +1242,7 @@ export class Node {
         );
         if (!currentPluginEvent() || player.destroyed || player.node !== this || this.manager.players.get(player.guildId) !== player ||
             fencedPlayerEvent && (player !== eventPlayer || player.current !== eventTrack || !eventGuard || eventTicket === undefined || !eventGuard.isCurrent(eventTicket))) return;
+        if (filterFence && !filterFence()) return;
         this.handleEvent(player, payload as LavalinkEventPayload);
         loggedByCase = true;
         break;
@@ -1734,7 +1737,8 @@ export class Node {
     }
   }
 
-  private handleFiltersChanged(player: any, payload: FiltersChangedEvent): void {
+  private handleFiltersChanged(player: Player, payload: FiltersChangedEvent): void {
+    if (!filterEventAllowed(player)) return;
     const filtersPayload = projectFilterEvent(payload.filters);
     if (!filtersPayload) return;
     if (Object.keys(filtersPayload).length) {
