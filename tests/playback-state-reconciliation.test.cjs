@@ -71,3 +71,30 @@ test('direct filter changes cancel pending observations but normal active positi
  const rejected=assert.rejects(pending,{code:'PLAYER_OPERATION_CANCELLED'});
  await entered.promise;player.filters.setTimescale({speed:1.3});release.resolve(row());await rejected;
 });
+
+test('incomplete or malformed track identity and negative position never report false drift',()=>{
+ for(const backend of [lava,nl]){
+  for(const invalid of [
+   {info:{identifier:'track-id',sourceName:'youtube'}},
+   {encoded:'opaque-encoding',info:{}},
+   {encoded:'',info:{identifier:'track-id',sourceName:'youtube'}},
+   {encoded:'opaque-encoding',info:{identifier:42,sourceName:'youtube'}},
+   {encoded:'opaque-encoding',info:{identifier:'track-id',sourceName:' '}}
+  ]){
+   const wire=raw();wire.track=invalid;
+   for(const state of [local(),{...local(),track:null}]){
+    const report=playbackStateReconciliation(backend,state,'read',wire);
+    assert.equal(report.playback.track,'unknown');
+    assert.equal(report.playback.position,'unknown');
+   }
+  }
+  const wire=raw();wire.state.position=-1;
+  assert.equal(playbackStateReconciliation(backend,local(),'read',wire).playback.position,'unknown');
+  const brokenLocal=local();brokenLocal.track.identifier='';
+  assert.equal(playbackStateReconciliation(backend,brokenLocal,'read',raw()).playback.track,'unknown');
+  assert.equal(playbackStateReconciliation(backend,{...local(),track:null},'read',raw()).playback.track,'mismatch');
+  wire.track=null;
+  assert.equal(playbackStateReconciliation(backend,local(),'read',wire).playback.track,'mismatch');
+  assert.equal(playbackStateReconciliation(backend,{...local(),track:null},'read',wire).playback.track,'match');
+ }
+});

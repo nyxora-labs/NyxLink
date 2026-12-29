@@ -127,7 +127,11 @@ function compareTrack(local: LocalState, raw: Record<string, unknown>): Playback
     if (!Object.hasOwn(raw, 'track') || raw.track === undefined) return 'unknown';
     if (raw.track === null) return local.track === null ? 'match' : 'mismatch';
     if (!record(raw.track) || !record(raw.track.info)) return 'unknown';
+    const identity = [raw.track.encoded, raw.track.info.identifier, raw.track.info.sourceName];
+    const validIdentity = (fields: unknown[]) => fields.every(field => typeof field === 'string' && field.trim().length > 0);
+    if (!validIdentity(identity)) return 'unknown';
     if (!local.track) return 'mismatch';
+    if (!validIdentity([local.track.encoded, local.track.identifier, local.track.sourceName])) return 'unknown';
     return raw.track.encoded === local.track.encoded && raw.track.info.identifier === local.track.identifier &&
         raw.track.info.sourceName === local.track.sourceName ? 'match' : 'mismatch';
 }
@@ -144,7 +148,7 @@ export function playbackStateReconciliation(node: Identity, local: LocalState,
         if (track === 'unknown') position = 'unknown';
         else if (track !== 'match' || !local.track || !local.paused || raw.paused !== true || !local.track.isSeekable || local.track.isStream || !number(local.track.length) || local.track.length < 0) position = 'not-applicable';
         else if (record(raw.track) && record(raw.track.info) && raw.track.info.isSeekable === true && raw.track.info.isStream === false && number(raw.track.info.length) && raw.track.info.length >= 0 &&
-            number(state.position) && number(local.track.position)) position = Math.abs(state.position - local.track.position) <= 1000 ? 'match' : 'mismatch';
+            number(state.position) && state.position >= 0 && number(local.track.position) && local.track.position >= 0) position = Math.abs(state.position - local.track.position) <= 1000 ? 'match' : 'mismatch';
     }
     return {
         backend: node.backend?.kind ?? 'unknown', ...(node.backend?.version !== undefined ? { version: node.backend.version } : {}),

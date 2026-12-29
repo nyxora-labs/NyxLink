@@ -40,7 +40,7 @@ test('typed lyrics are cancelled if a legacy observer changes session, player tr
  node.handleEvent(player,raw);assert.equal(native,0);dispose();
  node.handleEvent(player,raw);assert.equal(native,1);
  node.backend=BackendDetector.detect({version:{semver:'4.3.0'},plugins:[{name:'lavalyrics-plugin',version:'1.1.0'}]});
- const pluginEvent={...raw,line:{timestamp:100,duration:null,line:'fixture',plugin:{}}};
+ const pluginEvent={...raw,skipped:false,line:{timestamp:100,duration:null,line:'fixture',plugin:{}}};
  dispose=manager.on('lyricsLine',()=>{node.sessionId='lava-session';});
  node.handleEvent(player,pluginEvent);assert.equal(lava,0);dispose();
  node.handleEvent(player,pluginEvent);assert.equal(lava,1);
