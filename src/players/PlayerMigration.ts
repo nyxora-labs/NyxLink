@@ -28,7 +28,7 @@ export const migrationAudioSelection: unique symbol = Symbol('migrationAudioSele
 export type RestartOptions = { destroyOnFailure?: boolean; startQueued?: boolean; /** @internal */ suspendedFeatures?: string[]; [migrationRestart]?: boolean; [migrationAudioSelection]?: AudioSelection };
 
 /** Runs entirely within one player command, including rollback and cleanup. */
-export async function migratePlayer(player: Player, target: Node, ticket: number): Promise<boolean> {
+export async function migratePlayer(player: Player, target: Node, ticket: number, requireExactTrack = false): Promise<boolean> {
     const source = player.node;
     const suspendedFeatures: string[] = [];
     let manualPreloadDiscarded = false;
@@ -94,9 +94,11 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
         const mixes = mixOptions && source.isNodeLink ? await captureMixRecovery(player, source, mixOptions, active, guard.signal) : undefined;
         if (!active()) { report('cancelled', undefined, 'intent-cancelled'); return false; }
         const original = player.current;
+        const sourceUnchanged = () => !requireExactTrack || matchesIdentity(source, sourceIdentity);
+        if (!sourceUnchanged()) { report('cancelled', undefined, 'intent-cancelled'); return false; }
         observe('resolve-track', 'started');
-        const resolved = original ? await TrackResolver.resolve(original, target, source, guard.signal) : null;
-        if (!active() || player.current !== original) { observe('resolve-track', 'cancelled'); report('cancelled', undefined, 'intent-cancelled'); return false; }
+        const resolved = original ? await TrackResolver.resolve(original, target, source, guard.signal, requireExactTrack) : null;
+        if (!active() || !sourceUnchanged() || player.current !== original) { observe('resolve-track', 'cancelled'); report('cancelled', undefined, 'intent-cancelled'); return false; }
         observe('resolve-track', 'acknowledged');
         const snapshot = {
             position: original?.getInfo().position, playing: player.playing, paused: player.paused,

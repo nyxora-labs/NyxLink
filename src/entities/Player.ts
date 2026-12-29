@@ -1656,13 +1656,13 @@ export class Player {
         return active();
     }
 
-    public async transferNode(node: Node | string): Promise<boolean> {
+    public async transferNode(node: Node | string, requireExactTrack = false): Promise<boolean> {
         const targetNode = typeof node === "string" ? this.manager.nodes.nodes.get(node) : node;
         if (this.destroyed || !targetNode || targetNode.manager !== this.manager || !NodeSelector.matches(targetNode, this.nodeSelection) || targetNode.identifier === this.node.identifier) return false;
 
         this.node.cancelVoiceReconnect?.(this);
         const ticket = playbackGuard(this).invalidate();
-        return this.commands.enqueue(() => migratePlayer(this, targetNode, ticket));
+        return this.commands.enqueue(() => migratePlayer(this, targetNode, ticket, requireExactTrack === true));
     }
 
     public setVoiceChannelId(voiceChannelId: string): this {

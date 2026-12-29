@@ -274,3 +274,5 @@ NyxLink now observes accepted, fresh WebSocket statistics and installed REST pro
 - Guarded active Lavalink-to-Lavalink rebalance is separately opt-in; requires fresh advancing playback evidence and conservative finite-track bounds. NodeLink active playback and cross-backend discretionary transfers remain pending native-state validation.
 
 - Simple released NodeLink-to-NodeLink active rebalance has an independent opt-in and bounded read-only native-state preflight. Complex mixer/transition playback, unobservable external mutations and cross-backend discretionary migrations remain out of scope.
+
+- Opt-in exact current-track resolution for manual transfers across confirmed backends: one destination URI lookup, exact provider identity and finite seekable duration/position checks, no metadata fallback. This is a prerequisite for discretionary cross-backend rebalance; automatic cross-backend policy and native-state parity are still pending.

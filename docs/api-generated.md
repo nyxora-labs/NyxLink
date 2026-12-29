@@ -5135,7 +5135,7 @@ export declare class Player {
     shuffle(): this;
     destroy(reason?: string): Promise<void>;
     restart(options?: RestartOptions): Promise<boolean>;
-    transferNode(node: Node | string): Promise<boolean>;
+    transferNode(node: Node | string, requireExactTrack?: boolean): Promise<boolean>;
     setVoiceChannelId(voiceChannelId: string): this;
     setTextChannelId(textChannelId: string): this;
     replay(): Promise<boolean>;
@@ -6491,7 +6491,7 @@ export declare class TrackResolutionError extends Error {
 
 ```ts
 export declare class TrackResolver {
-    static resolve(track: Track, target: Node, source?: Node, signal?: AbortSignal): Promise<Track>;
+    static resolve(track: Track, target: Node, source?: Node, signal?: AbortSignal, requireExactTrack?: boolean): Promise<Track>;
 }
 ```
 

@@ -527,3 +527,86 @@ test('a stale REST seek failure after backend replacement is a cancellation, not
   assert.equal(await seeking,player);
   assert.equal(player.current.position,90000);
 });
+
+test('exact cross-backend transfer accepts identical provider identity with a new encoding', async t => {
+  const {manager,node:source,player}=createPlayer(t);
+  source.backend=BackendDetector.detect({version:{semver:'4.3.0'}});
+  const destination=target(manager);
+  const current=createTrack('exact'); current.backend='lavalink'; current.position=12000;
+  player.current=current; player.paused=true; player.playing=true;
+  player.voice.connect=async()=>{};
+  let deleted=0, loads=0;
+  source.rest.destroyPlayer=async()=>{deleted++;};
+  destination.rest.loadTracks=async uri=>{
+    assert.equal(uri,current.getInfo().uri); loads++;
+    return {loadType:'track',data:migrated(current)};
+  };
+  assert.equal(await player.transferNode(destination,true),true);
+  assert.equal(loads,1); assert.equal(deleted,1);
+  assert.equal(player.current.encoded,'destination-encoding');
+  assert.equal(player.current.position,12000); assert.equal(player.paused,true);
+});
+
+test('exact resolution rejects substituted recordings, streams, bad duration and internal placeholders', async t => {
+  const {TrackResolver}=require('../dist');
+  const {manager,node:source}=createPlayer(t);
+  source.backend=BackendDetector.detect({version:{semver:'4.3.0'}});
+  const destination=target(manager);
+  const current=createTrack('strict'); current.backend='lavalink'; current.position=12000;
+  for(const mutate of [
+    d=>{d.info.identifier='different';},
+    d=>{d.info.sourceName='spotify';},
+    d=>{d.info.length+=1001;},
+    d=>{d.info.isStream=true;},
+    d=>{d.info.isSeekable=false;},
+    d=>{d.pluginInfo={needsStream:true};},
+  ]){
+    const data=migrated(current); mutate(data);
+    destination.rest.loadTracks=async()=>({loadType:'track',data});
+    await assert.rejects(TrackResolver.resolve(current,destination,source,undefined,true),/not compatible/);
+  }
+});
+
+test('strict transfer refuses empty URI results without metadata fallback or source deletion', async t=>{
+  const {manager,node:source,player}=createPlayer(t);
+  source.backend=BackendDetector.detect({version:{semver:'4.3.0'}});
+  const destination=target(manager);
+  const current=createTrack('strict-empty'); current.backend='lavalink'; player.current=current;
+  manager.options.search={...manager.options.search,trackResolution:{sources:['youtube']}};
+  let loads=0,deletes=0;
+  destination.rest.loadTracks=async()=>{loads++;return {loadType:'empty',data:{}};};
+  source.rest.destroyPlayer=async()=>{deletes++;};
+  assert.equal(await player.transferNode(destination,true),false);
+  assert.equal(loads,1); assert.equal(deletes,0); assert.equal(player.node,source); assert.equal(player.current,current);
+});
+
+test('strict transfer cancels if the source reconnects during destination resolution',async t=>{
+  const {manager,node:source,player}=createPlayer(t);
+  source.backend=BackendDetector.detect({version:{semver:'4.3.0'}});
+  const destination=target(manager);
+  const current=createTrack('strict-session'); current.backend='lavalink'; player.current=current;
+  let deletes=0,updates=0;
+  source.rest.destroyPlayer=async()=>{deletes++;};
+  destination.rest.updatePlayer=async()=>{updates++;};
+  destination.rest.loadTracks=async()=>{
+    source.sessionId='replaced-source-session';
+    return {loadType:'track',data:migrated(current)};
+  };
+  assert.equal(await player.transferNode(destination,true),false);
+  assert.equal(deletes,0);assert.equal(updates,0);assert.equal(player.node,source);assert.equal(player.current,current);
+});
+
+test('strict resolution also supports NodeLink to Lavalink without sharing encodings',async t=>{
+  const {TrackResolver}=require('../dist');
+  const {manager,node:destination}=createPlayer(t);
+  destination.backend=BackendDetector.detect({version:{semver:'4.3.0'}});
+  const source=target(manager);
+  const current=createTrack('strict-reverse'); current.backend='nodelink';current.position=25000;
+  destination.rest.loadTracks=async uri=>{
+    assert.equal(uri,current.getInfo().uri);
+    return {loadType:'track',data:migrated(current)};
+  };
+  const result=await TrackResolver.resolve(current,destination,source,undefined,true);
+  assert.equal(result.backend,'lavalink');assert.equal(result.encoded,'destination-encoding');
+  assert.equal(result.position,25000);
+});
