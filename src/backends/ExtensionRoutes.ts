@@ -1,7 +1,7 @@
 import type { BackendKind } from './BackendAdapter';
 import { FeatureUnavailableError } from '../errors/FeatureUnavailableError';
 
-type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE' | 'HEAD';
 type RouteDefinition = Readonly<{ feature: string; method: Method; path: string; transport: 'json' | 'stream' }>;
 const player = '/v4/sessions/:sessionId/players/:guildId';
 const groups = '/v4/sessions/:sessionId/groups';
@@ -41,6 +41,7 @@ const definitions = {
     encodedtracks: { feature: 'encodedtracks', method: 'POST', path: '/v4/encodedtracks', transport: 'json' },
     trackstream: { feature: 'trackstream', method: 'GET', path: '/v4/trackstream', transport: 'json' },
     loadstream: { feature: 'loadstream', method: 'POST', path: '/v4/loadstream', transport: 'stream' },
+    'loadstream:head': { feature: 'loadstream:head', method: 'HEAD', path: '/v4/loadstream', transport: 'stream' },
     'lyrics:subscribe': { feature: 'lyrics:subscribe', method: 'POST', path: player + '/lyrics/subscribe', transport: 'json' },
     'lyrics:unsubscribe': { feature: 'lyrics:unsubscribe', method: 'DELETE', path: player + '/lyrics/subscribe', transport: 'json' },
 } as const satisfies Record<string, RouteDefinition>;

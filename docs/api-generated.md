@@ -3745,6 +3745,38 @@ export type NodeLinkConnectionSnapshot = {
 };
 ```
 
+## NodeLinkDecodedStreamInfo
+
+[Source declaration](../src/backends/NodeLinkDecodedStream.ts)
+
+```ts
+export interface NodeLinkDecodedStreamInfo {
+    format: 'raw' | 'wav';
+    statusCode: 200 | 206;
+    acceptRanges: 'bytes' | 'none';
+    contentLength?: number;
+    contentRange?: {
+        start: number;
+        end: number;
+        total: number;
+    };
+}
+```
+
+## NodeLinkDecodedStreamOptions
+
+[Source declaration](../src/backends/NodeLinkDecodedStream.ts)
+
+```ts
+export interface NodeLinkDecodedStreamOptions {
+    format?: 'raw' | 'pcm' | 'wav';
+    position?: number;
+    range?: string;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+}
+```
+
 ## NodeLinkDiscoveryOptions
 
 [Source declaration](../src/backends/NodeLinkSearchContracts.ts)
@@ -5930,6 +5962,7 @@ export declare class Rest {
     getHlsPlaylist(sessionId: string, options?: NodeLinkHlsReadOptions): Promise<NodeLinkHlsManifest>;
     getHlsInitSegment(sessionId: string, options?: NodeLinkHlsReadOptions): Promise<Buffer>;
     getHlsSegment(sessionId: string, index: number, options?: NodeLinkHlsReadOptions): Promise<Buffer>;
+    getNodeLinkDecodedStreamInfo(encodedTrack: string, options?: NodeLinkDecodedStreamOptions): Promise<NodeLinkDecodedStreamInfo>;
     getStreamFormats(encodedTrack: string, options?: {
         itag?: number;
         signal?: AbortSignal;

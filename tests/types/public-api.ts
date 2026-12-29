@@ -486,3 +486,8 @@ void [playbackRepair,repairField,repairPatch];
 void player.repairPlaybackState({position:true});
 // @ts-expect-error Crossfade can invalidate native preload state and is deliberately not repairable.
 void player.repairPlaybackState({crossfade:true});
+
+const decodedHead: Promise<import('../../dist').NodeLinkDecodedStreamInfo> = node.rest.getNodeLinkDecodedStreamInfo('fixture',{format:'wav',range:'bytes=0-43'});
+void decodedHead;
+// @ts-expect-error HEAD intentionally excludes provider passthrough
+void node.rest.getNodeLinkDecodedStreamInfo('fixture',{format:'passthrough'});

@@ -187,3 +187,22 @@ NyxLink now observes accepted, fresh WebSocket statistics and installed REST pro
 - NyxLink active Lavalink maintenance policy uses admitted gateway position updates, exact playback identity and conservative eligibility; no new backend routes. NodeLink remains idle/paused only for automatic maintenance pending native transition/mixer validation.
 
 - NodeLink-native active maintenance uses the released player and mix-list reads with cancellation and a two-second deadline, verifies simple audio state, and remembers explicit ducking intent. No new backend endpoints claimed.
+
+## 2026-12-29 — exact released route inventory refresh
+
+Official latest release metadata still identifies Lavalink 4.3.0 and NodeLink 3.10.0. The current NyxLink branch manifest is 5.4.0-dev.1. Reviewed the 32 route modules (excluding the router index) under the [immutable NodeLink release](https://github.com/PerformanC/NodeLink/tree/c7769333e72a57d287de7fe7c3e7a9b98cd7ab10/src/api) and the five Lavalink REST handler families under its [immutable release](https://github.com/lavalink-devs/Lavalink/tree/cb2b3b4ad3a302f2c0f511d5ec04788657e2d133/LavalinkServer/src/main/java/lavalink/server). This is a route inventory, not a complete provider, event or behavioral audit.
+
+| Module family | SDK disposition |
+| --- | --- |
+| version, info, stats, loadTracks, decodeTrack, decodeTracks, sessions, players, routeplanner | Common and released typed REST contracts |
+| encodeTrack, encodedTracks, trackstream | Native typed encoding and metadata |
+| loadStream | POST audio/formats, new explicit decoded HEAD metadata; GET alias and OPTIONS not separately exposed |
+| hls | Playlist/session/init/segment; aliases equivalent; HEAD metadata remains separate work |
+| loadLyrics, loadChapters, meaning, player lyrics subscribe | Native typed discovery/subscription |
+| groups, mix collection/item, sponsorblock | Typed native player/session operations |
+| connection, metrics, workers, source health | Typed diagnostics and explicit administrative worker termination |
+| youtube config/oauth | Typed explicit administrative operations; OAuth POST rather than token in query |
+| profiler | Typed status and explicit bounded command subset |
+| profiler.file, profiler.socket, profiler.ui | Intentionally excluded; server-owned administrative surface |
+
+The newly added HEAD route is verified by a specific transport test; the historical November route baseline is preserved unmodified. No new provider or audible acceptance is inferred.

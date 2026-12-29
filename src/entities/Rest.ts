@@ -1,3 +1,4 @@
+import { decodedStreamQuery, readDecodedStreamInfo, type NodeLinkDecodedStreamOptions, type NodeLinkDecodedStreamInfo } from '../backends/NodeLinkDecodedStream';
 import { readBackendPlayerSnapshot, type BackendPlayerSnapshot } from '../backends/BackendPlayerSnapshot';
 import { readRoutePlannerSnapshot, routePlannerAddress, type RoutePlannerSnapshot } from '../backends/RoutePlannerContracts';
 import { readNodeLinkOAuthTokens, type NodeLinkOAuthTokens, nodeLinkMediaQuery, readNodeLinkMeaningResult, readNodeLinkChapters, type NodeLinkMeaningResult, readNodeLinkConnectionSnapshot, nodeLinkEncodeInput, readNodeLinkEncodedTrack, readNodeLinkEncodedTracks, type NodeLinkConnectionSnapshot, type NodeLinkTrackEncodeInput, nodeLinkMetricsHeader, type NodeLinkMetricsOptions, backendRestTimeout, readBackendInfoSnapshot, nodeLinkTrackStreamParameters, readNodeLinkTrackStreamInfo, type BackendInfoSnapshot, type BackendInfoOptions, type NodeLinkTrackStreamOptions, type NodeLinkTrackStreamInfo } from '../backends/BackendRestContracts';
@@ -1765,6 +1766,38 @@ export class Rest {
     public getHlsSegment(sessionId: string, index: number, options: NodeLinkHlsReadOptions = {}): Promise<Buffer> {
         if (index === undefined) throw new TypeError('HLS segment index is required');
         return this.hlsBytes('hls:segment', hlsReadQuery(sessionId, index), options);
+    }
+
+    /** Metadata-only HEAD for the pinned released decoded representation; never opens a client audio stream. */
+    public async getNodeLinkDecodedStreamInfo(encodedTrack: string, options: NodeLinkDecodedStreamOptions = {}): Promise<NodeLinkDecodedStreamInfo> {
+        const { query, format, timeout } = decodedStreamQuery(encodedTrack, options);
+        const range = options.range;
+        const node = this.node, backend = node.backend;
+        if (!node.isNodeLink || backend?.kind !== 'nodelink' || backend.version !== '3.10.0') throw new FeatureUnavailableError('loadstream:head', backend?.kind ?? 'unknown');
+        const route = this.extensionRoute('loadstream:head', { query });
+        node.assertFeature(route.feature);
+        const current = this.circuitContext();
+        const signal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
+        signal.throwIfAborted();
+        if (!current()) throw new Error('NodeLink decoded stream context changed');
+        try {
+            const response = await this.streamRequest(this.url + route.path, {
+                method: route.method, headers: { ...this.authHeaders, 'Accept-Encoding': 'identity', ...(range ? { Range: range } : {}) }, signal
+            }, timeout);
+            try {
+                signal.throwIfAborted();
+                if (!current()) throw new Error('NodeLink decoded stream context changed');
+                const result = readDecodedStreamInfo(response.headers, response.statusCode, format, range);
+                backend.recordFeature(route.feature, 'available');
+                return result;
+            } finally { response.stream.destroy(); }
+        } catch (error) {
+            signal.throwIfAborted();
+            if (!current()) throw new Error('NodeLink decoded stream context changed');
+            if (error instanceof HttpError) throw new HttpError(error.statusCode);
+            if (error instanceof ProtocolResponseError) throw error;
+            throw new Error('NodeLink decoded stream probe failed');
+        }
     }
 
     public async getStreamFormats(encodedTrack: string, options: { itag?: number; signal?: AbortSignal; timeoutMs?: number } = {}): Promise<NodeLinkStreamFormats> {
