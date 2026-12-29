@@ -3957,6 +3957,22 @@ export interface NodeLinkFilterTransition {
 }
 ```
 
+## NodeLinkFilterTransitionObservation
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export type NodeLinkFilterTransitionObservation = {
+    state: 'stored';
+    transition: NodeLinkFilterTransition;
+} | {
+    state: 'removal-marker';
+    transition?: NodeLinkFilterTransition;
+} | {
+    state: 'none' | 'unknown' | 'not-applicable';
+};
+```
+
 ## NodeLinkFilterTransitions
 
 [Source declaration](../src/typings/Interfaces.ts)
@@ -5224,6 +5240,7 @@ export interface PlaybackStateReconciliation {
         status: PlaybackReadbackStatus;
         controls: Record<SharedFilterReadbackKey, PlaybackReadbackStatus>;
         nativeControls: Record<'echo' | 'chorus' | 'compressor' | 'highpass' | 'phaser' | 'spatial' | 'reverb' | 'flanger' | 'phonograph' | 'tesseract', PlaybackReadbackStatus>;
+        transitions: Record<NodeLinkAnimatedFilter, NodeLinkFilterTransitionObservation>;
         unverified: boolean;
         suspended: boolean;
     };

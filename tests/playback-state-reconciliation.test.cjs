@@ -155,3 +155,41 @@ test('unavailable native filter capability does not become positive readback evi
  wire.filters.filters.echo={delay:10};
  assert.equal(playbackStateReconciliation(node,state,'read',wire).filters.nativeControls.echo,'unknown');
 });
+
+test('released NodeLink exposes transition metadata for all nineteen processors without inferring animation progress',()=>{
+ const state=local(),wire=raw();
+ wire.filters={filters:{
+  equalizer:{bands:[{band:2,gain:0.1}],transition:{durationMs:500,curve:'sinusoidal'}},
+  lowpass:{smoothing:20,transition:{durationMs:0}},
+  echo:{delay:10,transition:{durationMs:100,curve:'linear'}},
+  reverb:{_disabled:true,transition:{durationMs:400,curve:'exponential'}},
+  flanger:{_disabled:true},tremolo:{frequency:2,depth:0.5},
+  phaser:{transition:{durationMs:-1}},spatial:{transition:{durationMs:100,curve:'bad'}},
+  tesseract:{transition:{durationMs:10,progress:0.5}},phonograph:{_disabled:'true'}
+ }};
+ const report=()=>playbackStateReconciliation(nl,state,'read',wire).filters;
+ const r=report(),observed=r.transitions;
+ assert.equal(Object.keys(observed).length,19);
+ assert.deepEqual(observed.equalizer,{state:'stored',transition:{durationMs:500,curve:'sinusoidal'}});
+ assert.deepEqual(observed.lowPass,{state:'stored',transition:{durationMs:0}});
+ assert.deepEqual(observed.reverb,{state:'removal-marker',transition:{durationMs:400,curve:'exponential'}});
+ assert.deepEqual(observed.flanger,{state:'removal-marker'});
+ assert.deepEqual(observed.tremolo,{state:'none'});assert.deepEqual(observed.chorus,{state:'none'});
+ for(const key of ['phaser','spatial','tesseract','phonograph'])assert.deepEqual(observed[key],{state:'unknown'});
+ assert.equal(r.controls.equalizer,'unknown');assert.equal(r.nativeControls.echo,'unknown');assert.equal(r.unverified,true);
+ observed.echo.transition.durationMs=123;
+ assert.equal(wire.filters.filters.echo.transition.durationMs,100);
+ wire.filters.filters.lowPass={smoothing:20};assert.deepEqual(report().transitions.lowPass,{state:'unknown'});
+ delete wire.filters.filters.lowPass;
+ wire.filters.filters.echo=null;assert.deepEqual(report().transitions.echo,{state:'unknown'});
+ assert.ok(Object.values(playbackStateReconciliation(lava,state,'read',raw()).filters.transitions).every(v=>v.state==='not-applicable'));
+ assert.ok(Object.values(playbackStateReconciliation(nl,state,'unavailable').filters.transitions).every(v=>v.state==='unknown'));
+ const unsupported={isNodeLink:true,backend:new NodeLinkAdapter('3.11.0',new Set())};
+ assert.ok(Object.values(playbackStateReconciliation(unsupported,state,'read',wire).filters.transitions).every(v=>v.state==='unknown'));
+});
+test('explicitly unavailable transition capability does not report stored metadata as evidence',()=>{
+ const backend=new NodeLinkAdapter('3.10.0',new Set());backend.recordFeature('filter:transition','unavailable');
+ const state=local(),wire=raw();wire.filters={filters:{echo:{transition:{durationMs:300}}}};
+ const map=playbackStateReconciliation({isNodeLink:true,backend},state,'read',wire).filters.transitions;
+ assert.deepEqual(map.echo,{state:'unknown'});assert.deepEqual(map.chorus,{state:'not-applicable'});
+});

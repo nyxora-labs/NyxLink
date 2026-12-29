@@ -430,6 +430,15 @@ void [filterUpdate,transitionOptions,ordinaryFilterUpdate];
 // @ts-expect-error Native animation supports only the three documented curves.
 const invalidTransition: import('../../dist').NodeLinkFilterTransition = {durationMs:100,curve:'bounce'};
 void invalidTransition;
+void player.inspectPlaybackState().then(report => {
+    const observation: import('../../dist').NodeLinkFilterTransitionObservation = report.filters.transitions.echo;
+    if (observation.state === 'stored') {
+        const duration: number = observation.transition.durationMs;
+        void duration;
+    }
+    // @ts-expect-error Stored transition metadata does not expose animation progress.
+    void observation.progress;
+});
 
 const nativeFading: import('../../dist').NodeLinkFadingOptions = {
     enabled:true, trackStart:{type:'tape',duration:500,curve:'sinusoidal'},

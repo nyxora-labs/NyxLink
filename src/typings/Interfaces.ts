@@ -686,6 +686,16 @@ export interface NodeLinkFilterTransition {
     curve?: 'linear' | 'exponential' | 'sinusoidal';
 }
 
+export type NodeLinkFilterTransitionObservation = {
+    state: 'stored';
+    transition: NodeLinkFilterTransition;
+} | {
+    state: 'removal-marker';
+    transition?: NodeLinkFilterTransition;
+} | {
+    state: 'none' | 'unknown' | 'not-applicable';
+};
+
 export type NodeLinkFilterTransitions = Partial<Record<NodeLinkAnimatedFilter, NodeLinkFilterTransition>>;
 
 export type NodeLinkFilterPayload = Omit<IFilters, NodeLinkAnimatedFilter> & {

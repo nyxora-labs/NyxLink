@@ -110,7 +110,7 @@ let seekMetadataProbe = { status: 'not-run' };
           });
           try{
             const [,native]=await Promise.all([
-              node.rest.updatePlayer(guild,{filters:{equalizer:[{band:1,gain:0.2}],timescale:{speed:1.1},lowpass:{smoothing:20},echo:{delay:50,mix:0.2}}}),
+              node.rest.updatePlayer(guild,{filters:{equalizer:[{band:1,gain:0.2}],timescale:{speed:1.1},lowpass:{smoothing:20},echo:{delay:50,mix:0.2,transition:{durationMs:500,curve:'linear'}}}}),
               observed,
             ]);
             const projected=projectFilterEvent(native);
@@ -125,8 +125,9 @@ let seekMetadataProbe = { status: 'not-run' };
             const readback=playbackStateReconciliation(node,local,'read',remote);
             assert.equal(readback.filters.controls.lowPass,Object.hasOwn(remote.filters.filters.lowpass,'transition')?'unknown':'match');
             assert.equal(remote.filters.filters.echo.delay,50);
-            assert.equal(readback.filters.nativeControls.echo,Object.hasOwn(remote.filters.filters.echo,'transition')?'unknown':'match');
-            checks.push('official 3.10 native gateway filter event and lowpass/echo GET configuration projected (not audible DSP evidence)');
+            assert.equal(readback.filters.nativeControls.echo,'unknown');
+            assert.deepEqual(readback.filters.transitions.echo,{state:'stored',transition:{durationMs:500,curve:'linear'}});
+            checks.push('official 3.10 native gateway filter event and lowpass/echo GET configuration and stored animation metadata projected (not audible DSP evidence)');
           }finally{clearTimeout(timer);detach?.();}
         }
         const loaded = await node.rest.loadTracks(lab.mediaUrl);

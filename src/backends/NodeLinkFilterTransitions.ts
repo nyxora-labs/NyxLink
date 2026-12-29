@@ -1,4 +1,4 @@
-import type { IFilters, NodeLinkAnimatedFilter, NodeLinkFilterPayload, NodeLinkFilterTransition, NodeLinkFilterTransitions } from '../typings/Interfaces';
+import type { IFilters, NodeLinkAnimatedFilter, NodeLinkFilterPayload, NodeLinkFilterTransition, NodeLinkFilterTransitionObservation, NodeLinkFilterTransitions } from '../typings/Interfaces';
 import { FeatureUnavailableError } from '../errors/FeatureUnavailableError';
 
 const filterKeys = ['equalizer', 'karaoke', 'timescale', 'tremolo', 'vibrato', 'rotation', 'distortion', 'channelMix', 'lowPass', 'echo', 'chorus', 'compressor', 'highpass', 'phaser', 'spatial', 'reverb', 'flanger', 'phonograph', 'tesseract'] as const satisfies readonly NodeLinkAnimatedFilter[];
@@ -70,4 +70,30 @@ export function rejectStoredFilterTransitions(payload: IFilters): void {
         const value = payload[key];
         if (record(value) && Object.hasOwn(value, 'transition')) throw new TypeError('Use Filters.apply({ transitions }) for animation');
     }
+}
+
+/** Observe the serialized request metadata only. NodeLink may retain transition
+ * settings after animation ends; a removal marker does not prove audible DSP state. */
+export function readStoredFilterTransitions(map: Record<string, unknown> | undefined,
+    backend: 'nodelink' | 'lavalink' | 'unknown', unavailable?: (feature: string) => boolean):
+    Record<NodeLinkAnimatedFilter, NodeLinkFilterTransitionObservation> {
+    const observe = (key: NodeLinkAnimatedFilter): NodeLinkFilterTransitionObservation => {
+        if (backend === 'lavalink') return { state: 'not-applicable' };
+        if (backend !== 'nodelink' || map === undefined) return { state: 'unknown' };
+        if (Object.keys(map).some(name => name !== key && name.toLowerCase() === key.toLowerCase())) return { state: 'unknown' };
+        const entry = map[key];
+        if (unavailable?.('filter:transition') || unavailable?.('filter:' + key.toLowerCase())) {
+            return { state: entry === undefined ? 'not-applicable' : 'unknown' };
+        }
+        if (!Object.hasOwn(map, key)) return { state: 'none' };
+        if (!record(entry) || (Object.hasOwn(entry, '_disabled') && typeof entry._disabled !== 'boolean')) return { state: 'unknown' };
+        if (Object.hasOwn(entry, 'transition')) {
+            try {
+                const transition = normalizeTransition(entry.transition);
+                return entry._disabled === true ? { state: 'removal-marker', transition } : { state: 'stored', transition };
+            } catch { return { state: 'unknown' }; }
+        }
+        return { state: entry._disabled === true ? 'removal-marker' : 'none' };
+    };
+    return Object.fromEntries(filterKeys.map(key => [key, observe(key)])) as Record<NodeLinkAnimatedFilter, NodeLinkFilterTransitionObservation>;
 }

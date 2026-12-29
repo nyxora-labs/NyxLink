@@ -1,6 +1,7 @@
 import type { Node } from '../entities/Node';
 import type { Player } from '../entities/Player';
-import type { IFilters } from '../typings/Interfaces';
+import type { IFilters, NodeLinkAnimatedFilter, NodeLinkFilterTransitionObservation } from '../typings/Interfaces';
+import { readStoredFilterTransitions } from '../backends/NodeLinkFilterTransitions';
 import { nativeFilterSettingFields } from '../backends/FilterEventProjection';
 import { readPortableFilterState, samePortableFilters } from '../backends/FilterPortability';
 import { nativeAudioReconciliation, type NativeAudioReconciliation } from './NativeAudioReconciliation';
@@ -24,6 +25,7 @@ export interface PlaybackStateReconciliation {
         status: PlaybackReadbackStatus;
         controls: Record<SharedFilterReadbackKey, PlaybackReadbackStatus>;
         nativeControls: Record<'echo' | 'chorus' | 'compressor' | 'highpass' | 'phaser' | 'spatial' | 'reverb' | 'flanger' | 'phonograph' | 'tesseract', PlaybackReadbackStatus>;
+        transitions: Record<NodeLinkAnimatedFilter, NodeLinkFilterTransitionObservation>;
         unverified: boolean;
         suspended: boolean;
     };
@@ -166,8 +168,11 @@ function compareFilters(local: LocalState, raw: unknown, node: Identity, read: b
     const unverified = !known || remote.opaque || !!local.filters && opaqueFilters(local.filters as Record<string, unknown>) ||
         !!remote.map && opaqueFilters(remote.map);
     const states = Object.values(controls);
+    const transitionBackend = node.backend?.kind === 'lavalink' && !node.isNodeLink ? 'lavalink' :
+        read && node.isNodeLink && supportsPlaybackReadback(node) ? 'nodelink' : 'unknown';
+    const transitions = readStoredFilterTransitions(remote.map, transitionBackend, feature => node.backend?.featureStatus(feature) === 'unavailable');
     return { status: states.includes('mismatch') ? 'mismatch' : unverified || states.includes('unknown') ? 'unknown' : 'match',
-        controls, nativeControls: compareNativeFilters(local, remote.map, node, read), unverified, suspended: local.suspended };
+        controls, nativeControls: compareNativeFilters(local, remote.map, node, read), transitions, unverified, suspended: local.suspended };
 }
 
 function compareTrack(local: LocalState, raw: Record<string, unknown>): PlaybackReadbackStatus {
