@@ -12,6 +12,8 @@ export class TrackResolutionError extends Error {
 }
 
 export class TrackResolver {
+    public static resolve(track: Track, target: Node, source?: Node, signal?: AbortSignal): Promise<Track>;
+    public static resolve(track: Track, target: Node, source: Node | undefined, signal: AbortSignal | undefined, requireExactTrack: boolean): Promise<Track>;
     public static async resolve(track: Track, target: Node, source?: Node, signal?: AbortSignal, requireExactTrack = false): Promise<Track> {
         return observeOperation(target.manager, 'nyxlink.resolve', async () => {
         signal?.throwIfAborted();

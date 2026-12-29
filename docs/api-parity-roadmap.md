@@ -276,3 +276,5 @@ NyxLink now observes accepted, fresh WebSocket statistics and installed REST pro
 - Simple released NodeLink-to-NodeLink active rebalance has an independent opt-in and bounded read-only native-state preflight. Complex mixer/transition playback, unobservable external mutations and cross-backend discretionary migrations remain out of scope.
 
 - Opt-in exact current-track resolution for manual transfers across confirmed backends: one destination URI lookup, exact provider identity and finite seekable duration/position checks, no metadata fallback. This is a prerequisite for discretionary cross-backend rebalance; automatic cross-backend policy and native-state parity are still pending.
+
+- Independently opt-in, idle/paused cross-backend discretionary maintenance for the verified 4.3.0/3.10.0 pair, with empty queue/history, portable local controls, bounded source-state reads and exact current-track resolution. Same-backend destinations remain preferred; command/session/voice changes abort before ownership mutation. Active cross-backend and complex audio/queue portability are not enabled.

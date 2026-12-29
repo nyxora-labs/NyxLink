@@ -240,6 +240,8 @@ export interface INodeOptions {
     autoRebalancePlaying?: boolean;
     /** Separate opt-in: simple released NodeLink 3.10.0 playback with bounded native-state preflight. */
     autoRebalancePlayingNodeLink?: boolean;
+    /** Separate opt-in: idle/paused, simple cross-backend maintenance on verified releases. */
+    autoRebalanceCrossBackend?: boolean;
 }
 
 export interface ISearchOptions {

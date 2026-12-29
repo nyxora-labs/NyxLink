@@ -3,6 +3,7 @@ import type { FailoverReasonCode } from '../typings/Interfaces';
 import type { Player } from '../entities/Player';
 import type { Node } from '../entities/Node';
 import type { Track } from '../entities/Track';
+import { takeCrossBackendPermit } from '../nodes/CrossBackendRebalance';
 import { NodeSelector } from '../nodes/NodeSelector';
 import { TrackCodec } from '../tracks/TrackCodec';
 import { serializeActiveTrack } from './ActiveTrackSnapshot';
@@ -30,6 +31,7 @@ export type RestartOptions = { destroyOnFailure?: boolean; startQueued?: boolean
 /** Runs entirely within one player command, including rollback and cleanup. */
 export async function migratePlayer(player: Player, target: Node, ticket: number, requireExactTrack = false): Promise<boolean> {
     const source = player.node;
+    const crossBackendPermit = takeCrossBackendPermit(player, target, ticket);
     const suspendedFeatures: string[] = [];
     let manualPreloadDiscarded = false;
     let mixRecovery: MixRecoveryReport | undefined;
@@ -86,7 +88,7 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
     };
     let committed = false;
     try {
-        if (!active() || source === target) return false;
+        if (!active() || source === target || crossBackendPermit && !crossBackendPermit()) return false;
         report('in-progress');
         observe('select-target', 'acknowledged');
         if (!active()) { report('cancelled', undefined, 'intent-cancelled'); return false; }
@@ -95,10 +97,10 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
         if (!active()) { report('cancelled', undefined, 'intent-cancelled'); return false; }
         const original = player.current;
         const sourceUnchanged = () => !requireExactTrack || matchesIdentity(source, sourceIdentity);
-        if (!sourceUnchanged()) { report('cancelled', undefined, 'intent-cancelled'); return false; }
+        if (!sourceUnchanged() || crossBackendPermit && !crossBackendPermit()) { report('cancelled', undefined, 'intent-cancelled'); return false; }
         observe('resolve-track', 'started');
         const resolved = original ? await TrackResolver.resolve(original, target, source, guard.signal, requireExactTrack) : null;
-        if (!active() || !sourceUnchanged() || player.current !== original) { observe('resolve-track', 'cancelled'); report('cancelled', undefined, 'intent-cancelled'); return false; }
+        if (!active() || !sourceUnchanged() || player.current !== original || crossBackendPermit && !crossBackendPermit()) { observe('resolve-track', 'cancelled'); report('cancelled', undefined, 'intent-cancelled'); return false; }
         observe('resolve-track', 'acknowledged');
         const snapshot = {
             position: original?.getInfo().position, playing: player.playing, paused: player.paused,

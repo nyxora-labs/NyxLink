@@ -14,6 +14,7 @@ import { NodeState } from '../typings/types';
 import { beginRebalance } from './RebalanceTelemetry';
 import { canRebalancePlaying } from './ActiveRebalance';
 import { checkNodeLinkActiveRebalance, supportsSimpleNodeLinkMove } from './NodeLinkRebalancePreflight';
+import { authorizeCrossBackendRebalance, canCrossBackendRebalance, checkCrossBackendRebalance } from './CrossBackendRebalance';
 import { playerCommandRevision } from '../players/PlayerCommandQueue';
 import type { INodeRebalanceReport } from '../typings/Interfaces';
 
@@ -71,13 +72,16 @@ function rebalanceDestination(source: Node, player: Player, admission: RecoveryA
     const options = source.manager.options.node ?? {};
     const saturated = new Set(admission.saturated(source.manager.nodes.nodes.values()));
     const candidates = [...source.manager.nodes.nodes.values()].filter(node => {
-        if (node === source || !source.backend || node.backend?.kind !== source.backend.kind ||
+        if (node === source || !source.backend || !node.backend ||
             saturated.has(node.identifier) || recoveryPressure(node, now) > 0 ||
             readNodeLoadTrend(node, now).state !== 'healthy') return false;
-        return (source.backend?.kind !== 'nodelink' || !player.playing || player.paused || supportsSimpleNodeLinkMove(source, node)) &&
-            hasHeadroom(node, options, now);
+        if (!hasHeadroom(node, options, now)) return false;
+        if (node.backend.kind !== source.backend.kind) return canCrossBackendRebalance(player, source, node);
+        return source.backend.kind !== 'nodelink' || !player.playing || player.paused || supportsSimpleNodeLinkMove(source, node);
     });
-    return NodeSelector.select(candidates, options, { ...player.nodeSelection, allowUnhealthyFallback: false });
+    const selection = { ...player.nodeSelection, allowUnhealthyFallback: false };
+    return NodeSelector.select(candidates.filter(node => node.backend?.kind === source.backend?.kind), options, selection) ??
+        NodeSelector.select(candidates.filter(node => node.backend?.kind !== source.backend?.kind), options, selection);
 }
 
 /** Internal stats-driven, opt-in maintenance; no polling, backlog or destructive fallback. */
@@ -100,6 +104,9 @@ export function considerAutoRebalance(source: Node): void {
                 !playbackGuard(player).isCurrent(ticket)) return { status: 'cancelled', attempts: 0 };
             const target = rebalanceDestination(source, player, admission, at);
             if (!target) return { status: 'cancelled', attempts: 0 };
+            const crossBackend = source.backend?.kind !== target.backend?.kind;
+            const sourceBackend = source.backend, targetBackend = target.backend;
+            const sourceSession = source.sessionId, sourceSocket = source.socket, targetSession = target.sessionId, targetSocket = target.socket;
             const releaseSlot = admission.acquire(target);
             if (!releaseSlot) return { status: 'cancelled', attempts: 0 };
             sourceCooldown.set(source, at + sourceCooldownMs);
@@ -109,6 +116,7 @@ export function considerAutoRebalance(source: Node): void {
             let transferTicket = ticket;
             const outcome: Pick<INodeRebalanceReport, 'status' | 'reason'> = { status: 'failed', reason: 'transfer-error' };
             let releaseReservation: ((arrived: boolean) => void) | undefined;
+            let releasePermit: (() => void) | undefined;
             const departed = () => player.destroyed || manager.destroyed ||
                 manager.players.get(player.guildId) !== player || !guard.isCurrent(transferTicket) ||
                 player.node !== source && player.node !== target;
@@ -129,7 +137,28 @@ export function considerAutoRebalance(source: Node): void {
                             outcome.status = 'cancelled'; outcome.reason = 'destination-unavailable';
                             return outcome.status;
                         }
-                        if (source.backend?.kind === 'nodelink' && player.playing && !player.paused) {
+                        if (source.backend !== sourceBackend || target.backend !== targetBackend) {
+                            outcome.status = 'cancelled'; outcome.reason = 'intent-cancelled';
+                            return outcome.status;
+                        }
+                        if (crossBackend) {
+                            const revision = playerCommandRevision(player);
+                            const valid = () => !departed() && !pending.has(player) && player.node === source &&
+                                playerCommandRevision(player) === revision && manager.options.node?.autoRebalance === true &&
+                                source.backend === sourceBackend && target.backend === targetBackend &&
+                                source.sessionId === sourceSession && source.socket === sourceSocket &&
+                                target.sessionId === targetSession && target.socket === targetSocket &&
+                                canCrossBackendRebalance(player, source, target) && readNodeLoadTrend(source).rebalanceCandidate &&
+                                destinationLive() && readNodeLoadTrend(target).state === 'healthy' &&
+                                recoveryPressure(target) === 0 && hasHeadroom(target, manager.options.node ?? {}, Date.now());
+                            const result = await checkCrossBackendRebalance(player, source, target, valid);
+                            if (!valid() || result !== 'safe') {
+                                outcome.status = 'cancelled';
+                                outcome.reason = !valid() || result === 'cancelled' ? 'intent-cancelled' :
+                                    result === 'unsafe' ? 'native-state-unsafe' : 'native-state-unavailable';
+                                return outcome.status;
+                            }
+                        } else if (source.backend?.kind === 'nodelink' && player.playing && !player.paused) {
                             const revision = playerCommandRevision(player);
                             const targetSession = target.sessionId, targetSocket = target.socket, targetBackend = target.backend;
                             const valid = () => !departed() && !pending.has(player) && player.node === source &&
@@ -151,7 +180,8 @@ export function considerAutoRebalance(source: Node): void {
                             }
                         }
                         releaseReservation = reserveRecovery(target);
-                        const transferring = player.transferNode(target);
+                        if (crossBackend) releasePermit = authorizeCrossBackendRebalance(player, source, target);
+                        const transferring = crossBackend ? player.transferNode(target, true) : player.transferNode(target);
                         // The transfer owns at most one new intent; never adopt a later command.
                         if (guard.ticket > ticket) transferTicket = ticket + 1;
                         const restored = await transferring;
@@ -171,6 +201,7 @@ export function considerAutoRebalance(source: Node): void {
                 }, outcome => outcome === 'recovered' ? 'success' : outcome === 'failed' ? 'error' : 'cancelled');
             } finally {
                 try {
+                    releasePermit?.();
                     releaseReservation?.(outcome.status === 'recovered');
                 } finally {
                     releaseSlot();

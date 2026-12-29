@@ -2213,6 +2213,7 @@ export interface INodeOptions {
     autoRebalance?: boolean;
     autoRebalancePlaying?: boolean;
     autoRebalancePlayingNodeLink?: boolean;
+    autoRebalanceCrossBackend?: boolean;
 }
 ```
 
@@ -5089,6 +5090,7 @@ export declare class Player {
     setFading(fading: NodeLinkFadingOptions): Promise<this>;
     clearFading(): Promise<this>;
     canRebalanceNodeLinkAudio(): boolean;
+    canRebalancePortableAudio(): boolean;
     getCrossfade(): CrossfadeOptions | undefined;
     getCrossfadeStatus(): 'unavailable' | 'suspended' | 'unknown' | 'disabled' | 'configured';
     getAudioTelemetry(): Promise<NodeLinkPlayerTelemetry | undefined>;
@@ -5135,7 +5137,8 @@ export declare class Player {
     shuffle(): this;
     destroy(reason?: string): Promise<void>;
     restart(options?: RestartOptions): Promise<boolean>;
-    transferNode(node: Node | string, requireExactTrack?: boolean): Promise<boolean>;
+    transferNode(node: Node | string): Promise<boolean>;
+    transferNode(node: Node | string, requireExactTrack: boolean): Promise<boolean>;
     setVoiceChannelId(voiceChannelId: string): this;
     setTextChannelId(textChannelId: string): this;
     replay(): Promise<boolean>;
@@ -6491,7 +6494,8 @@ export declare class TrackResolutionError extends Error {
 
 ```ts
 export declare class TrackResolver {
-    static resolve(track: Track, target: Node, source?: Node, signal?: AbortSignal, requireExactTrack?: boolean): Promise<Track>;
+    static resolve(track: Track, target: Node, source?: Node, signal?: AbortSignal): Promise<Track>;
+    static resolve(track: Track, target: Node, source: Node | undefined, signal: AbortSignal | undefined, requireExactTrack: boolean): Promise<Track>;
 }
 ```
 

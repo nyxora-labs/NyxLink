@@ -340,3 +340,130 @@ test('simple NodeLink maintenance restores the acknowledged disabled ducking int
   assert.equal(restored.crossfade.enabled,false);assert.equal(restored.loudnessNormalizer,false);
   assert.equal(restored.position,25000);assert.equal(x.player.node,x.target);
 });
+
+function crossFixture(t, reverse=false, idle=false) {
+  const x=setup(t);
+  const lavalink=BackendDetector.detect({version:{semver:'4.3.0'},sourceManagers:['youtube']});
+  const nodelink=BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true,sourceManagers:['youtube']});
+  x.node.backend=reverse?nodelink:lavalink;x.node.isNodeLink=reverse;
+  x.target.backend=reverse?lavalink:nodelink;x.target.isNodeLink=!reverse;
+  if(!idle){const track=activeFixture(x);track.backend=x.node.backend.kind;track.position=25000;x.player.paused=true;}
+  x.manager.options.node.autoRebalance=true;
+  x.manager.options.node.autoRebalanceCrossBackend=true;
+  const remote=()=>({guildId:x.player.guildId,track:x.player.current?.toJSON()??null,
+    paused:x.player.paused,volume:x.player.volume,state:{connected:true,position:x.player.current?.position??0,time:Date.now(),ping:30},
+    fading:{enabled:false},crossfade:{enabled:false},loudnessNormalizer:false,filters:{},voice:{token:'private-cross-voice'}});
+  let reads=0,mixes=0;
+  x.node.rest.getPlayer=async(_guild,options)=>{reads++;assert.ok(options.signal);return remote();};
+  x.node.rest.getMixLayers=async()=>{mixes++;return {mixes:[]};};
+  const cycle=()=>x.cycle(reverse?3.8:.95,.1);
+  return {...x,cycle,remote,reads:()=>reads,mixes:()=>mixes};
+}
+async function crossCycles(x){await x.cycle();await x.cycle();await x.cycle();}
+
+test('cross-backend maintenance is explicit and uses exact resolution for a paused track', {timeout:5000},async t=>{
+  const {Player}=require('../dist');
+  const x=crossFixture(t); const track=x.player.current;
+  x.manager.options.node.autoRebalanceCrossBackend=false;
+  await crossCycles(x);assert.equal(x.moves(),0);assert.equal(x.reads(),0);
+  x.manager.options.node.autoRebalanceCrossBackend=true;
+  x.player.transferNode=Player.prototype.transferNode.bind(x.player);
+  x.player.voice.connect=async()=>{};
+  let loads=0,deletes=0;
+  x.target.rest.loadTracks=async uri=>{loads++;assert.equal(uri,track.getInfo().uri);return {loadType:'track',data:{...track.toJSON(),encoded:'cross-encoding'}};};
+  x.target.rest.updatePlayer=async(guildId,payload)=>({guildId,...payload});
+  x.target.rest.destroyPlayer=async()=>null;
+  x.node.rest.destroyPlayer=async()=>{deletes++;};
+  const done=deferred();x.manager.once('playerNodeRebalance',(_,report)=>done.resolve(report));
+  await x.cycle();
+  assert.equal((await done.promise).status,'recovered');
+  assert.equal(loads,1);assert.equal(deletes,1);assert.equal(x.reads(),1);assert.equal(x.mixes(),0);
+  assert.equal(x.player.node,x.target);assert.equal(x.player.current.encoded,'cross-encoding');
+  assert.equal(x.player.current.position,25000);assert.equal(x.player.paused,true);
+});
+
+test('idle cross-backend maintenance requires an explicit null remote track',async t=>{
+  const x=crossFixture(t,false,true);
+  let strict;
+  x.player.transferNode=async(to,exact)=>{strict=exact;x.player.node=to;return true;};
+  await crossCycles(x);
+  assert.equal(strict,true);assert.equal(x.player.node,x.target);assert.equal(x.reads(),1);
+});
+
+test('paused NodeLink can move to Lavalink only after disabled native state is confirmed',{timeout:5000},async t=>{
+  const {Player}=require('../dist');
+  const x=crossFixture(t,true),track=x.player.current;
+  await x.player.clearFading();await x.player.clearCrossfade();
+  await x.player.setLoudnessNormalizer(false);await x.player.updatePlayer({ducking:false});await x.player.clearNextTrack();
+  x.player.transferNode=Player.prototype.transferNode.bind(x.player);
+  x.player.voice.connect=async()=>{};
+  x.target.rest.loadTracks=async uri=>{assert.equal(uri,track.getInfo().uri);return {loadType:'track',data:{...track.toJSON(),encoded:'lavalink-encoding'}};};
+  const updates=[];
+  x.target.rest.updatePlayer=async(guildId,payload)=>{updates.push(payload);return {guildId,...payload};};
+  x.target.rest.destroyPlayer=async()=>null;
+  const done=deferred();x.manager.once('playerNodeRebalance',(_,report)=>done.resolve(report));
+  await crossCycles(x);
+  assert.equal((await done.promise).status,'recovered');
+  assert.equal(x.player.node,x.target);assert.equal(x.reads(),1);assert.equal(x.mixes(),1);
+  assert.equal(x.player.current.encoded,'lavalink-encoding');assert.equal(x.player.paused,true);
+  const restored=updates.find(payload=>payload.track?.encoded==='lavalink-encoding');
+  assert.equal(restored.position,25000);
+  assert.equal(restored.fading,undefined);assert.equal(restored.crossfade,undefined);assert.equal(restored.ducking,undefined);
+});
+
+test('cross-backend maintenance excludes active playback, queue/history and filters',async t=>{
+  const x=crossFixture(t);
+  x.player.paused=false;x.manager.options.node.autoRebalancePlaying=true;
+  await crossCycles(x);assert.equal(x.moves(),0);
+  x.player.paused=true;x.player.queue.add(require('./helpers/player.cjs').createTrack('queued'));
+  await x.cycle();assert.equal(x.moves(),0);
+  x.player.queue.clear();x.player.previous.push(require('./helpers/player.cjs').createTrack('history'));
+  await x.cycle();assert.equal(x.moves(),0);
+  x.player.previous.length=0;x.player.filters.volume=.8;
+  await x.cycle();assert.equal(x.moves(),0);assert.equal(x.reads(),0);
+});
+
+test('cross-backend maintenance refuses nonempty remote filters',async t=>{
+  const x=crossFixture(t);
+  x.node.rest.getPlayer=async()=>({...x.remote(),filters:{volume:.5}});
+  const done=deferred();x.manager.once('playerNodeRebalance',(_,report)=>done.resolve(report));
+  await crossCycles(x);
+  assert.equal((await done.promise).reason,'native-state-unsafe');assert.equal(x.moves(),0);assert.equal(x.player.node,x.node);
+});
+
+test('cross-backend maintenance cancels when queue changes during exact lookup',{timeout:5000},async t=>{
+  const {Player}=require('../dist');
+  const x=crossFixture(t),track=x.player.current;
+  x.player.transferNode=Player.prototype.transferNode.bind(x.player);
+  const entered=deferred(),gate=deferred();
+  x.target.rest.loadTracks=async()=>{entered.resolve();await gate.promise;return {loadType:'track',data:{...track.toJSON(),encoded:'cross-encoding'}};};
+  let updates=0,deletes=0;
+  x.target.rest.updatePlayer=async()=>{updates++;};
+  x.node.rest.destroyPlayer=async()=>{deletes++;};
+  const done=deferred();x.manager.once('playerNodeRebalance',(_,report)=>done.resolve(report));
+  await crossCycles(x);await entered.promise;
+  x.player.queue.add(require('./helpers/player.cjs').createTrack('new-intent'));gate.resolve();
+  assert.notEqual((await done.promise).status,'recovered');
+  assert.equal(x.player.node,x.node);assert.equal(x.player.current,track);
+  assert.equal(updates,0);assert.equal(deletes,0);
+});
+
+test('same-backend headroom is preferred over a cross-backend destination',async t=>{
+  const x=crossFixture(t);
+  const same=new Node(x.manager,{identifier:'same-backend',host:'127.0.0.1',port:2335,password:'test-only'});
+  same.backend=x.node.backend;same.sessionId='same';same.connected=true;same.state=NodeState.READY;
+  x.manager.nodes.nodes.set(same.identifier,same);t.after(()=>same.destroy());
+  let exact;
+  x.player.transferNode=async(to,flag)=>{exact=flag;x.player.node=to;return true;};
+  for(let i=0;i<3;i++){await x.sample(same,.1);await x.cycle();}
+  assert.equal(x.player.node,same);assert.equal(exact,undefined);assert.equal(x.reads(),0);
+});
+test('cross-backend eligibility requires an advertised provider and verified release',async t=>{
+  const x=crossFixture(t);
+  const {canCrossBackendRebalance}=require('../dist/src/nodes/CrossBackendRebalance.js');
+  assert.equal(canCrossBackendRebalance(x.player,x.node,x.target),true);
+  x.target.backend=BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true});
+  assert.equal(canCrossBackendRebalance(x.player,x.node,x.target),false);
+  x.target.backend=BackendDetector.detect({version:{semver:'3.11.0'},isNodelink:true,sourceManagers:['youtube']});
+  assert.equal(canCrossBackendRebalance(x.player,x.node,x.target),false);
+});

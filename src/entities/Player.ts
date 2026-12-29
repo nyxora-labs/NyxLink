@@ -854,6 +854,21 @@ export class Player {
         } catch { return false; }
     }
 
+    /** Conservative local portability gate for discretionary cross-backend maintenance. */
+    public canRebalancePortableAudio(): boolean {
+        try {
+            if (this.node.backend?.kind === 'nodelink') return this.canRebalanceNodeLinkAudio() &&
+                (this.endTime === undefined || this.endTime === 0);
+            return this.node.backend?.kind === 'lavalink' &&
+                (this.fading === undefined || disabledNodeLinkFading(this.fading)) &&
+                (this.crossfade === undefined || this.crossfade.enabled === false) &&
+                this.loudnessNormalizer !== true && this.ducking !== true &&
+                !this.nextTrack && !this.queuePreload && !this.preloadOptions?.enabled && !this.preloadJob &&
+                this.audioTrackId === undefined && !playbackAttempt(this).audioSelection(this.current?.encoded ?? '')?.id &&
+                (this.endTime === undefined || this.endTime === 0) && Object.keys(this.filters.toPayload()).length === 0;
+        } catch { return false; }
+    }
+
     /** Remembered request, including intent suspended during cross-backend recovery. */
     public getCrossfade(): CrossfadeOptions | undefined {
         return this.crossfade ? { ...this.crossfade } : undefined;
@@ -1656,6 +1671,8 @@ export class Player {
         return active();
     }
 
+    public transferNode(node: Node | string): Promise<boolean>;
+    public transferNode(node: Node | string, requireExactTrack: boolean): Promise<boolean>;
     public async transferNode(node: Node | string, requireExactTrack = false): Promise<boolean> {
         const targetNode = typeof node === "string" ? this.manager.nodes.nodes.get(node) : node;
         if (this.destroyed || !targetNode || targetNode.manager !== this.manager || !NodeSelector.matches(targetNode, this.nodeSelection) || targetNode.identifier === this.node.identifier) return false;
