@@ -2,6 +2,8 @@ import { animateFilterPayload, rejectStoredFilterTransitions } from "../backends
 import { normalizeLavaDSPX, supportsLavaDSPX, suspendLavaDSPX, type LavaDSPXKey, type LavaDSPXFilters } from '../backends/LavaDSPXContracts';
 import { FeatureUnavailableError } from '../errors/FeatureUnavailableError';
 import { canSendNativeAudio, suspendNativeFilters } from '../players/AdvancedAudioRecovery';
+import type { Node } from './Node';
+import { inspectCrossBackendFilters } from '../backends/FilterPortability';
 import { Player } from "./Player";
 import { IFilters, IEqualizerBand, IKaraoke, ITimescale, ITremolo, IVibrato, IRotation, IDistortion, IChannelMix, ILowPass, IEcho, IChorus, ICompressor, IHighPass, IPhaser, ISpatial, IReverb, IFlanger, IPhonograph, ITesseract, NodeLinkFilterTransitions } from "../typings/Interfaces";
 import { nodeLinkOnlyError, validate } from "../Util";
@@ -558,6 +560,17 @@ export class Filters implements IFilters {
             unique.set(item.band, { band: item.band, gain: item.gain });
         }
         return [...unique.values()].sort((a, b) => a.band - b.band);
+    }
+
+    /** Advisory configuration-level portability; does not perform network I/O. */
+    public getCrossBackendPortability(target: Node): { portable: boolean; transferable: string[]; blocked: string[] } {
+        try {
+            if (target.manager !== this.player.manager || this.player.node.backend?.kind === target.backend?.kind ||
+                !this.player.node.backend || !target.backend ||
+                [this.player.node, target].some(node => node.backend?.kind === 'lavalink' ? node.backend.version !== '4.3.0' :
+                    node.backend?.kind !== 'nodelink' || node.backend.version !== '3.10.0')) return { portable: false, transferable: [], blocked: ['backend'] };
+            return inspectCrossBackendFilters(this.toPayload(), this.player.node, target);
+        } catch { return { portable: false, transferable: [], blocked: ['invalid-or-unsupported-payload'] }; }
     }
 
     public async apply(options: { compatibleOnly?: boolean; transitions?: NodeLinkFilterTransitions } = {}): Promise<Player> {

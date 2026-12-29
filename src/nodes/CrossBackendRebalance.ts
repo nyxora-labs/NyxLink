@@ -7,8 +7,12 @@ import { validatePlayerRead } from '../backends/ProtocolValidation';
 import { validateMixLayers } from '../backends/NodeLinkMixContracts';
 import { disabledNodeLinkFading, type NodeLinkPreflightResult } from './NodeLinkRebalancePreflight';
 import { capturePortableLists, isPortableRecording, portableListsEligible } from '../players/PortableQueueMigration';
+import { inspectCrossBackendFilters, readPortableFilterState, samePortableFilters } from '../backends/FilterPortability';
 import { NodeState } from '../typings/types';
 
+const readLocalFilters = (player: Player): ReturnType<typeof readPortableFilterState> => {
+    try { return readPortableFilterState(player.filters.toPayload()); } catch { return undefined; }
+};
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const verifiedRelease = (node: Node): boolean =>
     node.backend?.kind === 'lavalink' && node.backend.version === '4.3.0' && !node.isNodeLink ||
@@ -22,7 +26,9 @@ export function canCrossBackendRebalance(player: Player, source: Node, target: N
             !verifiedRelease(source) || !verifiedRelease(target) || source.backend?.kind === target.backend?.kind ||
             source.state !== NodeState.READY || target.state !== NodeState.READY || !source.connected || !target.connected ||
             !source.sessionId || !target.sessionId || source.destroyed || target.destroyed ||
-            !portableListsEligible(player, source, target) || !player.canRebalancePortableAudio() ||
+            !portableListsEligible(player, source, target) ||
+            !player.canRebalancePortableAudio(player.manager.options.node?.autoRebalanceCrossBackendFilters === true) ||
+            !inspectCrossBackendFilters(player.filters.toPayload(), source, target).portable ||
             !player.voice.sessionId || !player.voice.token || !player.voice.endpoint ||
             source.isNodeLink && source.backend?.featureStatus('mix:list') === 'unavailable') return false;
         if (!player.current) return !player.playing;
@@ -34,15 +40,16 @@ export function canCrossBackendRebalance(player: Player, source: Node, target: N
 
 /** One confirmed player read, plus a mix read for NodeLink. No credentials leave this function. */
 export async function checkCrossBackendRebalance(player: Player, source: Node, target: Node,
-    valid: () => boolean): Promise<NodeLinkPreflightResult> {
+    valid: () => boolean, onConfirmed?: (verify: () => boolean) => void): Promise<NodeLinkPreflightResult> {
     const guard = playbackGuard(player), ticket = guard.ticket, revision = playerCommandRevision(player);
     const track = player.current, paused = player.paused, playing = player.playing;
     const sourceSession = source.sessionId, sourceSocket = source.socket, sourceBackend = source.backend;
     const targetSession = target.sessionId, targetSocket = target.socket, targetBackend = target.backend;
     const manager = player.manager;
-    let lists: ReturnType<typeof capturePortableLists>;
-    try { lists = capturePortableLists(player); } catch { return 'unsafe'; }
-    const current = () => lists.matches() && valid() && !player.destroyed && !manager.destroyed &&
+    let lists: ReturnType<typeof capturePortableLists>, filters: ReturnType<typeof readPortableFilterState>;
+    try { lists = capturePortableLists(player); filters = readPortableFilterState(player.filters.toPayload()); } catch { return 'unsafe'; }
+    if (!filters) return 'unsafe';
+    const current = () => lists.matches() && samePortableFilters(filters, readLocalFilters(player)) && valid() && !player.destroyed && !manager.destroyed &&
         player.current === track && player.paused === paused && player.playing === playing &&
         guard.isCurrent(ticket) && playerCommandRevision(player) === revision && player.pendingCommands === 0 &&
         manager.players.get(player.guildId) === player && manager.nodes.nodes.get(source.identifier) === source &&
@@ -72,22 +79,22 @@ export async function checkCrossBackendRebalance(player: Player, source: Node, t
                 remoteTrack.endTime != null && remoteTrack.endTime !== 0 ||
                 remoteTrack.audioTrackId != null || remoteTrack.language != null) return 'unsafe';
         } else if (remote.track !== null) return 'unsafe';
-        if (!object(remote.filters)) return 'unsafe';
+        if (!samePortableFilters(filters, readPortableFilterState(remote.filters, source.isNodeLink, !source.isNodeLink))) return 'unsafe';
         if (source.isNodeLink) {
             validateMixLayers(mixes);
             if (mixes === null || mixes.mixes.length !== 0 ||
-                !Object.entries(remote.filters).every(([key, value]) => key === 'filters' && object(value) && Object.keys(value).length === 0) ||
                 !disabledNodeLinkFading(remote.fading) || !object(remote.crossfade) || remote.crossfade.enabled !== false ||
                 remote.loudnessNormalizer !== false || remote.ducking !== undefined && remote.ducking !== false ||
                 remote.nextTrack != null) return 'unsafe';
-        } else if (Object.keys(remote.filters).length !== 0) return 'unsafe';
+        }
+        onConfirmed?.(current);
         return 'safe';
     } catch {
         return current() && !guard.signal.aborted ? 'unavailable' : 'cancelled';
     } finally { abort.abort(); }
 }
 
-type Permit = { target: Node; ticket: number; verify: () => boolean };
+type Permit = { target: Node; ticket: number; filters: NonNullable<ReturnType<typeof readPortableFilterState>>; verify: () => boolean };
 const permits = new WeakMap<Player, Permit>();
 
 /** Bridge the read-only admission and queued transaction without changing the
@@ -99,8 +106,10 @@ export function authorizeCrossBackendRebalance(player: Player, source: Node, tar
     const sourceIdentity = [source.backend, source.sessionId, source.socket] as const;
     const targetIdentity = [target.backend, target.sessionId, target.socket] as const;
     const lists = capturePortableLists(player);
-    const permit: Permit = { target, ticket: playbackGuard(player).ticket + 1, verify: () =>
-        lists.matches() && player.manager.options.node?.autoRebalance === true && canCrossBackendRebalance(player, source, target) &&
+    const filters = readPortableFilterState(player.filters.toPayload());
+    if (!filters) throw new Error('Filter configuration is not portable');
+    const permit: Permit = { target, ticket: playbackGuard(player).ticket + 1, filters, verify: () =>
+        lists.matches() && samePortableFilters(filters, readLocalFilters(player)) && player.manager.options.node?.autoRebalance === true && canCrossBackendRebalance(player, source, target) &&
         playerCommandRevision(player) === revision + 1 && player.pendingCommands === 1 &&
         player.current === track && track?.getInfo().position === position && player.paused === paused &&
         player.playing === playing && player.volume === volume && player.voiceChannelId === channel &&
@@ -111,9 +120,9 @@ export function authorizeCrossBackendRebalance(player: Player, source: Node, tar
     return () => { if (permits.get(player) === permit) permits.delete(player); };
 }
 
-export function takeCrossBackendPermit(player: Player, target: Node, ticket: number): (() => boolean) | undefined {
+export function takeCrossBackendPermit(player: Player, target: Node, ticket: number): Permit | undefined {
     const permit = permits.get(player);
     if (!permit || permit.target !== target || permit.ticket !== ticket) return undefined;
     permits.delete(player);
-    return permit.verify;
+    return permit;
 }

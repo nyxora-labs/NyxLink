@@ -1354,6 +1354,11 @@ export declare class Filters implements IFilters {
         compatibleOnly?: boolean;
         suspended?: string[];
     }): IFilters;
+    getCrossBackendPortability(target: Node): {
+        portable: boolean;
+        transferable: string[];
+        blocked: string[];
+    };
     apply(options?: {
         compatibleOnly?: boolean;
         transitions?: NodeLinkFilterTransitions;
@@ -2215,6 +2220,7 @@ export interface INodeOptions {
     autoRebalancePlayingNodeLink?: boolean;
     autoRebalanceCrossBackend?: boolean;
     autoRebalanceCrossBackendQueue?: boolean;
+    autoRebalanceCrossBackendFilters?: boolean;
 }
 ```
 
@@ -5092,6 +5098,7 @@ export declare class Player {
     clearFading(): Promise<this>;
     canRebalanceNodeLinkAudio(): boolean;
     canRebalancePortableAudio(): boolean;
+    canRebalancePortableAudio(allowPortableFilters: boolean): boolean;
     getCrossfade(): CrossfadeOptions | undefined;
     getCrossfadeStatus(): 'unavailable' | 'suspended' | 'unknown' | 'disabled' | 'configured';
     getAudioTelemetry(): Promise<NodeLinkPlayerTelemetry | undefined>;

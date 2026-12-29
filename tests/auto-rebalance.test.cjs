@@ -561,3 +561,73 @@ test('queue flag, total entry cap and recording provenance are enforced before R
   assert.equal(canCrossBackendRebalance(x.player,x.node,x.target),false);
   assert.equal(x.reads(),0);
 });
+
+async function staticFilterFixture(t,reverse=false){
+  const {Player}=require('../dist'),x=crossFixture(t,reverse);
+  const flags=['equalizer','channelMix'];
+  x.node.backend=BackendDetector.detect({version:{semver:reverse?'3.10.0':'4.3.0'},isNodelink:reverse,sourceManagers:['youtube'],filters:flags});
+  x.target.backend=BackendDetector.detect({version:{semver:reverse?'4.3.0':'3.10.0'},isNodelink:!reverse,sourceManagers:['youtube'],filters:flags});
+  if(reverse){await x.player.clearFading();await x.player.clearCrossfade();await x.player.setLoudnessNormalizer(false);await x.player.updatePlayer({ducking:false});await x.player.clearNextTrack();}
+  x.manager.options.node.autoRebalanceCrossBackendFilters=true;
+  x.player.filters.setEqualizer([{band:2,gain:.25},{band:0,gain:-.1}]).setChannelMix({leftToRight:.25});
+  const local=()=>x.player.filters.toPayload();
+  const wire=(node,filters)=>node.isNodeLink?{filters:{equalizer:{bands:filters.equalizer},channelMix:filters.channelMix}}:{...filters,pluginFilters:{}};
+  const remote=x.remote,track=x.player.current;
+  x.node.rest.getPlayer=async()=>({...remote(),filters:wire(x.node,local())});
+  x.player.transferNode=Player.prototype.transferNode.bind(x.player);x.player.voice.connect=async()=>{};
+  x.target.rest.loadTracks=async()=>({loadType:'track',data:{...track.toJSON(),encoded:'filter-destination'}});
+  let restored,reads=0,deletes=0,targetDeletes=0;
+  x.target.rest.updatePlayer=async(guildId,payload)=>{if(payload.filters)restored=payload.filters;return {guildId,...payload};};
+  x.target.rest.getPlayer=async()=>{reads++;return {...remote(),filters:wire(x.target,restored)};};
+  x.target.rest.destroyPlayer=async()=>{targetDeletes++;};
+  x.node.rest.destroyPlayer=async()=>{deletes++;};
+  const finished=()=>{const done=deferred();x.manager.once('playerNodeRebalance',(_,report)=>done.resolve(report));return done.promise;};
+  return {...x,remote,local,wire,track,finished,destReads:()=>reads,deletes:()=>deletes,targetDeletes:()=>targetDeletes,restored:()=>restored};
+}
+for(const reverse of [false,true])test('static filter settings survive cross-backend handoff '+(reverse?'NodeLink to Lavalink':'Lavalink to NodeLink'),{timeout:5000},async t=>{
+  const x=await staticFilterFixture(t,reverse);
+  assert.deepEqual(x.player.filters.getCrossBackendPortability(x.target),{portable:true,transferable:['equalizer','channelMix'],blocked:[]});
+  const done=x.finished();await crossCycles(x);
+  assert.equal((await done).status,'recovered');assert.equal(x.destReads(),1);assert.equal(x.deletes(),1);
+  assert.equal(x.player.node,x.target);
+  assert.deepEqual(x.restored().equalizer,[{band:0,gain:-.1},{band:2,gain:.25}]);
+  assert.deepEqual(x.restored().channelMix,{leftToRight:.25});
+});
+test('static filter opt-in and capability matrix reject unsupported/malformed settings',async t=>{
+  const x=await staticFilterFixture(t);
+  const {canCrossBackendRebalance}=require('../dist/src/nodes/CrossBackendRebalance.js');
+  x.manager.options.node.autoRebalanceCrossBackendFilters=false;
+  assert.equal(canCrossBackendRebalance(x.player,x.node,x.target),false);
+  x.manager.options.node.autoRebalanceCrossBackendFilters=true;
+  assert.equal(canCrossBackendRebalance(x.player,x.node,x.target),true);
+  x.player.filters.setVolume(.8);assert.equal(x.player.filters.getCrossBackendPortability(x.target).portable,false);
+  assert.ok(x.player.filters.getCrossBackendPortability(x.target).blocked.includes('volume'));
+  x.player.filters.remove('volume').setChannelMix({leftToRight:2});
+  assert.equal(canCrossBackendRebalance(x.player,x.node,x.target),false);
+  x.player.filters.setChannelMix({leftToRight:.25});
+  x.target.backend=BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true,sourceManagers:['youtube'],filters:['equalizer']});
+  assert.equal(canCrossBackendRebalance(x.player,x.node,x.target),false);
+});
+test('mismatched source filter state does not initiate restoration',{timeout:5000},async t=>{
+  const x=await staticFilterFixture(t);
+  x.node.rest.getPlayer=async()=>({...x.remote(),filters:{equalizer:[{band:0,gain:.5}]}});
+  const done=x.finished();await crossCycles(x);
+  assert.equal((await done).reason,'native-state-unsafe');assert.equal(x.player.node,x.node);
+  assert.equal(x.restored(),undefined);assert.equal(x.destReads(),0);assert.equal(x.deletes(),0);
+});
+test('destination filter mismatch rolls back and does not clean source',{timeout:5000},async t=>{
+  const x=await staticFilterFixture(t);
+  x.target.rest.getPlayer=async()=>({...x.remote(),filters:{filters:{}}});
+  const done=x.finished();await crossCycles(x);
+  assert.equal((await done).status,'failed');
+  assert.equal(x.player.node,x.node);assert.equal(x.player.current,x.track);
+  assert.equal(x.deletes(),0);assert.equal(x.targetDeletes(),1);
+});
+test('changes to local filter intent during exact resolution prevent handoff',{timeout:5000},async t=>{
+  const x=await staticFilterFixture(t),entered=deferred(),gate=deferred(),load=x.target.rest.loadTracks;
+  x.target.rest.loadTracks=async()=>{entered.resolve();await gate.promise;return load();};
+  const done=x.finished();await crossCycles(x);await entered.promise;
+  x.player.filters.setChannelMix({leftToRight:.5});gate.resolve();
+  assert.notEqual((await done).status,'recovered');assert.equal(x.player.node,x.node);
+  assert.equal(x.restored(),undefined);assert.equal(x.deletes(),0);
+});

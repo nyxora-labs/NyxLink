@@ -7,6 +7,7 @@ import { migratePlayer, migrationRestart, migrationAudioSelection, type RestartO
 import { PlayerCommandQueue } from "../players/PlayerCommandQueue";
 import { playbackGuard } from "../players/PlaybackGuard";
 import { clearActiveRebalanceProgress } from '../nodes/ActiveRebalance';
+import { readPortableFilterState } from '../backends/FilterPortability';
 import { disabledNodeLinkFading } from '../nodes/NodeLinkRebalancePreflight';
 import { playbackAttempt, type AudioSelection } from "../players/PlaybackAttempt";
 import { readStoredAudioSelection, serializeActiveTrack } from '../players/ActiveTrackSnapshot';
@@ -843,21 +844,27 @@ export class Player {
 
     /** Local acknowledgement evidence only; automatic maintenance must also read remote state. */
     public canRebalanceNodeLinkAudio(): boolean {
-        try {
-            return this.node.backend?.kind === 'nodelink' && disabledNodeLinkFading(this.fading) &&
+        try { return this.canRebalanceNodeLinkControls() && Object.keys(this.filters.toPayload()).length === 0; }
+        catch { return false; }
+    }
+
+    private canRebalanceNodeLinkControls(): boolean {
+        return this.node.backend?.kind === 'nodelink' && disabledNodeLinkFading(this.fading) &&
                 this.crossfade?.enabled === false && this.loudnessNormalizer === false &&
                 this.ducking === false && this.nativeDuckingDisabledContext?.current() === true &&
                 this.nativePreloadClearedContext?.current() === true &&
                 !this.nextTrack && !this.queuePreload && !this.preloadOptions?.enabled && !this.preloadJob &&
-                this.audioTrackId === undefined && !playbackAttempt(this).audioSelection(this.current?.encoded ?? '')?.id &&
-                Object.keys(this.filters.toPayload()).length === 0;
-        } catch { return false; }
+                this.audioTrackId === undefined && !playbackAttempt(this).audioSelection(this.current?.encoded ?? '')?.id;
     }
 
     /** Conservative local portability gate for discretionary cross-backend maintenance. */
-    public canRebalancePortableAudio(): boolean {
+    public canRebalancePortableAudio(): boolean;
+    public canRebalancePortableAudio(allowPortableFilters: boolean): boolean;
+    public canRebalancePortableAudio(allowPortableFilters = false): boolean {
         try {
-            if (this.node.backend?.kind === 'nodelink') return this.canRebalanceNodeLinkAudio() &&
+            const filters = this.filters.toPayload();
+            const portableFilters = allowPortableFilters ? readPortableFilterState(filters) !== undefined : Object.keys(filters).length === 0;
+            if (this.node.backend?.kind === 'nodelink') return this.canRebalanceNodeLinkControls() && portableFilters &&
                 (this.endTime === undefined || this.endTime === 0);
             return this.node.backend?.kind === 'lavalink' &&
                 (this.fading === undefined || disabledNodeLinkFading(this.fading)) &&
@@ -865,7 +872,7 @@ export class Player {
                 this.loudnessNormalizer !== true && this.ducking !== true &&
                 !this.nextTrack && !this.queuePreload && !this.preloadOptions?.enabled && !this.preloadJob &&
                 this.audioTrackId === undefined && !playbackAttempt(this).audioSelection(this.current?.encoded ?? '')?.id &&
-                (this.endTime === undefined || this.endTime === 0) && Object.keys(this.filters.toPayload()).length === 0;
+                (this.endTime === undefined || this.endTime === 0) && portableFilters;
         } catch { return false; }
     }
 

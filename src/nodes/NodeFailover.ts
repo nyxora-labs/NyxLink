@@ -151,10 +151,11 @@ export function considerAutoRebalance(source: Node): void {
                                 canCrossBackendRebalance(player, source, target) && readNodeLoadTrend(source).rebalanceCandidate &&
                                 destinationLive() && readNodeLoadTrend(target).state === 'healthy' &&
                                 recoveryPressure(target) === 0 && hasHeadroom(target, manager.options.node ?? {}, Date.now());
-                            const result = await checkCrossBackendRebalance(player, source, target, valid);
-                            if (!valid() || result !== 'safe') {
+                            const confirmation: { verify?: () => boolean } = {};
+                            const result = await checkCrossBackendRebalance(player, source, target, valid, verify => { confirmation.verify = verify; });
+                            if (!valid() || result !== 'safe' || !confirmation.verify?.()) {
                                 outcome.status = 'cancelled';
-                                outcome.reason = !valid() || result === 'cancelled' ? 'intent-cancelled' :
+                                outcome.reason = !valid() || result === 'cancelled' || result === 'safe' ? 'intent-cancelled' :
                                     result === 'unsafe' ? 'native-state-unsafe' : 'native-state-unavailable';
                                 return outcome.status;
                             }

@@ -3,6 +3,7 @@ import type { FailoverReasonCode } from '../typings/Interfaces';
 import type { Player } from '../entities/Player';
 import type { Node } from '../entities/Node';
 import type { Track } from '../entities/Track';
+import { confirmPortableFilters, readPortableFilterState, samePortableFilters } from '../backends/FilterPortability';
 import { capturePortableLists, preparePortableLists } from './PortableQueueMigration';
 import { takeCrossBackendPermit } from '../nodes/CrossBackendRebalance';
 import { NodeSelector } from '../nodes/NodeSelector';
@@ -89,7 +90,7 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
     };
     let committed = false;
     try {
-        if (!active() || source === target || crossBackendPermit && !crossBackendPermit()) return false;
+        if (!active() || source === target || crossBackendPermit && !crossBackendPermit.verify()) return false;
         report('in-progress');
         observe('select-target', 'acknowledged');
         if (!active()) { report('cancelled', undefined, 'intent-cancelled'); return false; }
@@ -98,7 +99,7 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
         if (!active()) { report('cancelled', undefined, 'intent-cancelled'); return false; }
         const original = player.current;
         const sourceUnchanged = () => !requireExactTrack || matchesIdentity(source, sourceIdentity);
-        if (!sourceUnchanged() || crossBackendPermit && !crossBackendPermit()) { report('cancelled', undefined, 'intent-cancelled'); return false; }
+        if (!sourceUnchanged() || crossBackendPermit && !crossBackendPermit.verify()) { report('cancelled', undefined, 'intent-cancelled'); return false; }
         observe('resolve-track', 'started');
         const lists = crossBackendPermit ? capturePortableLists(player) : undefined;
         // Shared upper bound for current + all library lookups. Ordinary
@@ -106,8 +107,8 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
         const lookupSignal = lists?.originals.length ? AbortSignal.any([guard.signal, AbortSignal.timeout(8000)]) : guard.signal;
         const resolved = original ? await TrackResolver.resolve(original, target, source, lookupSignal, requireExactTrack) : null;
         const preparedLists = lists ? await preparePortableLists(player, lists, source, target, lookupSignal,
-            () => active() && sourceUnchanged() && crossBackendPermit?.() === true) : undefined;
-        if (!active() || !sourceUnchanged() || player.current !== original || crossBackendPermit && !crossBackendPermit() || lists && !lists.matches()) { observe('resolve-track', 'cancelled'); report('cancelled', undefined, 'intent-cancelled'); return false; }
+            () => active() && sourceUnchanged() && crossBackendPermit?.verify() === true) : undefined;
+        if (!active() || !sourceUnchanged() || player.current !== original || crossBackendPermit && !crossBackendPermit.verify() || lists && !lists.matches()) { observe('resolve-track', 'cancelled'); report('cancelled', undefined, 'intent-cancelled'); return false; }
         observe('resolve-track', 'acknowledged');
         const snapshot = {
             position: original?.getInfo().position, playing: player.playing, paused: player.paused,
@@ -170,6 +171,18 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
             return false;
         }
         observe('restore-player', 'acknowledged');
+        const filterIntentUnchanged = (): boolean => {
+            if (!crossBackendPermit) return true;
+            try { return samePortableFilters(crossBackendPermit.filters, readPortableFilterState(player.filters.toPayload())); }
+            catch { return false; }
+        };
+        if (crossBackendPermit && Object.keys(crossBackendPermit.filters).length &&
+            (!filterIntentUnchanged() || !await confirmPortableFilters(target, player.guildId, crossBackendPermit.filters, guard.signal) ||
+                !active() || !filterIntentUnchanged())) {
+            await runRollback();
+            report('failed', undefined, 'restart-rejected');
+            return false;
+        }
         if (preparedLists && !preparedLists.install()) {
             await runRollback();
             report('cancelled', undefined, 'intent-cancelled');
@@ -183,7 +196,7 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
         }
         observe('persist-snapshot', 'started');
         await persist();
-        if (!active() || preparedLists && !preparedLists.matchesInstalled()) {
+        if (!active() || !filterIntentUnchanged() || preparedLists && !preparedLists.matchesInstalled()) {
             await runRollback();
             report('cancelled', undefined, 'intent-cancelled');
             return false;
