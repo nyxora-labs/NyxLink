@@ -28,7 +28,8 @@ type PlayerState = { connected: boolean; position: number; time: number; ping: n
 function enabled(player: Player, source: Node): boolean {
     const options = player.manager.options.node;
     return options?.autoRebalance === true && options.autoRebalancePlaying === true &&
-        source.backend?.kind === 'lavalink';
+        (source.backend?.kind === 'lavalink' || source.backend?.kind === 'nodelink' &&
+            source.backend.version === '3.10.0' && options.autoRebalancePlayingNodeLink === true);
 }
 
 function samePlayback(player: Player, source: Node, entry: Progress): boolean {
@@ -84,9 +85,10 @@ export function canRebalancePlaying(player: Player, source: Node, now = Date.now
     // A local seek, track replacement, or timescale change cannot borrow a stale
     // observation. Do not attempt live streams or custom transition state.
     if (info.position !== entry.position || info.isSeekable !== true || info.isStream !== false || entry.track.pluginInfo?.needsStream === true ||
-        entry.track.backend !== undefined && entry.track.backend !== 'lavalink' ||
+        entry.track.backend !== undefined && entry.track.backend !== source.backend?.kind ||
         !Number.isFinite(info.length) || info.position < minimumStartMs ||
         info.length - info.position < minimumRemainingMs + (now - entry.receivedAt)) return false;
+    if (source.backend?.kind === 'nodelink' && !player.canRebalanceNodeLinkAudio()) return false;
     if (player.getCrossfade()?.enabled || player.getNextTrack() ||
         player.filters.pluginFilters && Object.keys(player.filters.pluginFilters).length > 0 ||
         player.filters.timescale && ((player.filters.timescale.speed ?? 1) !== 1 || (player.filters.timescale.rate ?? 1) !== 1) ||

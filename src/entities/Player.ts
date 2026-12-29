@@ -7,6 +7,7 @@ import { migratePlayer, migrationRestart, migrationAudioSelection, type RestartO
 import { PlayerCommandQueue } from "../players/PlayerCommandQueue";
 import { playbackGuard } from "../players/PlaybackGuard";
 import { clearActiveRebalanceProgress } from '../nodes/ActiveRebalance';
+import { disabledNodeLinkFading } from '../nodes/NodeLinkRebalancePreflight';
 import { playbackAttempt, type AudioSelection } from "../players/PlaybackAttempt";
 import { readStoredAudioSelection, serializeActiveTrack } from '../players/ActiveTrackSnapshot';
 import { NodeSelector, type NodeRequirements } from '../nodes/NodeSelector';
@@ -59,7 +60,7 @@ export class Player {
     public historySize: number = 10;
 
     public lastActivityTime: number = Date.now();
-    private readonly commands = new PlayerCommandQueue();
+    private readonly commands = new PlayerCommandQueue(this);
     public get pendingCommands(): number { return this.commands.pending; }
     private destructionPromise?: Promise<void>;
     /** Explicit play queued but not yet settled; seeks after it target that new play. */
@@ -77,6 +78,9 @@ export class Player {
     private get preloadJob(): Promise<void> | undefined { return this.preloadScheduler.pending; }
     private audioTrackId?: string;
     private loudnessNormalizer?: boolean;
+    private ducking?: boolean;
+    private nativeDuckingDisabledContext?: { current: () => boolean };
+    private nativePreloadClearedContext?: { current: () => boolean };
     private endTime?: number;
 
     private healthCheckTimer?: NodeJS.Timeout;
@@ -363,6 +367,9 @@ export class Player {
             : preparePlayerUpdate(this.node.isNodeLink ? 'nodelink' : 'unknown', payload, this.voiceChannelId);
 
         const wireNext = finalPayload.nextTrack;
+        // A pending or ambiguous write is not proof of a disabled native state.
+        if (wireNext !== undefined) this.nativePreloadClearedContext = undefined;
+        if (finalPayload.ducking !== undefined) this.nativeDuckingDisabledContext = undefined;
         if (wireNext?.identifier !== undefined) {
             throw new TypeError('Identifier-only preload is a low-level REST operation; use setNextTrack with a resolved Track');
         }
@@ -383,8 +390,13 @@ export class Player {
             if (response == null) throw new Error("Backend did not acknowledge player update");
             acknowledged = true;
             if (attempt && !attempt.accepted(response)) throw new Error("Backend did not accept the requested track");
+            if (finalPayload.ducking !== undefined) {
+                this.ducking = finalPayload.ducking;
+                if (finalPayload.ducking === false) this.nativeDuckingDisabledContext = context;
+            }
             if (preload && !this.destroyed) {
                 if (trackedNext === null) {
+                    this.nativePreloadClearedContext = context;
                     this.nextTrack = undefined;
                     this.nextTrackContext = undefined;
                 } else if (preload.pending() && trackedNext) {
@@ -613,7 +625,7 @@ export class Player {
 
         projectAdvancedAudio(payload, this.node, {
             audioTrackId, fading: this.fading, crossfade: this.crossfade,
-            loudnessNormalizer: this.loudnessNormalizer,
+            loudnessNormalizer: this.loudnessNormalizer, ducking: this.ducking,
             nextTrack: this.queuePreload ? null : this.getNextTrack()
         });
 
@@ -827,6 +839,19 @@ export class Player {
     /** NodeLink-only feature. See https://github.com/PerformanC/NodeLink */
     public async clearFading(): Promise<this> {
         return this.setFading({ enabled: false });
+    }
+
+    /** Local acknowledgement evidence only; automatic maintenance must also read remote state. */
+    public canRebalanceNodeLinkAudio(): boolean {
+        try {
+            return this.node.backend?.kind === 'nodelink' && disabledNodeLinkFading(this.fading) &&
+                this.crossfade?.enabled === false && this.loudnessNormalizer === false &&
+                this.ducking === false && this.nativeDuckingDisabledContext?.current() === true &&
+                this.nativePreloadClearedContext?.current() === true &&
+                !this.nextTrack && !this.queuePreload && !this.preloadOptions?.enabled && !this.preloadJob &&
+                this.audioTrackId === undefined && !playbackAttempt(this).audioSelection(this.current?.encoded ?? '')?.id &&
+                Object.keys(this.filters.toPayload()).length === 0;
+        } catch { return false; }
     }
 
     /** Remembered request, including intent suspended during cross-backend recovery. */
@@ -1572,7 +1597,7 @@ export class Player {
                 playbackAttempt(this).audioSelection(this.current.encoded) ?? { id: this.audioTrackId };
             projectAdvancedAudio(payload, this.node, {
                 audioTrackId: audioSelection.id, fading: this.fading, crossfade: this.crossfade,
-                loudnessNormalizer: this.loudnessNormalizer,
+                loudnessNormalizer: this.loudnessNormalizer, ducking: this.ducking,
                 // A source-node preload is not a valid reservation on the destination.
                 nextTrack: options[migrationRestart] ? undefined : this.queuePreload ? null : this.getNextTrack()
             }, options.suspendedFeatures);
@@ -1598,7 +1623,7 @@ export class Player {
                 if (!await this.restoreVoiceForRestart(ticket, active)) return false;
                 const payload: NodeLinkExtendedPlayerUpdate = { filters: this.filters.toPayload({ compatibleOnly: true, suspended: options.suspendedFeatures }), volume: this.volume, paused: this.paused };
                 projectAdvancedAudio(payload, this.node, {
-                    fading: this.fading, crossfade: this.crossfade, loudnessNormalizer: this.loudnessNormalizer
+                    fading: this.fading, crossfade: this.crossfade, loudnessNormalizer: this.loudnessNormalizer, ducking: this.ducking
                 }, options.suspendedFeatures);
                 if (!await this.sendRestartUpdate(payload, active)) return false;
             }

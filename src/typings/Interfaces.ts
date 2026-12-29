@@ -140,7 +140,7 @@ export interface INodeRebalanceReport {
     target: string;
     backend: BackendKind | 'unknown';
     status: 'recovered' | 'failed' | 'cancelled';
-    reason: 'migrated' | 'transfer-rejected' | 'transfer-error' | 'intent-cancelled' | 'destination-unavailable';
+    reason: 'migrated' | 'transfer-rejected' | 'transfer-error' | 'intent-cancelled' | 'destination-unavailable' | 'native-state-unsafe' | 'native-state-unavailable';
     durationMs: number;
 }
 
@@ -236,8 +236,10 @@ export interface INodeOptions {
     maxMemoryUsage?: number;
     autoMovePlayers?: boolean;
     autoRebalance?: boolean;
-    /** Additional opt-in for guarded active Lavalink-to-Lavalink transfers. */
+    /** Additional opt-in for guarded active same-backend transfers; NodeLink also requires its own opt-in. */
     autoRebalancePlaying?: boolean;
+    /** Separate opt-in: simple released NodeLink 3.10.0 playback with bounded native-state preflight. */
+    autoRebalancePlayingNodeLink?: boolean;
 }
 
 export interface ISearchOptions {

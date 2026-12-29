@@ -13,6 +13,8 @@ import { NodeHealthMonitor } from './NodeHealthMonitor';
 import { NodeState } from '../typings/types';
 import { beginRebalance } from './RebalanceTelemetry';
 import { canRebalancePlaying } from './ActiveRebalance';
+import { checkNodeLinkActiveRebalance, supportsSimpleNodeLinkMove } from './NodeLinkRebalancePreflight';
+import { playerCommandRevision } from '../players/PlayerCommandQueue';
 import type { INodeRebalanceReport } from '../typings/Interfaces';
 
 export type FailoverOptions = { maxAttempts?: number; retryDelayMs?: number; retryJitter?: number; preserveOnFailure?: boolean };
@@ -72,7 +74,8 @@ function rebalanceDestination(source: Node, player: Player, admission: RecoveryA
         if (node === source || !source.backend || node.backend?.kind !== source.backend.kind ||
             saturated.has(node.identifier) || recoveryPressure(node, now) > 0 ||
             readNodeLoadTrend(node, now).state !== 'healthy') return false;
-        return hasHeadroom(node, options, now);
+        return (source.backend?.kind !== 'nodelink' || !player.playing || player.paused || supportsSimpleNodeLinkMove(source, node)) &&
+            hasHeadroom(node, options, now);
     });
     return NodeSelector.select(candidates, options, { ...player.nodeSelection, allowUnhealthyFallback: false });
 }
@@ -125,6 +128,27 @@ export function considerAutoRebalance(source: Node): void {
                             !hasHeadroom(target, manager.options.node ?? {}, Date.now())) {
                             outcome.status = 'cancelled'; outcome.reason = 'destination-unavailable';
                             return outcome.status;
+                        }
+                        if (source.backend?.kind === 'nodelink' && player.playing && !player.paused) {
+                            const revision = playerCommandRevision(player);
+                            const targetSession = target.sessionId, targetSocket = target.socket, targetBackend = target.backend;
+                            const valid = () => !departed() && !pending.has(player) && player.node === source &&
+                                playerCommandRevision(player) === revision && player.playing && !player.paused &&
+                                canRebalancePlaying(player, source) && readNodeLoadTrend(source).rebalanceCandidate &&
+                                destinationLive() && target.sessionId === targetSession && target.socket === targetSocket &&
+                                target.backend === targetBackend && readNodeLoadTrend(target).state === 'healthy' &&
+                                recoveryPressure(target) === 0 && hasHeadroom(target, manager.options.node ?? {}, Date.now());
+                            const result = await checkNodeLinkActiveRebalance(player, source, target, valid);
+                            if (!valid()) {
+                                outcome.status = 'cancelled'; outcome.reason = 'intent-cancelled';
+                                return outcome.status;
+                            }
+                            if (result !== 'safe') {
+                                outcome.status = 'cancelled';
+                                outcome.reason = result === 'cancelled' ? 'intent-cancelled' :
+                                    result === 'unsafe' ? 'native-state-unsafe' : 'native-state-unavailable';
+                                return outcome.status;
+                            }
                         }
                         releaseReservation = reserveRecovery(target);
                         const transferring = player.transferNode(target);

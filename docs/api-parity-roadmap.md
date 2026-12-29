@@ -272,3 +272,5 @@ NyxLink now observes accepted, fresh WebSocket statistics and installed REST pro
 - Automatic rebalance outcome event, process-local aggregate counters, OpenTelemetry span/duration and private Prometheus/JSON diagnostics; failure versus cancellation classified independently of emergency failover.
 
 - Guarded active Lavalink-to-Lavalink rebalance is separately opt-in; requires fresh advancing playback evidence and conservative finite-track bounds. NodeLink active playback and cross-backend discretionary transfers remain pending native-state validation.
+
+- Simple released NodeLink-to-NodeLink active rebalance has an independent opt-in and bounded read-only native-state preflight. Complex mixer/transition playback, unobservable external mutations and cross-backend discretionary migrations remain out of scope.

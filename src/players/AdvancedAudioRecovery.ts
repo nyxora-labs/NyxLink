@@ -8,6 +8,7 @@ export interface AdvancedAudioIntent {
     fading?: NodeLinkFadingOptions;
     crossfade?: CrossfadeOptions;
     loudnessNormalizer?: boolean;
+    ducking?: boolean;
     audioTrackId?: string;
     nextTrack?: PlayerUpdatePayload['nextTrack'];
 }
@@ -20,7 +21,7 @@ export function canSendNativeAudio(node: Pick<Node, 'isNodeLink' | 'backend'>, f
 /** Copy only compatible native controls; never mutate the remembered intent. */
 export function projectAdvancedAudio(payload: NodeLinkExtendedPlayerUpdate, node: Pick<Node, 'isNodeLink' | 'backend'>,
     intent: AdvancedAudioIntent, suspended?: string[]): void {
-    for (const feature of ['fading', 'crossfade', 'loudnessNormalizer', 'nextTrack'] as const) {
+    for (const feature of ['fading', 'crossfade', 'loudnessNormalizer', 'ducking', 'nextTrack'] as const) {
         const value = intent[feature];
         if (value === undefined) continue;
         if (canSendNativeAudio(node, feature)) {

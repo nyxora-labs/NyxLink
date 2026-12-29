@@ -422,7 +422,15 @@ export class Rest {
         return players;
     }
 
-    public async getPlayer(guildId: string): Promise<IRESTGetPlayers | null> {
+    public getPlayer(guildId: string): Promise<IRESTGetPlayers | null>;
+    public getPlayer(guildId: string, options: BackendInfoOptions): Promise<IRESTGetPlayers | null>;
+    public async getPlayer(guildId: string, options?: BackendInfoOptions): Promise<IRESTGetPlayers | null> {
+        if (options !== undefined) {
+            requireGuildId(guildId);
+            const raw = await this.strictSessionRequest('GET', guildId, options);
+            validatePlayerRead(raw, guildId);
+            return raw;
+        }
         const context = this.sessionReadContext('getPlayer');
         const res = await this.request<unknown>(`${this.url}${playerPath(context.session, guildId)}`, {
             method: "GET",
@@ -823,12 +831,19 @@ export class Rest {
     }
 
     /** NodeLink-only feature. See https://github.com/PerformanC/NodeLink */
-    public async getMixLayers(guildId: string): Promise<MixLayersResponse | null> {
+    public getMixLayers(guildId: string): Promise<MixLayersResponse | null>;
+    public getMixLayers(guildId: string, options: BackendInfoOptions): Promise<MixLayersResponse | null>;
+    public async getMixLayers(guildId: string, options?: BackendInfoOptions): Promise<MixLayersResponse | null> {
         this.node.assertFeature("mix:list");
         requireGuildId(guildId);
+        const signal = options === undefined ? undefined : AbortSignal.any([
+            ...(options.signal ? [options.signal] : []), AbortSignal.timeout(backendRestTimeout(options.timeoutMs))
+        ]);
+        signal?.throwIfAborted();
         const res = await this.featureRequest<unknown>("mix:list", { guildId }, {
-            headers: this.authHeaders
+            headers: this.authHeaders, ...(signal ? { signal } : {})
         }, validateMixLayers);
+        signal?.throwIfAborted();
         return res == null ? null : res as MixLayersResponse;
     }
 

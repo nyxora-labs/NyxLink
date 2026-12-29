@@ -2212,6 +2212,7 @@ export interface INodeOptions {
     autoMovePlayers?: boolean;
     autoRebalance?: boolean;
     autoRebalancePlaying?: boolean;
+    autoRebalancePlayingNodeLink?: boolean;
 }
 ```
 
@@ -2225,7 +2226,7 @@ export interface INodeRebalanceReport {
     target: string;
     backend: BackendKind | 'unknown';
     status: 'recovered' | 'failed' | 'cancelled';
-    reason: 'migrated' | 'transfer-rejected' | 'transfer-error' | 'intent-cancelled' | 'destination-unavailable';
+    reason: 'migrated' | 'transfer-rejected' | 'transfer-error' | 'intent-cancelled' | 'destination-unavailable' | 'native-state-unsafe' | 'native-state-unavailable';
     durationMs: number;
 }
 ```
@@ -5087,6 +5088,7 @@ export declare class Player {
     setFading(fading: IFadingOptions): Promise<this>;
     setFading(fading: NodeLinkFadingOptions): Promise<this>;
     clearFading(): Promise<this>;
+    canRebalanceNodeLinkAudio(): boolean;
     getCrossfade(): CrossfadeOptions | undefined;
     getCrossfadeStatus(): 'unavailable' | 'suspended' | 'unknown' | 'disabled' | 'configured';
     getAudioTelemetry(): Promise<NodeLinkPlayerTelemetry | undefined>;
@@ -5674,6 +5676,7 @@ export declare class Rest {
     clearSponsorBlock(guildId: string): Promise<void>;
     getPlayers(): Promise<IRESTGetPlayers[] | null>;
     getPlayer(guildId: string): Promise<IRESTGetPlayers | null>;
+    getPlayer(guildId: string, options: BackendInfoOptions): Promise<IRESTGetPlayers | null>;
     getPlayerSnapshot(guildId: string, options?: BackendInfoOptions): Promise<BackendPlayerSnapshot>;
     getPlayerSnapshots(options?: BackendInfoOptions): Promise<BackendPlayerSnapshot[]>;
     patchSession(patch: SessionPatchOptions, options?: BackendInfoOptions): Promise<SessionUpdateResponse>;
@@ -5711,6 +5714,7 @@ export declare class Rest {
         volume?: number;
     }): Promise<MixLayerCreated | null>;
     getMixLayers(guildId: string): Promise<MixLayersResponse | null>;
+    getMixLayers(guildId: string, options: BackendInfoOptions): Promise<MixLayersResponse | null>;
     updateMixLayerVolume(guildId: string, mixId: string, volume: number): Promise<void>;
     removeMixLayer(guildId: string, mixId: string): Promise<void>;
     loadSearch(query: string, options?: LavaSearchOptions): Promise<LavaSearchResult | null>;

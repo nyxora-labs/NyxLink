@@ -185,3 +185,5 @@ NyxLink now observes accepted, fresh WebSocket statistics and installed REST pro
 - NyxLink-owned rebalance observability: terminal outcome event, detached aggregate stats and authenticated private metrics; no upstream API changes.
 
 - NyxLink active Lavalink maintenance policy uses admitted gateway position updates, exact playback identity and conservative eligibility; no new backend routes. NodeLink remains idle/paused only for automatic maintenance pending native transition/mixer validation.
+
+- NodeLink-native active maintenance uses the released player and mix-list reads with cancellation and a two-second deadline, verifies simple audio state, and remembers explicit ducking intent. No new backend endpoints claimed.

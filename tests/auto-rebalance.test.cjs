@@ -249,3 +249,94 @@ test('confirmed idle players are preferred to a registered active candidate',asy
   await overloaded(t,x);
   assert.equal(idleMoves,1);assert.equal(x.moves(),0);
 });
+
+
+async function nativeFixture(t){
+  const x=setup(t),track=activeFixture(x);track.backend='nodelink';
+  for(const node of [x.node,x.target]){
+    node.backend=BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true});node.isNodeLink=true;
+  }
+  x.manager.options.node.autoRebalance=true;x.manager.options.node.autoRebalancePlaying=true;
+  x.manager.options.node.autoRebalancePlayingNodeLink=true;
+  await x.player.clearFading();await x.player.clearCrossfade();
+  await x.player.setLoudnessNormalizer(false);
+  await x.player.updatePlayer({ducking:false});
+  await x.player.clearNextTrack();
+  assert.equal(x.player.canRebalanceNodeLinkAudio(),true);
+  const remote=()=>({guildId:x.player.guildId,track:track.toJSON(),volume:x.player.volume,paused:false,
+    state:{connected:true,position:track.position,time:Date.now(),ping:30},fading:{enabled:false},
+    crossfade:{enabled:false},loudnessNormalizer:false,filters:{},voice:{token:'private-voice-fixture'}});
+  x.node.rest.getPlayer=async(_guild,options)=>{assert.ok(options.signal);assert.equal(options.timeoutMs,2000);return remote();};
+  x.node.rest.getMixLayers=async(_guild,options)=>{assert.ok(options.signal);assert.equal(options.timeoutMs,2000);return {mixes:[]};};
+  await x.cycle(3.8,.1);await x.cycle(3.8,.1);await x.cycle(3.8,.1);
+  await position(t,x,20000);await position(t,x,25000);
+  return {...x,track,remote,trigger:async()=>{await x.sample(x.node,3.8);await x.settle();}};
+}
+
+test('third opt-in permits simple NodeLink active rebalancing after both confirmed native reads',{timeout:5000},async t=>{
+  const x=await nativeFixture(t);
+  x.manager.options.node.autoRebalancePlayingNodeLink=false;
+  await x.trigger();assert.equal(x.moves(),0);
+  x.manager.options.node.autoRebalancePlayingNodeLink=true;
+  const completed=deferred();x.manager.once('playerNodeRebalance',(_,report)=>completed.resolve(report));
+  await x.trigger();
+  assert.equal((await completed.promise).status,'recovered');
+  assert.equal(x.moves(),1);assert.equal(x.player.node,x.target);
+});
+
+test('NodeLink native preflight rejects actual active layers',{timeout:5000},async t=>{
+  const x=await nativeFixture(t);
+  x.node.rest.getMixLayers=async()=>({mixes:[{id:'fixture-mix',track:x.track.toJSON(),volume:.5,position:1000,startTime:1}]});
+  const completed=deferred();x.manager.once('playerNodeRebalance',(_,report)=>completed.resolve(report));
+  await x.trigger();
+  assert.equal((await completed.promise).reason,'native-state-unsafe');
+  assert.equal(x.moves(),0);assert.equal(x.player.node,x.node);
+});
+
+test('NodeLink preflight cancels even when an intervening command has finished before the read',{timeout:5000},async t=>{
+  const x=await nativeFixture(t),entered=deferred(),gate=deferred();
+  x.node.rest.getPlayer=async()=>{entered.resolve();await gate.promise;return x.remote();};
+  const completed=deferred();x.manager.once('playerNodeRebalance',(_,report)=>completed.resolve(report));
+  await x.trigger();await entered.promise;
+  await x.player.updatePlayer({volume:x.player.volume});
+  assert.equal(x.player.pendingCommands,0);
+  gate.resolve();
+  assert.equal((await completed.promise).reason,'intent-cancelled');
+  assert.equal(x.moves(),0);
+});
+
+test('a rejected or missing NodeLink state read is fail-closed and does not report raw errors',{timeout:5000},async t=>{
+  const x=await nativeFixture(t);
+  x.node.rest.getPlayer=async()=>{throw Error('private-backend-token');};
+  const completed=deferred();x.manager.once('playerNodeRebalance',(_,report)=>completed.resolve(report));
+  await x.trigger();
+  const report=await completed.promise;
+  assert.equal(report.reason,'native-state-unavailable');assert.equal(x.moves(),0);
+  assert.doesNotMatch(JSON.stringify(report),/private-backend-token|private-voice-fixture/);
+});
+
+test('native clear acknowledgements are invalidated on replacement session',async t=>{
+  const x=await nativeFixture(t);
+  x.node.sessionId='replacement-source';
+  assert.equal(x.player.canRebalanceNodeLinkAudio(),false);
+  await x.trigger();assert.equal(x.moves(),0);
+});
+
+
+test('simple NodeLink maintenance restores the acknowledged disabled ducking intent on the destination',{timeout:5000},async t=>{
+  const {Player}=require('../dist');
+  const x=await nativeFixture(t);
+  x.player.transferNode=Player.prototype.transferNode.bind(x.player);
+  x.player.voice.connect=async()=>{};
+  const requests=[];
+  x.target.rest.updatePlayer=async(guildId,payload)=>{requests.push(payload);return {guildId,...payload};};
+  x.target.rest.destroyPlayer=async()=>null;
+  x.node.rest.destroyPlayer=async()=>null;
+  const done=deferred();x.manager.once('playerNodeRebalance',(_,report)=>done.resolve(report));
+  await x.trigger();
+  assert.equal((await done.promise).status,'recovered');
+  const restored=requests.find(request=>request.track?.encoded===x.track.encoded);
+  assert.equal(restored.ducking,false);assert.equal(restored.fading.enabled,false);
+  assert.equal(restored.crossfade.enabled,false);assert.equal(restored.loudnessNormalizer,false);
+  assert.equal(restored.position,25000);assert.equal(x.player.node,x.target);
+});

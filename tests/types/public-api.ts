@@ -471,3 +471,8 @@ void rebalanceStats; void rebalanceOperation;
 
 const guardedRebalanceOptions: import('../../dist').INodeOptions = { autoRebalance: true, autoRebalancePlaying: true };
 void guardedRebalanceOptions;
+
+const nativeRebalanceOptions: import('../../dist').INodeOptions = { autoRebalance: true, autoRebalancePlaying: true, autoRebalancePlayingNodeLink: true };
+void nativeRebalanceOptions;
+const simpleNativeIntent: boolean = player.canRebalanceNodeLinkAudio();
+void simpleNativeIntent;
