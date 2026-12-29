@@ -532,12 +532,13 @@
             {
               "method": "GET",
               "path": "/v4/profiler",
-              "disposition": "partial",
+              "disposition": "sdk",
               "sdk": [
-                "getNodeLinkProfilerStatus"
+                "getNodeLinkProfilerStatus",
+                "collectNodeLinkProfilerSnapshots"
               ],
               "operation": "profiler:status",
-              "note": "Non-streaming status; SSE is excluded."
+              "note": "Non-streaming status and bounded native SSE collection; allocation sampling excluded."
             },
             {
               "method": "POST",
@@ -552,8 +553,11 @@
             {
               "method": "GET",
               "path": "/v4/profiler?stream=true",
-              "disposition": "excluded",
-              "note": "Server-owned diagnostic SSE, not a playback stream."
+              "disposition": "sdk",
+              "note": "Explicit bounded read-only status streaming; no remote allocation sampling, raw messages or inspector.",
+              "sdk": [
+                "collectNodeLinkProfilerSnapshots"
+              ]
             }
           ]
         },

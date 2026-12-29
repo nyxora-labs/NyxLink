@@ -4635,6 +4635,43 @@ export interface NodeLinkProfilerSnapshot {
 }
 ```
 
+## NodeLinkProfilerStreamOptions
+
+[Source declaration](../src/backends/NodeLinkProfilerStream.ts)
+
+```ts
+export interface NodeLinkProfilerStreamOptions extends NodeLinkProfilerOptions {
+    allowStreaming: true;
+    intervalMs?: number;
+    sampleCount?: number;
+}
+```
+
+## NodeLinkProfilerStreamSample
+
+[Source declaration](../src/backends/NodeLinkProfilerStream.ts)
+
+```ts
+export interface NodeLinkProfilerStreamSample {
+    timestamp: number;
+    snapshot: NodeLinkProfilerSnapshot;
+    warnings: NodeLinkProfilerWarning[];
+}
+```
+
+## NodeLinkProfilerWarning
+
+[Source declaration](../src/backends/NodeLinkProfilerStream.ts)
+
+```ts
+export interface NodeLinkProfilerWarning {
+    level: 'warn';
+    type: 'heap_pressure' | 'heap_growth_spike' | 'rss_growth_spike' | 'old_space_growth_suspect';
+    pid: number | null;
+    kind: 'master' | 'worker' | 'sourceWorker';
+}
+```
+
 ## NodeLinkRoutePlannerSnapshot
 
 [Source declaration](../src/backends/RoutePlannerContracts.ts)
@@ -6104,6 +6141,7 @@ export declare class Rest {
     getNodeLinkMetrics(options?: NodeLinkMetricsOptions): Promise<string>;
     getMetrics(): Promise<string | null>;
     getNodeLinkProfilerStatus(options: NodeLinkProfilerOptions): Promise<NodeLinkProfilerSnapshot>;
+    collectNodeLinkProfilerSnapshots(options: NodeLinkProfilerStreamOptions): Promise<NodeLinkProfilerStreamSample[]>;
     runNodeLinkProfilerCommand(options: NodeLinkProfilerCommandOptions): Promise<NodeLinkProfilerCommandResult>;
     getNodeLinkWorkerSnapshots(): Promise<NodeLinkWorkerSnapshot[]>;
     getWorkers(): Promise<NodeLinkResponse<any[]> | null>;

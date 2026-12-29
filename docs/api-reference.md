@@ -152,3 +152,7 @@ Use `node.rest.getLavalinkMetrics(['jvm_memory_bytes_used'], { endpoint: '/inter
 ### NodeLink source HEAD metadata
 
 `node.rest.getNodeLinkSourceStreamInfo(encodedTrack, { format: 'passthrough', allowSourceResolution: true, range: 'bytes=0-43' })` asks the pinned NodeLink server for selected original-source representation metadata without downloading audio. For `format: 'formats'`, HEAD reports the JSON representation length; the actual list requires `getStreamFormats`. Source resolution is explicit (server-side provider or HTTP-origin work can occur). A 200 response may ignore a range; use `rangeApplied` and do not infer audible seek success. No raw provider URL or response headers are returned.
+
+### Bounded NodeLink profiler SSE
+
+Call `node.rest.collectNodeLinkProfilerSnapshots({ code, scope: 'master', allowStreaming: true, sampleCount: 3, intervalMs: 2000 })` for an explicitly requested, bounded collection of native status events. Authentication stays in headers; TLS is required outside explicitly permitted numeric loopback HTTP. Returns typed snapshots and warning codes only, not allocation callsites, raw error messages or inspector URLs. The SDK closes the client stream at the sample/time/byte limit, does not reconnect automatically, and does not certify server-side cleanup after an early disconnect. Use `getNodeLinkProfilerStatus` for one snapshot.

@@ -1,3 +1,4 @@
+import { profilerStreamQuery, collectProfilerStream, type NodeLinkProfilerStreamOptions, type NodeLinkProfilerStreamSample } from '../backends/NodeLinkProfilerStream';
 import { sourceStreamHeadQuery, readSourceStreamHeadInfo, type NodeLinkSourceStreamHeadOptions, type NodeLinkSourceStreamHeadInfo } from '../backends/NodeLinkSourceStreamHead';
 import { decodedStreamQuery, readDecodedStreamInfo, type NodeLinkDecodedStreamOptions, type NodeLinkDecodedStreamInfo } from '../backends/NodeLinkDecodedStream';
 import { readBackendPlayerSnapshot, type BackendPlayerSnapshot } from '../backends/BackendPlayerSnapshot';
@@ -1348,6 +1349,45 @@ export class Rest {
         const result = readNodeLinkProfilerSnapshot(raw, options.scope ?? 'all');
         backend?.recordFeature(route.feature, 'available');
         return result;
+    }
+
+    /** Collect a bounded number of native SSE status snapshots, without allocation profiling. */
+    public async collectNodeLinkProfilerSnapshots(options: NodeLinkProfilerStreamOptions): Promise<NodeLinkProfilerStreamSample[]> {
+        const { query, sampleCount, timeout } = profilerStreamQuery(this.url, options);
+        const backend = this.node.backend;
+        if (backend?.kind !== 'nodelink' || backend.version !== '3.10.0' || !this.node.isNodeLink) throw new FeatureUnavailableError('profiler:status', backend?.kind ?? 'unknown');
+        const route = this.extensionRoute('profiler:status', { query });
+        this.node.assertFeature(route.feature);
+        const current = this.circuitContext();
+        const signal = options.signal ? AbortSignal.any([options.signal,AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
+        signal.throwIfAborted();
+        if (!current()) throw new Error('NodeLink profiler stream context changed');
+        try {
+            const response = await this.streamRequest(this.url + route.path, {
+                method: route.method, headers: {...this.authHeaders,'X-NodeLink-Code':options.code,
+                    Accept:'text/event-stream','Accept-Encoding':'identity'}, signal
+            },timeout);
+            const abort = () => response.stream.destroy();
+            signal.addEventListener('abort',abort,{once:true});
+            try {
+                signal.throwIfAborted();
+                if (!current()) throw new Error('NodeLink profiler stream context changed');
+                const mime = response.headers['content-type'];
+                if (response.statusCode !== 200 || typeof mime !== 'string' || mime.split(';',1)[0].trim().toLowerCase() !== 'text/event-stream' ||
+                    (response.headers['content-encoding'] !== undefined && response.headers['content-encoding'] !== 'identity')) throw new ProtocolResponseError('NodeLink profiler SSE','representation');
+                const result = await collectProfilerStream(response.stream,options.scope ?? 'all',sampleCount,signal,current);
+                signal.throwIfAborted();
+                if (!current()) throw new Error('NodeLink profiler stream context changed');
+                backend.recordFeature(route.feature,'available');
+                return result;
+            } finally { signal.removeEventListener('abort',abort); response.stream.destroy(); }
+        } catch(error) {
+            signal.throwIfAborted();
+            if (!current()) throw new Error('NodeLink profiler stream context changed');
+            if (error instanceof HttpError) throw new HttpError(error.statusCode);
+            if (error instanceof ProtocolResponseError) throw error;
+            throw new Error('NodeLink profiler stream failed');
+        }
     }
 
     /** Explicit administrative action. A timeout does not imply rollback on the remote node. */

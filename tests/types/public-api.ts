@@ -525,3 +525,7 @@ void createdHead;
 const sourceHeadOptions: import('../../dist').NodeLinkSourceStreamHeadOptions = { format: 'passthrough', allowSourceResolution: true, range: 'bytes=0-43' };
 const sourceHead: Promise<import('../../dist').NodeLinkSourceStreamHeadInfo> = node.rest.getNodeLinkSourceStreamInfo('encoded', sourceHeadOptions);
 void sourceHead;
+
+const profilerStreamOptions: import('../../dist').NodeLinkProfilerStreamOptions = { code:'operator-code', allowStreaming:true, scope:'master', sampleCount:2 };
+const profilerSamples: Promise<import('../../dist').NodeLinkProfilerStreamSample[]> = node.rest.collectNodeLinkProfilerSnapshots(profilerStreamOptions);
+void profilerSamples;

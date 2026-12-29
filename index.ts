@@ -180,6 +180,7 @@ export type { BackendPluginEventContext, BackendPluginEventDefinition, BackendPl
 export type { BackendInfoSnapshot, BackendInfoOptions, LavalinkMetricsOptions, NodeLinkTrackStreamOptions, NodeLinkTrackStreamInfo, NodeLinkMetricsAuthorization, NodeLinkMetricsOptions } from './src/backends/BackendRestContracts';
 
 export type { NodeLinkProfilerAction, NodeLinkProfilerCommandOptions, NodeLinkProfilerCommandProcess, NodeLinkProfilerCommandResult } from './src/backends/NodeLinkDiagnostics';
+export type { NodeLinkProfilerStreamOptions, NodeLinkProfilerStreamSample, NodeLinkProfilerWarning } from './src/backends/NodeLinkProfilerStream';
 
 export type { NodeLinkConnectionQuality, NodeLinkConnectionSnapshot, NodeLinkTrackEncodeInput } from './src/backends/BackendRestContracts';
 

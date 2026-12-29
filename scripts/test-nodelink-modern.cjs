@@ -409,6 +409,10 @@ let seekMetadataProbe = { status: 'not-run' };
           assert.equal(node.backend.featureStatus('metrics'),'available');
           assert.equal(node.circuit.state,'closed');
           checks.push('official 3.10 empty noncluster workers, connection projection and authenticated Prometheus metrics (invalid auth rejected)');
+          const snapshots=await node.rest.collectNodeLinkProfilerSnapshots({code:backend.password,scope:'master',allowLoopbackHttp:true,allowStreaming:true,sampleCount:2,intervalMs:700,timeoutMs:10000});
+          assert.equal(snapshots.length,2);
+          for(const sample of snapshots){assert.equal(sample.snapshot.scope,'master');assert.equal(sample.snapshot.master.success,true);assert.ok(Number.isSafeInteger(sample.snapshot.master.memory.rss));assert.ok(Array.isArray(sample.warnings));}
+          checks.push('official NodeLink 3.10 bounded native profiler master SSE snapshots');
         }
       } finally {
         try {
@@ -417,7 +421,7 @@ let seekMetadataProbe = { status: 'not-run' };
           }
         } finally {await manager.shutdown();}
       }
-    },{streaming:true,mix:true,hls:process.env.NYXLINK_NODELINK_PROFILE==='release',metrics:process.env.NYXLINK_NODELINK_PROFILE==='release'});
+    },{streaming:true,mix:true,hls:process.env.NYXLINK_NODELINK_PROFILE==='release',metrics:process.env.NYXLINK_NODELINK_PROFILE==='release',profiler:process.env.NYXLINK_NODELINK_PROFILE==='release'});
   } catch(error) {failure=error instanceof Error?error.message:String(error);}
   const report={scope:'modern NodeLink isolated API; no Discord audio',version,image,checks,seekEvidence,seekWireProbes,seekMetadataProbe,passed:!failure,...(failure?{error:failure}:{})};
   await fs.mkdir('.runtime/extensions',{recursive:true});
