@@ -2214,6 +2214,7 @@ export interface INodeOptions {
     autoRebalancePlaying?: boolean;
     autoRebalancePlayingNodeLink?: boolean;
     autoRebalanceCrossBackend?: boolean;
+    autoRebalanceCrossBackendQueue?: boolean;
 }
 ```
 

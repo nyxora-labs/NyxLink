@@ -242,6 +242,8 @@ export interface INodeOptions {
     autoRebalancePlayingNodeLink?: boolean;
     /** Separate opt-in: idle/paused, simple cross-backend maintenance on verified releases. */
     autoRebalanceCrossBackend?: boolean;
+    /** Allow at most eight portable queue/history entries to be resolved before a cross-backend move. */
+    autoRebalanceCrossBackendQueue?: boolean;
 }
 
 export interface ISearchOptions {

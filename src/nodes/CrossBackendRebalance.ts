@@ -6,6 +6,7 @@ import { awaitWithAbort } from '../tracks/AbortableLookup';
 import { validatePlayerRead } from '../backends/ProtocolValidation';
 import { validateMixLayers } from '../backends/NodeLinkMixContracts';
 import { disabledNodeLinkFading, type NodeLinkPreflightResult } from './NodeLinkRebalancePreflight';
+import { capturePortableLists, isPortableRecording, portableListsEligible } from '../players/PortableQueueMigration';
 import { NodeState } from '../typings/types';
 
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -13,26 +14,21 @@ const verifiedRelease = (node: Node): boolean =>
     node.backend?.kind === 'lavalink' && node.backend.version === '4.3.0' && !node.isNodeLink ||
     node.backend?.kind === 'nodelink' && node.backend.version === '3.10.0' && node.isNodeLink;
 
-/** First cross-backend maintenance policy: do not infer portability of queued,
- * historical, native or externally managed playback state. */
+/** Cross-backend maintenance accepts only explicitly admitted portable recordings;
+ * never infer portability of native or externally managed playback state. */
 export function canCrossBackendRebalance(player: Player, source: Node, target: Node): boolean {
     try {
         if (player.manager.options.node?.autoRebalanceCrossBackend !== true || player.node !== source ||
             !verifiedRelease(source) || !verifiedRelease(target) || source.backend?.kind === target.backend?.kind ||
             source.state !== NodeState.READY || target.state !== NodeState.READY || !source.connected || !target.connected ||
             !source.sessionId || !target.sessionId || source.destroyed || target.destroyed ||
-            player.queue.size !== 0 || player.previous.length !== 0 || !player.canRebalancePortableAudio() ||
+            !portableListsEligible(player, source, target) || !player.canRebalancePortableAudio() ||
             !player.voice.sessionId || !player.voice.token || !player.voice.endpoint ||
             source.isNodeLink && source.backend?.featureStatus('mix:list') === 'unavailable') return false;
         if (!player.current) return !player.playing;
         if (!player.paused) return false;
         const track = player.current, info = track.getInfo();
-        return (!track.backend || track.backend === source.backend?.kind) && track.pluginInfo?.needsStream !== true &&
-            typeof info.uri === 'string' && /^https?:\/\//i.test(info.uri) && !!info.identifier && !!info.sourceName &&
-            source.backend?.supports('source:' + info.sourceName.toLowerCase()) === true &&
-            target.backend?.supports('source:' + info.sourceName.toLowerCase()) === true &&
-            info.isStream === false && info.isSeekable === true && Number.isFinite(info.length) && info.length > 0 &&
-            Number.isFinite(info.position) && info.position >= 0 && info.length - info.position >= 2000;
+        return isPortableRecording(track, source, target) && info.length - info.position >= 2000;
     } catch { return false; }
 }
 
@@ -44,7 +40,9 @@ export async function checkCrossBackendRebalance(player: Player, source: Node, t
     const sourceSession = source.sessionId, sourceSocket = source.socket, sourceBackend = source.backend;
     const targetSession = target.sessionId, targetSocket = target.socket, targetBackend = target.backend;
     const manager = player.manager;
-    const current = () => valid() && !player.destroyed && !manager.destroyed &&
+    let lists: ReturnType<typeof capturePortableLists>;
+    try { lists = capturePortableLists(player); } catch { return 'unsafe'; }
+    const current = () => lists.matches() && valid() && !player.destroyed && !manager.destroyed &&
         player.current === track && player.paused === paused && player.playing === playing &&
         guard.isCurrent(ticket) && playerCommandRevision(player) === revision && player.pendingCommands === 0 &&
         manager.players.get(player.guildId) === player && manager.nodes.nodes.get(source.identifier) === source &&
@@ -100,8 +98,9 @@ export function authorizeCrossBackendRebalance(player: Player, source: Node, tar
     const voice = { session: player.voice.sessionId, token: player.voice.token, endpoint: player.voice.endpoint };
     const sourceIdentity = [source.backend, source.sessionId, source.socket] as const;
     const targetIdentity = [target.backend, target.sessionId, target.socket] as const;
+    const lists = capturePortableLists(player);
     const permit: Permit = { target, ticket: playbackGuard(player).ticket + 1, verify: () =>
-        player.manager.options.node?.autoRebalance === true && canCrossBackendRebalance(player, source, target) &&
+        lists.matches() && player.manager.options.node?.autoRebalance === true && canCrossBackendRebalance(player, source, target) &&
         playerCommandRevision(player) === revision + 1 && player.pendingCommands === 1 &&
         player.current === track && track?.getInfo().position === position && player.paused === paused &&
         player.playing === playing && player.volume === volume && player.voiceChannelId === channel &&

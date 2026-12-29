@@ -3,6 +3,7 @@ import type { FailoverReasonCode } from '../typings/Interfaces';
 import type { Player } from '../entities/Player';
 import type { Node } from '../entities/Node';
 import type { Track } from '../entities/Track';
+import { capturePortableLists, preparePortableLists } from './PortableQueueMigration';
 import { takeCrossBackendPermit } from '../nodes/CrossBackendRebalance';
 import { NodeSelector } from '../nodes/NodeSelector';
 import { TrackCodec } from '../tracks/TrackCodec';
@@ -93,14 +94,20 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
         observe('select-target', 'acknowledged');
         if (!active()) { report('cancelled', undefined, 'intent-cancelled'); return false; }
         const mixOptions = player.manager.options.node?.mixRecovery;
-        const mixes = mixOptions && source.isNodeLink ? await captureMixRecovery(player, source, mixOptions, active, guard.signal) : undefined;
+        const mixes = !crossBackendPermit && mixOptions && source.isNodeLink ? await captureMixRecovery(player, source, mixOptions, active, guard.signal) : undefined;
         if (!active()) { report('cancelled', undefined, 'intent-cancelled'); return false; }
         const original = player.current;
         const sourceUnchanged = () => !requireExactTrack || matchesIdentity(source, sourceIdentity);
         if (!sourceUnchanged() || crossBackendPermit && !crossBackendPermit()) { report('cancelled', undefined, 'intent-cancelled'); return false; }
         observe('resolve-track', 'started');
-        const resolved = original ? await TrackResolver.resolve(original, target, source, guard.signal, requireExactTrack) : null;
-        if (!active() || !sourceUnchanged() || player.current !== original || crossBackendPermit && !crossBackendPermit()) { observe('resolve-track', 'cancelled'); report('cancelled', undefined, 'intent-cancelled'); return false; }
+        const lists = crossBackendPermit ? capturePortableLists(player) : undefined;
+        // Shared upper bound for current + all library lookups. Ordinary
+        // transfers retain their previous per-track timeout.
+        const lookupSignal = lists?.originals.length ? AbortSignal.any([guard.signal, AbortSignal.timeout(8000)]) : guard.signal;
+        const resolved = original ? await TrackResolver.resolve(original, target, source, lookupSignal, requireExactTrack) : null;
+        const preparedLists = lists ? await preparePortableLists(player, lists, source, target, lookupSignal,
+            () => active() && sourceUnchanged() && crossBackendPermit?.() === true) : undefined;
+        if (!active() || !sourceUnchanged() || player.current !== original || crossBackendPermit && !crossBackendPermit() || lists && !lists.matches()) { observe('resolve-track', 'cancelled'); report('cancelled', undefined, 'intent-cancelled'); return false; }
         observe('resolve-track', 'acknowledged');
         const snapshot = {
             position: original?.getInfo().position, playing: player.playing, paused: player.paused,
@@ -137,6 +144,7 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
             player.paused = snapshot.paused;
             player.set('lastState', snapshot.lastState);
             player.set('lastKnownPosition', snapshot.lastKnownPosition);
+            preparedLists?.rollback();
             for (const [track, backend] of tagged) track.backend = backend;
             restoreAttempt(ticket);
             // Storage observers can throw; target cleanup still must be attempted.
@@ -162,6 +170,11 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
             return false;
         }
         observe('restore-player', 'acknowledged');
+        if (preparedLists && !preparedLists.install()) {
+            await runRollback();
+            report('cancelled', undefined, 'intent-cancelled');
+            return false;
+        }
         for (const track of [...player.queue.tracks, ...player.previous]) {
             if (track.backend === undefined && source.backend?.kind !== undefined) {
                 tagged.set(track, track.backend);
@@ -170,7 +183,7 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
         }
         observe('persist-snapshot', 'started');
         await persist();
-        if (!active()) {
+        if (!active() || preparedLists && !preparedLists.matchesInstalled()) {
             await runRollback();
             report('cancelled', undefined, 'intent-cancelled');
             return false;

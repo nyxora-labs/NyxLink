@@ -467,3 +467,97 @@ test('cross-backend eligibility requires an advertised provider and verified rel
   x.target.backend=BackendDetector.detect({version:{semver:'3.11.0'},isNodelink:true,sourceManagers:['youtube']});
   assert.equal(canCrossBackendRebalance(x.player,x.node,x.target),false);
 });
+
+function portableQueueFixture(t,reverse=false){
+  const {Player}=require('../dist'),{createTrack}=require('./helpers/player.cjs');
+  const x=crossFixture(t,reverse);
+  x.manager.options.node.autoRebalanceCrossBackendQueue=true;
+  const queued=createTrack('queue-portable'),history=createTrack('history-portable');
+  queued.backend=x.node.backend.kind;history.backend=x.node.backend.kind;
+  queued.userData.custom='keep';queued.origin='fixture-origin';queued.setRequester({id:'fixture-requester'});
+  queued.retries=2;history.position=history.duration;
+  x.player.queue.add(queued);x.player.previous.push(history);
+  const track=x.player.current,entries=[track,queued,history],calls=[];
+  x.player.transferNode=Player.prototype.transferNode.bind(x.player);
+  x.player.voice.connect=async()=>{};
+  let updates=0,deletes=0;
+  x.target.rest.updatePlayer=async(guildId,payload)=>{updates++;return {guildId,...payload};};
+  x.target.rest.destroyPlayer=async()=>null;
+  x.node.rest.destroyPlayer=async()=>{deletes++;};
+  const load=async uri=>{
+    calls.push(uri);const original=entries.find(entry=>entry.getInfo().uri===uri);
+    assert.ok(original);return {loadType:'track',data:{...original.toJSON(),encoded:'target-'+original.encoded}};
+  };
+  x.target.rest.loadTracks=load;
+  const finished=()=>{const done=deferred();x.manager.once('playerNodeRebalance',(_,report)=>done.resolve(report));return done.promise;};
+  return {...x,queued,history,track,calls,load,finished,updates:()=>updates,deletes:()=>deletes};
+}
+test('bounded queue/history cross migration installs all destination encodings and persists order',{timeout:5000},async t=>{
+  const x=portableQueueFixture(t);
+  const duplicate=x.queued.clone();duplicate.userData.custom='separate';
+  x.player.queue.add(duplicate);
+  const done=x.finished();await crossCycles(x);
+  assert.equal((await done).status,'recovered');
+  assert.equal(x.player.node,x.target);assert.equal(x.calls.length,4);assert.equal(x.deletes(),1);
+  assert.deepEqual(x.player.queue.tracks.map(track=>track.encoded),['target-'+x.queued.encoded,'target-'+x.queued.encoded]);
+  assert.notEqual(x.player.queue.first,x.queued);assert.notEqual(x.player.queue.tracks[0],x.player.queue.tracks[1]);
+  assert.deepEqual(x.player.queue.tracks.map(track=>track.userData.custom),['keep','separate']);
+  assert.equal(x.player.queue.first.requester.id,'fixture-requester');
+  assert.equal(x.player.queue.first.origin,'fixture-origin');assert.equal(x.player.queue.first.retries,2);
+  assert.equal(x.player.previous[0].position,x.history.duration);assert.equal(x.player.previous[0].backend,'nodelink');
+  assert.equal(x.queued.backend,'lavalink');assert.equal(x.history.backend,'lavalink');
+  await x.manager.database.flush();
+  const stored=await x.manager.database.get('players.'+x.player.guildId);
+  assert.equal(stored.node,x.target.identifier);assert.deepEqual(stored.queue.map(track=>track.backend),['nodelink','nodelink']);
+  assert.equal(stored.previous[0].encoded,'target-'+x.history.encoded);
+});
+test('unresolvable queue recording aborts before restoring any destination player',{timeout:5000},async t=>{
+  const x=portableQueueFixture(t);
+  x.target.rest.loadTracks=async uri=>uri===x.queued.getInfo().uri?{loadType:'empty',data:{}}:x.load(uri);
+  const done=x.finished();await crossCycles(x);
+  assert.equal((await done).status,'failed');
+  assert.equal(x.player.node,x.node);assert.equal(x.player.current,x.track);
+  assert.equal(x.player.queue.first,x.queued);assert.equal(x.player.previous[0],x.history);
+  assert.equal(x.updates(),0);assert.equal(x.deletes(),0);
+});
+test('queue edits during bounded list resolution are not discarded',{timeout:5000},async t=>{
+  const x=portableQueueFixture(t),{createTrack}=require('./helpers/player.cjs');
+  const entered=deferred(),gate=deferred();
+  x.target.rest.loadTracks=async uri=>{if(uri===x.queued.getInfo().uri){entered.resolve();await gate.promise;}return x.load(uri);};
+  const done=x.finished();await crossCycles(x);await entered.promise;
+  const added=createTrack('user-new');x.player.queue.add(added);gate.resolve();
+  assert.notEqual((await done).status,'recovered');
+  assert.deepEqual(x.player.queue.tracks,[x.queued,added]);assert.equal(x.player.node,x.node);
+  assert.equal(x.updates(),0);assert.equal(x.deletes(),0);
+});
+test('failed owner persistence rolls back original queue/history and retains concurrent additions',{timeout:5000},async t=>{
+  const x=portableQueueFixture(t),{createTrack}=require('./helpers/player.cjs');
+  const set=x.manager.database.set.bind(x.manager.database),added=createTrack('concurrent-user-entry');
+  const key='players.'+x.player.guildId+'.node';
+  let failed=false;
+  x.manager.database.set=async(k,v)=>{
+    if(!failed&&k===key&&v===x.target.identifier){failed=true;x.player.queue.add(added);throw Error('owner write rejected');}
+    return set(k,v);
+  };
+  const done=x.finished();await crossCycles(x);
+  assert.equal((await done).status,'failed');assert.equal(failed,true);
+  assert.equal(x.player.node,x.node);assert.equal(x.player.current,x.track);
+  assert.deepEqual(x.player.queue.tracks,[x.queued,added]);assert.deepEqual(x.player.previous,[x.history]);
+  assert.equal(x.deletes(),0);
+  await x.manager.database.flush();
+  const stored=await x.manager.database.get('players.'+x.player.guildId);
+  assert.equal(stored.node,x.node.identifier);assert.deepEqual(stored.queue.map(t=>t.encoded),[x.queued.encoded,added.encoded]);
+});
+test('queue flag, total entry cap and recording provenance are enforced before REST',async t=>{
+  const x=portableQueueFixture(t);
+  const {canCrossBackendRebalance}=require('../dist/src/nodes/CrossBackendRebalance.js');
+  assert.equal(canCrossBackendRebalance(x.player,x.node,x.target),true);
+  x.manager.options.node.autoRebalanceCrossBackendQueue=false;
+  assert.equal(canCrossBackendRebalance(x.player,x.node,x.target),false);
+  x.manager.options.node.autoRebalanceCrossBackendQueue=true;
+  x.queued.backend='nodelink';assert.equal(canCrossBackendRebalance(x.player,x.node,x.target),false);
+  x.queued.backend='lavalink';
+  for(let i=0;i<7;i++)x.player.queue.add(x.queued.clone());
+  assert.equal(canCrossBackendRebalance(x.player,x.node,x.target),false);
+  assert.equal(x.reads(),0);
+});
