@@ -301,6 +301,12 @@ test('native audio preferences round-trip independently of active track selectio
  node.isNodeLink=false;node.backend=BackendDetector.detect({version:{semver:'4.3.0'}},{},new Set());
  const restored=manager.players.restore({...stored.data,node:node.identifier});
  restored.stopHealthCheck();
+ // Restored metadata must not recreate Discord voice credentials. Simulate a new gateway handshake.
+ assert.equal(restored.voice.sessionId,null);
+ assert.equal(restored.voice.endpoint,null);
+ restored.voice.sessionId='fixture-new-voice-session';
+ restored.voice.token='fixture-new-voice-token';
+ restored.voice.endpoint='test.invalid';
  assert.deepEqual(restored.getNativeAudioPreferences(),{fading,loudnessNormalizer:false,ducking:true,audioTrackId:'future-id'});
  for(const feature of ['fading','loudnessNormalizer','ducking']) assert.equal(restored.getNativeAudioApplicationStatus(feature),'suspended');
  assert.equal(await restored.play({track:createTrack('plain-lava')}),true);

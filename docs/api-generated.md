@@ -3451,6 +3451,33 @@ export interface MusicSnapshot {
 }
 ```
 
+## NativeAudioReadbackStatus
+
+[Source declaration](../src/players/NativeAudioReconciliation.ts)
+
+```ts
+export type NativeAudioReadbackStatus = 'unconfigured' | 'unsupported' | 'unobservable' | 'unknown' | 'match' | 'mismatch';
+```
+
+## NativeAudioReconciliation
+
+[Source declaration](../src/players/NativeAudioReconciliation.ts)
+
+```ts
+export interface NativeAudioReconciliation {
+    backend: 'lavalink' | 'nodelink' | 'unknown';
+    version?: string;
+    result: 'read' | 'unsupported' | 'unverified' | 'unavailable' | 'invalid-response' | 'busy';
+    controls: {
+        fading: NativeAudioReadbackStatus;
+        crossfade: NativeAudioReadbackStatus;
+        loudnessNormalizer: NativeAudioReadbackStatus;
+        ducking: NativeAudioReadbackStatus;
+        nextTrack: NativeAudioReadbackStatus;
+    };
+}
+```
+
 ## Node
 
 [Source declaration](../src/entities/Node.ts)
@@ -5111,6 +5138,7 @@ export declare class Player {
     getCrossfadeApplicationStatus(): 'unconfigured' | 'suspended' | 'unconfirmed' | 'acknowledged';
     getNativeAudioPreferences(): Pick<IPlayerConfig, 'fading' | 'crossfade' | 'loudnessNormalizer' | 'ducking' | 'audioTrackId' | 'queuePreload'>;
     getNativeAudioApplicationStatus(feature: 'fading' | 'crossfade' | 'loudnessNormalizer' | 'ducking'): 'unconfigured' | 'suspended' | 'unconfirmed' | 'acknowledged';
+    inspectNativeAudioState(): Promise<NativeAudioReconciliation>;
     requireQueuePreloadClear(): void;
     getAudioTelemetry(): Promise<NodeLinkPlayerTelemetry | undefined>;
     setCrossfade(options: CrossfadeOptions): Promise<this>;

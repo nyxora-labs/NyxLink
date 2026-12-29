@@ -7,7 +7,10 @@ import { normalizeCrossfade, normalizeQueuePreload, type CrossfadeOptions, type 
 import type { NodeLinkPlayerTelemetry } from '../backends/NodeLinkPlayerTelemetry';
 import { preparePlayerUpdate, type PlayerUpdatePayload, type NodeLinkExtendedPlayerUpdate, type PlayerVoiceUpdate } from '../backends/ProtocolContracts';
 import { migratePlayer, migrationRestart, migrationAudioSelection, type RestartOptions } from "../players/PlayerMigration";
-import { PlayerCommandQueue } from "../players/PlayerCommandQueue";
+import { PlayerCommandQueue, playerCommandRevision } from "../players/PlayerCommandQueue";
+import { nativeAudioReadbackContract, nativeAudioReconciliation, type NativeAudioReconciliation } from '../players/NativeAudioReconciliation';
+import { awaitWithAbort } from '../tracks/AbortableLookup';
+import { ProtocolResponseError, validatePlayerRead } from '../backends/ProtocolValidation';
 import { playbackGuard } from "../players/PlaybackGuard";
 import { clearActiveRebalanceProgress } from '../nodes/ActiveRebalance';
 import { readPortableFilterState } from '../backends/FilterPortability';
@@ -961,6 +964,36 @@ export class Player {
         const ack = this.nativeAudioAcknowledgements[feature];
         return node.connected && canSendNativeAudio(node, feature) && ack?.current() && isDeepStrictEqual(remembered, ack.value)
             ? 'acknowledged' : 'unconfirmed';
+    }
+
+    /** One bounded read-only comparison; never returns raw voice or native runtime data. */
+    public async inspectNativeAudioState(): Promise<NativeAudioReconciliation> {
+        const context = this.captureAudioContext(), { node } = context;
+        const preferences = this.getNativeAudioPreferences();
+        const contract = nativeAudioReadbackContract(node);
+        const report = (result: NativeAudioReconciliation['result'], raw?: unknown) =>
+            nativeAudioReconciliation(node, preferences, result, raw);
+        if (contract !== 'read') return report(contract);
+        if (!node.connected || !node.sessionId || this.destroyed || this.manager.destroyed || node.destroyed) return report('unavailable');
+        if (this.pendingCommands !== 0) return report('busy');
+        const guard = playbackGuard(this), ticket = guard.ticket, revision = playerCommandRevision(this);
+        const active = () => context.current() && node.connected && guard.isCurrent(ticket) &&
+            this.manager.players.get(this.guildId) === this && this.manager.nodes.nodes.get(node.identifier) === node &&
+            this.pendingCommands === 0 && playerCommandRevision(this) === revision &&
+            isDeepStrictEqual(preferences, this.getNativeAudioPreferences());
+        const assertActive = () => { if (!active()) throw new PlayerOperationCancelledError('native audio readback'); };
+        assertActive();
+        const signal = AbortSignal.any([guard.signal, AbortSignal.timeout(2000)]);
+        try {
+            const raw = await awaitWithAbort(node.rest.getPlayer(this.guildId, { signal, timeoutMs: 2000 }), signal);
+            assertActive();
+            if (raw === null) return report('unavailable');
+            validatePlayerRead(raw, this.guildId);
+            return report('read', raw);
+        } catch (error) {
+            assertActive();
+            return report(error instanceof ProtocolResponseError ? 'invalid-response' : 'unavailable');
+        }
     }
 
     private rememberNativeAudio(feature: 'fading' | 'loudnessNormalizer' | 'ducking'): void {

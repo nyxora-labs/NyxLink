@@ -26,6 +26,7 @@ export type { RecommendationCandidate, RecommendationPreferences } from './src/a
 export type { MetadataResolutionOptions } from './src/tracks/MetadataTrackResolver';
 export { diagnoseError } from './src/logging';
 export type { MixRecoveryOptions, MixRecoveryReport } from './src/players/MixRecovery';
+export type { NativeAudioReadbackStatus, NativeAudioReconciliation } from './src/players/NativeAudioReconciliation';
 export type { MigrationStage, MigrationStageObservation } from './src/players/PlayerMigration';
 export type { ErrorDiagnostic } from './src/logging';
 export { TerminalDashboard } from './src/observability/TerminalDashboard';
