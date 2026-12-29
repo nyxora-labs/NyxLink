@@ -28,6 +28,7 @@ export { diagnoseError } from './src/logging';
 export type { MixRecoveryOptions, MixRecoveryReport } from './src/players/MixRecovery';
 export type { NativeAudioReadbackStatus, NativeAudioReconciliation } from './src/players/NativeAudioReconciliation';
 export type { PlaybackReadbackStatus, SharedFilterReadbackKey, PlaybackStateReconciliation } from './src/players/PlaybackStateReconciliation';
+export type { PlaybackRepairOptions, PlaybackRepairField, PlaybackRepairFieldStatus, PlaybackRepairReport, PlaybackRepairPatch } from './src/players/PlaybackRepair';
 export type { MigrationStage, MigrationStageObservation } from './src/players/PlayerMigration';
 export type { ErrorDiagnostic } from './src/logging';
 export { TerminalDashboard } from './src/observability/TerminalDashboard';

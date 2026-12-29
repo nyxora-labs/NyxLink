@@ -10,6 +10,7 @@ import { migratePlayer, migrationRestart, migrationAudioSelection, type RestartO
 import { PlayerCommandQueue, playerCommandRevision } from "../players/PlayerCommandQueue";
 import { nativeAudioReadbackContract, nativeAudioReconciliation, type NativeAudioReconciliation } from '../players/NativeAudioReconciliation';
 import { capturePlaybackReadback, playbackStateReconciliation, supportsPlaybackReadback, type PlaybackStateReconciliation } from '../players/PlaybackStateReconciliation';
+import { normalizePlaybackRepairOptions, planPlaybackRepair, repairFields, repairPatchFields, verifyPlaybackRepair, type PlaybackRepairOptions, type PlaybackRepairReport } from '../players/PlaybackRepair';
 import { awaitWithAbort } from '../tracks/AbortableLookup';
 import { ProtocolResponseError, validatePlayerRead } from '../backends/ProtocolValidation';
 import { playbackGuard } from "../players/PlaybackGuard";
@@ -1029,6 +1030,75 @@ export class Player {
             assertActive();
             return report(error instanceof ProtocolResponseError ? 'invalid-response' : 'unavailable');
         }
+    }
+
+    /** Explicit, serialized repair of selected verified differences; no seek, track or voice mutation. */
+    public async repairPlaybackState(options: PlaybackRepairOptions): Promise<PlaybackRepairReport> {
+        const selected = normalizePlaybackRepairOptions(options);
+        const empty = (status: PlaybackRepairReport['status']): PlaybackRepairReport => ({ status, fields: repairFields(selected, status === 'cancelled' ? 'cancelled' : 'unknown') });
+        if (Object.keys(selected).length === 0) return empty('no-op');
+        const context = this.captureAudioContext(), { node } = context;
+        if (!supportsPlaybackReadback(node)) return empty('unverified');
+        if (!node.connected || !node.sessionId || this.destroyed || this.manager.destroyed || node.destroyed) return empty('unavailable');
+        if (this.pendingCommands !== 0) return empty('busy');
+        const local = capturePlaybackReadback(this), track = this.current;
+        const guard = playbackGuard(this), ticket = guard.ticket, revision = playerCommandRevision(this) + 1;
+        return this.commands.enqueue(async () => {
+            const stable = () => {
+                const latest = capturePlaybackReadback(this);
+                if (!local.paused && latest.track && local.track) latest.track.position = local.track.position;
+                return isDeepStrictEqual(local, latest);
+            };
+            const active = () => context.current() && node.connected && guard.isCurrent(ticket) && this.current === track &&
+                this.manager.players.get(this.guildId) === this && this.manager.nodes.nodes.get(node.identifier) === node &&
+                this.pendingCommands === 1 && playerCommandRevision(this) === revision && stable();
+            const observe = async (): Promise<PlaybackStateReconciliation> => {
+                const signal = AbortSignal.any([guard.signal, AbortSignal.timeout(2000)]);
+                try {
+                    const raw = await awaitWithAbort(node.rest.getPlayer(this.guildId, { signal, timeoutMs: 2000 }), signal);
+                    if (raw === null) return playbackStateReconciliation(node, local, 'unavailable');
+                    validatePlayerRead(raw, this.guildId);
+                    return playbackStateReconciliation(node, local, 'read', raw);
+                } catch (error) {
+                    return playbackStateReconciliation(node, local, error instanceof ProtocolResponseError ? 'invalid-response' : 'unavailable');
+                }
+            };
+            if (!active()) return empty('cancelled');
+            const before = await observe();
+            if (!active()) return { ...empty('cancelled'), before };
+            if (before.result !== 'read') return { ...empty('unavailable'), before };
+            const plan = planPlaybackRepair(node, local, before, selected);
+            const written = repairPatchFields(plan.patch);
+            if (written.length === 0) return {
+                status: Object.values(plan.fields).every(value => value === 'matched' || value === 'not-requested') ? 'no-op' : 'blocked',
+                fields: plan.fields, before
+            };
+            let attempted = false;
+            const onDispatch = () => {
+                attempted = true;
+                if (written.includes('loudnessNormalizer')) delete this.nativeAudioAcknowledgements.loudnessNormalizer;
+            };
+            const failure = (): PlaybackRepairReport => {
+                const fields = { ...plan.fields };
+                if (!attempted) for (const key of written) fields[key] = 'cancelled';
+                return { status: attempted ? 'indeterminate' : active() ? 'unavailable' : 'cancelled', fields, before };
+            };
+            if (!active()) return failure();
+            try {
+                await node.rest.repairPlaybackSettings(this.guildId, plan.patch, {
+                    signal: AbortSignal.any([guard.signal, AbortSignal.timeout(2000)]), authorize: active, onDispatch
+                });
+            } catch { return failure(); }
+            if (!active()) return failure();
+            const after = await observe();
+            if (!active()) return failure();
+            const fields = verifyPlaybackRepair(after, written, plan.fields);
+            if (fields.loudnessNormalizer === 'confirmed' && typeof local.native.loudnessNormalizer === 'boolean') {
+                this.nativeAudioAcknowledgements.loudnessNormalizer = { value: local.native.loudnessNormalizer, current: context.current };
+            }
+            const completed = Object.values(fields).every(value => value === 'not-requested' || value === 'matched' || value === 'confirmed');
+            return { status: completed ? 'confirmed' : written.some(key => fields[key] === 'confirmed') ? 'partial' : 'indeterminate', fields, before, after };
+        });
     }
 
     private rememberNativeAudio(feature: 'fading' | 'loudnessNormalizer' | 'ducking'): void {

@@ -31,7 +31,7 @@ export interface PlaybackStateReconciliation {
 type Identity = Pick<Node, 'backend' | 'isNodeLink'>;
 type LocalState = {
     track: { encoded: string; identifier: string; sourceName: string; position: number; length: number; isSeekable: boolean; isStream: boolean } | null;
-    volume: number; paused: boolean; connected: boolean; channel: string;
+    volume: number; paused: boolean; playing: boolean; connected: boolean; channel: string;
     filters?: IFilters; suspended: boolean;
     native: ReturnType<Player['getNativeAudioPreferences']>;
 };
@@ -58,7 +58,7 @@ export function capturePlaybackReadback(player: Player): LocalState {
     return {
         track: current && info ? { encoded: current.encoded, identifier: info.identifier, sourceName: info.sourceName,
             position: info.position, length: info.length, isSeekable: info.isSeekable, isStream: info.isStream } : null,
-        volume: player.volume, paused: player.paused, connected: player.connected, channel: player.voiceChannelId,
+        volume: player.volume, paused: player.paused, playing: player.playing, connected: player.connected, channel: player.voiceChannelId,
         filters, suspended: suspended.length !== 0, native: player.getNativeAudioPreferences()
     };
 }

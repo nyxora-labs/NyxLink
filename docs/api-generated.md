@@ -5053,6 +5053,61 @@ export interface PerformanceSnapshot {
 export type PlaybackReadbackStatus = 'match' | 'mismatch' | 'unknown' | 'not-applicable';
 ```
 
+## PlaybackRepairField
+
+[Source declaration](../src/players/PlaybackRepair.ts)
+
+```ts
+export type PlaybackRepairField = 'volume' | 'paused' | 'filters' | 'loudnessNormalizer';
+```
+
+## PlaybackRepairFieldStatus
+
+[Source declaration](../src/players/PlaybackRepair.ts)
+
+```ts
+export type PlaybackRepairFieldStatus = 'not-requested' | 'matched' | 'unsupported' | 'unsafe' | 'unknown' | 'confirmed' | 'not-confirmed' | 'cancelled';
+```
+
+## PlaybackRepairOptions
+
+[Source declaration](../src/players/PlaybackRepair.ts)
+
+```ts
+export interface PlaybackRepairOptions {
+    volume?: boolean;
+    paused?: boolean;
+    filters?: boolean;
+    loudnessNormalizer?: boolean;
+}
+```
+
+## PlaybackRepairPatch
+
+[Source declaration](../src/players/PlaybackRepair.ts)
+
+```ts
+export type PlaybackRepairPatch = {
+    volume?: number;
+    paused?: boolean;
+    filters?: IFilters;
+    loudnessNormalizer?: boolean;
+};
+```
+
+## PlaybackRepairReport
+
+[Source declaration](../src/players/PlaybackRepair.ts)
+
+```ts
+export interface PlaybackRepairReport {
+    status: 'no-op' | 'blocked' | 'busy' | 'unavailable' | 'unverified' | 'cancelled' | 'confirmed' | 'partial' | 'indeterminate';
+    fields: Record<PlaybackRepairField, PlaybackRepairFieldStatus>;
+    before?: PlaybackStateReconciliation;
+    after?: PlaybackStateReconciliation;
+}
+```
+
 ## PlaybackStateReconciliation
 
 [Source declaration](../src/players/PlaybackStateReconciliation.ts)
@@ -5175,6 +5230,7 @@ export declare class Player {
     getNativeAudioApplicationStatus(feature: 'fading' | 'crossfade' | 'loudnessNormalizer' | 'ducking'): 'unconfigured' | 'suspended' | 'unconfirmed' | 'acknowledged';
     inspectNativeAudioState(): Promise<NativeAudioReconciliation>;
     inspectPlaybackState(): Promise<PlaybackStateReconciliation>;
+    repairPlaybackState(options: PlaybackRepairOptions): Promise<PlaybackRepairReport>;
     requireQueuePreloadClear(): void;
     getAudioTelemetry(): Promise<NodeLinkPlayerTelemetry | undefined>;
     setCrossfade(options: CrossfadeOptions): Promise<this>;
@@ -5775,6 +5831,11 @@ export declare class Rest {
     getPlayerTelemetry(guildId: string): Promise<NodeLinkPlayerTelemetry | undefined>;
     updatePlayer(guildId: string, data: PlayerUpdatePayload, noReplace?: boolean): Promise<PlayerUpdateAcknowledgement | null>;
     updatePlayer(guildId: string, data: NodeLinkExtendedPlayerUpdate, noReplace?: boolean): Promise<PlayerUpdateAcknowledgement | null>;
+    repairPlaybackSettings(guildId: string, patch: PlaybackRepairPatch, options: {
+        signal: AbortSignal;
+        authorize: () => boolean;
+        onDispatch: () => void;
+    }): Promise<PlayerUpdateAcknowledgement>;
     destroyPlayer(guildId: string, options?: {
         timeoutMs?: number;
         signal?: AbortSignal;

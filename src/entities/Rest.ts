@@ -9,6 +9,7 @@ import { assertYoutubeAdmin, youtubeTimeout, youtubeConfig, youtubeConfigBody, y
 import { renderBackendPluginPath, type BackendPluginRoute, type BackendPluginRequest, type BackendPluginBinaryResponse } from '../backends/BackendPluginRoutes';
 import { mediaLookupQuery, validateMediaLookup, type NodeLinkMediaLookup, type NodeLinkMediaLookupResult } from '../backends/NodeLinkMediaLookup';
 import { sessionPath, playerPath } from '../backends/SessionPath';
+import { validatePlaybackRepairPatch, type PlaybackRepairPatch } from '../players/PlaybackRepair';
 import { nodeLinkDiscoveryIdentifier, type NodeLinkDiscoveryOptions } from '../backends/NodeLinkSearchContracts';
 import { hasLavaSearchPlugin, lavaSearchParameters, validateLavaSearch, type LavaSearchOptions, type LavaSearchResult } from '../backends/LavaSearchContracts';
 import { observeOperation } from '../observability/OpenTelemetry';
@@ -534,6 +535,35 @@ export class Rest {
     public updatePlayer(guildId: string, data: NodeLinkExtendedPlayerUpdate, noReplace?: boolean): Promise<PlayerUpdateAcknowledgement | null>;
     public async updatePlayer(guildId: string, data: NodeLinkExtendedPlayerUpdate, noReplace: boolean = false): Promise<PlayerUpdateAcknowledgement | null> {
         return this.updatePlayerRequest(guildId, data, noReplace);
+    }
+
+    /** @internal Strict, bounded repair PATCH: no retry or automatic 404 recovery. */
+    public async repairPlaybackSettings(guildId: string, patch: PlaybackRepairPatch,
+        options: { signal: AbortSignal; authorize: () => boolean; onDispatch: () => void }): Promise<PlayerUpdateAcknowledgement> {
+        requireGuildId(guildId);
+        const node = this.node, attached = this.circuitContext(), session = node.sessionId;
+        const path = playerPath(session, guildId);
+        const active = () => attached() && node.connected && !options.signal.aborted && options.authorize();
+        const assertActive = () => { if (!active()) throw new PlayerOperationCancelledError('playback repair'); };
+        assertActive();
+        validatePlaybackRepairPatch(node, patch);
+        const frozen = structuredClone(patch);
+        await node.manager.guildOwnership?.assertCurrent(guildId);
+        assertActive();
+        const payload = node.backend ? node.backend.preparePlayerUpdate(frozen) : preparePlayerUpdate('unknown', frozen);
+        const response = await node.circuit.run(async () => {
+            assertActive();
+            options.onDispatch();
+            const result = await this.request<unknown>(this.url + path, {
+                method: 'PATCH', headers: this.jsonHeaders, body: payload, signal: options.signal,
+                returnHeaders: true, includeStatusCode: true, throwOnError: true, allowedOrigins: [new URL(this.url).origin]
+            }, 2000, 0, 1000, 0);
+            if (!result || result.statusCode !== 200) throw new ProtocolResponseError('playback repair', 'HTTP 200 acknowledgement');
+            validatePlayerAcknowledgement(result.data, guildId);
+            return result.data;
+        }, active);
+        assertActive();
+        return response;
     }
 
     private async updatePlayerRequest(guildId: string, data: NodeLinkExtendedPlayerUpdate, noReplace: boolean): Promise<PlayerUpdateAcknowledgement | null> {
