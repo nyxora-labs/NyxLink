@@ -2,6 +2,7 @@ import type { Player } from '../entities/Player';
 import type { IPlayerConfig } from '../typings/Interfaces';
 import { NodeSelector } from '../nodes/NodeSelector';
 import { TrackCodec, type TrackSnapshot } from '../tracks/TrackCodec';
+import { normalizeQueuePreload } from '../backends/NodeLinkContracts';
 import { readStoredAudioSelection, serializeActiveTrack } from '../players/ActiveTrackSnapshot';
 
 export type PlayerSnapshotData = Omit<IPlayerConfig, 'current' | 'queue' | 'previous'> & {
@@ -109,6 +110,11 @@ function data(record: unknown): PlayerSnapshotData {
         return Array.from(record[key], item => track(item));
     };
     const selection = record.nodeSelection;
+    let queuePreload: ReturnType<typeof normalizeQueuePreload> | undefined;
+    if (record.queuePreload !== undefined) {
+        try { queuePreload = normalizeQueuePreload(record.queuePreload); }
+        catch { return invalid('Invalid snapshot queue preload preference'); }
+    }
     return snapshotJSON({
         guildId: record.guildId, voiceChannelId: record.voiceChannelId,
         ...(record.textChannelId !== undefined ? { textChannelId: record.textChannelId } : {}),
@@ -123,6 +129,7 @@ function data(record: unknown): PlayerSnapshotData {
         playing: false, paused: false, autoPlay: false, autoLeave: false, ...flags,
         current: record.current == null ? null : track(record.current, true), queue: tracks('queue'), previous: tracks('previous'),
         ...(record.filters !== undefined ? { filters: record.filters } : {}),
+        ...(queuePreload !== undefined ? { queuePreload } : {}),
     });
 }
 
@@ -155,6 +162,7 @@ export class PlayerSnapshotCodec {
             current: serializeActiveTrack(player),
             queue: player.queue.tracks.map(item => TrackCodec.serialize(item)), previous: player.previous.map(item => TrackCodec.serialize(item)),
             filters: player.filters.toJSON(),
+            queuePreload: player.getQueuePreloadOptions(),
         });
     }
 }

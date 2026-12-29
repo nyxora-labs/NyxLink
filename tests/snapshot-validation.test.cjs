@@ -141,3 +141,17 @@ test('active selection is optional, validated, detached and never propagated int
     assert.notEqual(selection.id,'changed');
   }
 });
+
+
+test('snapshot queue preload preference is optional, canonical and bounded', () => {
+  assert.equal(PlayerSnapshotCodec.parse(snapshot()).data.queuePreload,undefined);
+  for (const queuePreload of [null,[],true,{}, {enabled:'true'}, {enabled:true,leadMs:null}, {enabled:true,leadMs:999}, {enabled:true,leadMs:120001}, {enabled:true,leadMs:1000.5}, {enabled:true,leadMs:'35000'}]) {
+    const value=snapshot();value.data.queuePreload=queuePreload;
+    assert.throws(()=>PlayerSnapshotCodec.parse(value),{code:'INVALID_SNAPSHOT'});
+  }
+  const value=snapshot();
+  value.data.queuePreload={enabled:true,encoded:'do-not-persist',session:'source-session'};
+  assert.deepEqual(PlayerSnapshotCodec.parse(value).data.queuePreload,{enabled:true,leadMs:35000});
+  value.data.queuePreload={enabled:false,leadMs:120000};
+  assert.deepEqual(PlayerSnapshotCodec.parse(value).data.queuePreload,{enabled:false,leadMs:120000});
+});

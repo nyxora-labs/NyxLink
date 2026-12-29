@@ -1,6 +1,6 @@
 import { canSendNativeAudio, projectAdvancedAudio } from '../players/AdvancedAudioRecovery';
 import { observeOperation } from '../observability/OpenTelemetry';
-import { normalizeCrossfade, type CrossfadeOptions, type QueuePreloadOptions } from '../backends/NodeLinkContracts';
+import { normalizeCrossfade, normalizeQueuePreload, type CrossfadeOptions, type QueuePreloadOptions } from '../backends/NodeLinkContracts';
 import type { NodeLinkPlayerTelemetry } from '../backends/NodeLinkPlayerTelemetry';
 import { preparePlayerUpdate, type PlayerUpdatePayload, type NodeLinkExtendedPlayerUpdate, type PlayerVoiceUpdate } from '../backends/ProtocolContracts';
 import { migratePlayer, migrationRestart, migrationAudioSelection, type RestartOptions } from "../players/PlayerMigration";
@@ -73,7 +73,7 @@ export class Player {
     private crossfade?: CrossfadeOptions;
     private nextTrack?: NonNullable<PlayerUpdatePayload['nextTrack']>;
     private nextTrackContext?: { current: () => boolean };
-    private preloadOptions?: QueuePreloadOptions;
+    private preloadOptions?: Required<QueuePreloadOptions>;
     private queuePreload?: { track: Track; node: Node; session: string; socket: Node['socket']; backend: Node['backend'] };
     private readonly preloadScheduler = new QueuePreloadScheduler();
     private get preloadJob(): Promise<void> | undefined { return this.preloadScheduler.pending; }
@@ -114,6 +114,8 @@ export class Player {
         this.autoLeave = config.autoLeave ?? this.manager.options.defaultPlayer?.autoLeave ?? false;
         this.loop = config.loop ?? this.manager.options.defaultPlayer?.loop ?? "off";
         this.loopCount = config.loopCount;
+        // A stored preference is allowed on either backend; native operations remain gated.
+        this.preloadOptions = config.queuePreload === undefined ? undefined : normalizeQueuePreload(config.queuePreload);
         this.historySize = this.manager.options.defaultPlayer?.historySize ?? 10;
 
         this.queue = new (Structure.get("Queue"))(this);
@@ -988,17 +990,21 @@ export class Player {
 
     /** Optional queue-aware preparation; enabled explicitly after configuring crossfade. */
     public setQueuePreload(options: QueuePreloadOptions): this {
-        if (!options || typeof options.enabled !== 'boolean' ||
-            options.leadMs !== undefined && (!Number.isSafeInteger(options.leadMs) || options.leadMs < 1000 || options.leadMs > 120000)) {
-            throw new TypeError('Invalid queue preload options');
-        }
-        if (options.enabled) {
+        const preference = normalizeQueuePreload(options);
+        if (this.destroyed || this.manager.destroyed) throw new Error('Cannot configure a destroyed player');
+        if (preference.enabled) {
             this.assertNodeLinkFeature('crossfade');
             this.assertNodeLinkFeature('nextTrack');
         }
-        this.preloadOptions = { enabled: options.enabled, leadMs: options.leadMs ?? 35000 };
+        this.preloadOptions = preference;
+        void this.updateData('queuePreload', preference);
         this.requestQueuePreload();
         return this;
+    }
+
+    /** Detached configured preference, absent until explicitly configured or restored. */
+    public getQueuePreloadOptions(): Required<QueuePreloadOptions> | undefined {
+        return this.preloadOptions ? { ...this.preloadOptions } : undefined;
     }
 
     /** Detached preference and local scheduler status; reserved is not a remote buffer health check. */

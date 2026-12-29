@@ -197,6 +197,14 @@ export function normalizeCrossfade(value: unknown): CrossfadeOptions {
 /** Opt-in queue preparation, with a lead window measured in milliseconds. */
 export interface QueuePreloadOptions { enabled: boolean; leadMs?: number }
 
+/** Canonical durable preference; never retain an encoded reservation or caller metadata. */
+export function normalizeQueuePreload(value: unknown): Required<QueuePreloadOptions> {
+    if (!obj(value) || typeof value.enabled !== 'boolean' ||
+        value.leadMs !== undefined && (typeof value.leadMs !== 'number' || !Number.isSafeInteger(value.leadMs) ||
+            value.leadMs < 1000 || value.leadMs > 120000)) throw new TypeError('Invalid queue preload options');
+    return { enabled: value.enabled, leadMs: value.leadMs === undefined ? 35000 : value.leadMs };
+}
+
 
 /** NodeLink's 2026-11-22 /v4/loadstream format=formats payload. */
 export interface NodeLinkStreamFormat {

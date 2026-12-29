@@ -288,3 +288,7 @@ NyxLink now observes accepted, fresh WebSocket statistics and installed REST pro
 ### Queue preload migration lifecycle
 
 The queue-aware scheduler now exposes detached `getQueuePreloadState()` status and preserves the live preference when migration suspends it. Confirmed unsupported backends incur no idle preload commands. Committed migrations reset scheduler backoff and invalidate stale queued work/failure callbacks; manual reservations remain nonportable. Disabling during an in-flight acknowledgment coalesces a cleanup. Automatic migration eligibility and process-restart persistence are unchanged.
+
+### Durable queue preload preference
+
+`IPlayerConfig.queuePreload`, `getQueuePreloadOptions()` and schema-1 snapshots retain only the validated enabled flag and a canonical 1000–120000 ms lead window (default 35000). Direct configuration on a known unsupported backend still rejects enabling, but restoring a stored preference there is safe and dormant. Import/export never stores native reservations, credentials, scheduler jobs or crossfade acknowledgements. Crossfade itself must be configured again after a process restart. Existing storage revision and guild ownership fences apply; setter writes are asynchronous like other synchronous player preferences.

@@ -2418,6 +2418,7 @@ export interface IPlayerConfig {
     autoLeave?: boolean;
     loop?: "off" | "track" | "queue";
     loopCount?: number;
+    queuePreload?: QueuePreloadOptions;
     current?: TrackSnapshot | {
         encoded: string;
         requester: any;
@@ -5115,6 +5116,7 @@ export declare class Player {
         language?: string | null;
     } | undefined;
     setQueuePreload(options: QueuePreloadOptions): this;
+    getQueuePreloadOptions(): Required<QueuePreloadOptions> | undefined;
     getQueuePreloadState(): {
         enabled: boolean;
         leadMs: number;

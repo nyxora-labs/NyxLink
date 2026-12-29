@@ -1,4 +1,4 @@
-import type { SourceHealthSnapshotEvent, SourceHealthChangeEvent } from '../backends/NodeLinkContracts';
+import type { QueuePreloadOptions, SourceHealthSnapshotEvent, SourceHealthChangeEvent } from '../backends/NodeLinkContracts';
 import { Node } from "../entities/Node";
 import { Player } from "../entities/Player";
 import { Track } from "../entities/Track";
@@ -473,6 +473,8 @@ export interface IPlayerConfig {
     autoLeave?: boolean;
     loop?: "off" | "track" | "queue";
     loopCount?: number;
+    /** Remembered automatic queue preparation preference, not a native reservation. */
+    queuePreload?: QueuePreloadOptions;
     current?: TrackSnapshot | { encoded: string; requester: any; position?: number };
     queue?: Array<TrackSnapshot | { encoded: string; requester: any }>;
     previous?: Array<TrackSnapshot | { encoded: string; requester: any }>;

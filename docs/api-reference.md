@@ -66,7 +66,7 @@ Playback intent, player registration identity and node/session/transport ownersh
 | --- | --- |
 | NodeLink mixer | Player `addMix`, `getMixes`, `updateMixVolume`, `removeMix`; typed 0..1 mix volume, see [mixer](mixer.md) |
 | Crossfade/fading | Player `setCrossfade`, `clearCrossfade`, `getCrossfade`, `setFading`, `clearFading`; acknowledgements do not prove audible overlap |
-| Queue preload | Player `setNextTrack`, `clearNextTrack`, `getNextTrack`, `setQueuePreload`; respect queue/intent ownership |
+| Queue preload | Player `setNextTrack`, `clearNextTrack`, `getNextTrack`, `setQueuePreload`, `getQueuePreloadOptions`, `getQueuePreloadState`; respect queue/intent ownership |
 | Source health | Node `getSourceHealth()` and source-health events; unknown data does not establish a healthy source |
 | Lyrics/captions | Node `loadLyrics`, Player subscription APIs; provider/language availability is backend dependent |
 | Chapters/meaning | Player `loadChapters`, `loadMeaning`; optional source/backend extensions |
@@ -81,7 +81,7 @@ See [NodeLink](nodelink.md), [Lavalink plugins](lavalink.md), [compatibility evi
 
 ## Persistence and distributed applications
 
-Memory and Local implement the storage boundary; RedisStorage accepts an injected Redis command client. Snapshots have validated schemas/revisions. Redis leases add CAS/fencing and per-guild ownership only when explicitly configured. RedisGuildIpcRouter uses `nyxlink/guild-voice/2`, monotonic sequences and deduplication; authenticated IPC and gateway delivery belong to the host application. Do not share one guild's active voice session between unfenced owners. See [Redis storage and IPC](redis-storage.md).
+Memory and Local implement the storage boundary; RedisStorage accepts an injected Redis command client. Snapshots have validated schemas/revisions. The optional `IPlayerConfig.queuePreload` preference is retained as validated schema-1 metadata: `{ enabled: true, leadMs: 35000 }`. Both live export and stored export retain explicit enabled/disabled preferences. The synchronous setter schedules a storage write; inspect the stored export when confirmation matters. `getQueuePreloadOptions()` returns a detached configured preference, while `getQueuePreloadState()` reports local scheduler state. Restoring this preference does not replay a remote reservation, start playback or configure crossfade; explicitly configure crossfade on the supported backend before automatic preparation resumes. Redis leases add CAS/fencing and per-guild ownership only when explicitly configured. RedisGuildIpcRouter uses `nyxlink/guild-voice/2`, monotonic sequences and deduplication; authenticated IPC and gateway delivery belong to the host application. Do not share one guild's active voice session between unfenced owners. See [Redis storage and IPC](redis-storage.md).
 
 ## Logging, telemetry and extensions
 

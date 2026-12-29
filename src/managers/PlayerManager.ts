@@ -102,6 +102,7 @@ export class PlayerManager {
         if (options.autoLeave !== undefined) player.updateData("autoLeave", options.autoLeave);
         if (options.loop !== undefined) player.updateData("loop", options.loop);
         if (options.nodeSelection !== undefined) player.updateData('nodeSelection', player.nodeSelection);
+        if (options.queuePreload !== undefined) player.updateData('queuePreload', player.getQueuePreloadOptions());
 
         this.manager.emit("playerCreate", player);
         this.manager.emit("debug", `NyxLink > PlayerManager >> Player created. Guild: ${options.guildId}`);

@@ -182,3 +182,56 @@ test('JSON normalization cannot turn validated track plugin metadata into a scal
   input.data.current.pluginInfo = new Date('2026-01-01T00:00:00.000Z');
   assert.throws(() => PlayerSnapshotCodec.parse(input));
 });
+
+
+test('queue preload preference round-trips through live export, storage and import', async t => {
+  const {manager,node,player}=createPlayer(t);
+  const {NodeLinkAdapter}=require('../dist');
+  node.isNodeLink=true;node.backend=new NodeLinkAdapter('3.10.0',new Set(['nextTrack']));
+  await manager.database.set(key,{guildId:guild,voiceChannelId:channel,node:node.identifier});
+  const before=await manager.database.exportPlayer(guild);
+  assert.equal(player.getQueuePreloadOptions(),undefined);
+  const configured={enabled:true,leadMs:25000};
+  player.setQueuePreload(configured);configured.leadMs=999;
+  await manager.database.flush();
+  const exported=await player.exportSnapshot();
+  assert.deepEqual(exported.data.queuePreload,{enabled:true,leadMs:25000});
+  assert.notEqual(exported.revision,before.revision);
+  const stored=await manager.database.exportPlayer(guild);
+  assert.deepEqual(stored.data.queuePreload,exported.data.queuePreload);
+  const detached=player.getQueuePreloadOptions();detached.enabled=false;
+  assert.equal(player.getQueuePreloadState().enabled,true);
+  player.setQueuePreload({enabled:false});
+  const disabled=await manager.database.exportPlayer(guild);
+  assert.deepEqual(disabled.data.queuePreload,{enabled:false,leadMs:35000});
+  const {db}=database(t);
+  const imported=await db.importPlayer(exported,null);
+  assert.deepEqual(imported.data.queuePreload,{enabled:true,leadMs:25000});
+  assert.deepEqual((await db.exportPlayer(guild)).data.queuePreload,imported.data.queuePreload);
+});
+
+test('session adoption restores dormant queue preload preference without replaying native state',async t=>{
+  const {manager,node,player,requests}=createPlayer(t);
+  const {BackendDetector,NodeLinkAdapter}=require('../dist');
+  node.isNodeLink=true;node.backend=new NodeLinkAdapter('3.10.0',new Set(['nextTrack']));
+  await manager.database.set(key,{guildId:guild,voiceChannelId:channel,node:node.identifier});
+  player.setQueuePreload({enabled:true,leadMs:22000});
+  await manager.database.flush();
+  manager.players.players.delete(guild);
+  node.isNodeLink=false;node.backend=BackendDetector.detect({version:{semver:'4.3.0'}},{},new Set());
+  node.sessionId='restored-session';
+  node.rest.getPlayers=async()=>[{guildId:guild,track:null,volume:50,paused:true,state:{position:0}}];
+  const detach=manager.on('playerCreate',p=>{p.stopHealthCheck();p.voice.connect=async()=>{};});
+  try{await node._resumePlayers();}finally{detach();}
+  const restored=manager.players.get(guild);
+  assert.ok(restored);assert.notEqual(restored,player);
+  assert.deepEqual(restored.getQueuePreloadState(),{enabled:true,leadMs:22000,status:'suspended'});
+  assert.equal(restored.getCrossfade(),undefined);
+  assert.equal(restored.getNextTrack(),undefined);
+  for(let i=0;i<20;i++)restored.requestQueuePreload();
+  assert.equal(restored.pendingCommands,0);
+  assert.equal(requests.some(r=>r.payload.nextTrack!==undefined),false);
+  assert.deepEqual((await manager.database.exportPlayer(guild)).data.queuePreload,{enabled:true,leadMs:22000});
+  restored.setQueuePreload({enabled:false});
+  assert.deepEqual((await manager.database.exportPlayer(guild)).data.queuePreload,{enabled:false,leadMs:35000});
+});
