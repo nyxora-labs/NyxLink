@@ -1,3 +1,4 @@
+import { sourceStreamHeadQuery, readSourceStreamHeadInfo, type NodeLinkSourceStreamHeadOptions, type NodeLinkSourceStreamHeadInfo } from '../backends/NodeLinkSourceStreamHead';
 import { decodedStreamQuery, readDecodedStreamInfo, type NodeLinkDecodedStreamOptions, type NodeLinkDecodedStreamInfo } from '../backends/NodeLinkDecodedStream';
 import { readBackendPlayerSnapshot, type BackendPlayerSnapshot } from '../backends/BackendPlayerSnapshot';
 import { readRoutePlannerSnapshot, routePlannerAddress, type RoutePlannerSnapshot } from '../backends/RoutePlannerContracts';
@@ -1821,32 +1822,46 @@ export class Rest {
     public async getNodeLinkDecodedStreamInfo(encodedTrack: string, options: NodeLinkDecodedStreamOptions = {}): Promise<NodeLinkDecodedStreamInfo> {
         const { query, format, timeout } = decodedStreamQuery(encodedTrack, options);
         const range = options.range;
+        return this.nodeLinkStreamHead(query, timeout, range, options.signal, 'decoded stream',
+            (headers, status) => readDecodedStreamInfo(headers, status, format, range));
+    }
+
+    /** HEAD source metadata may resolve remote providers; explicit permission is required. */
+    public async getNodeLinkSourceStreamInfo(encodedTrack: string, options: NodeLinkSourceStreamHeadOptions): Promise<NodeLinkSourceStreamHeadInfo> {
+        const { query, format, timeout, range } = sourceStreamHeadQuery(encodedTrack, options);
+        return this.nodeLinkStreamHead(query, timeout, range, options.signal, 'source stream',
+            (headers, status) => readSourceStreamHeadInfo(headers, status, format, range));
+    }
+
+    private async nodeLinkStreamHead<T>(query: URLSearchParams, timeout: number, range: string | undefined,
+        callerSignal: AbortSignal | undefined, context: 'decoded stream' | 'source stream',
+        decode: (headers: Record<string, unknown>, status: number) => T): Promise<T> {
         const node = this.node, backend = node.backend;
         if (!node.isNodeLink || backend?.kind !== 'nodelink' || backend.version !== '3.10.0') throw new FeatureUnavailableError('loadstream:head', backend?.kind ?? 'unknown');
         const route = this.extensionRoute('loadstream:head', { query });
         node.assertFeature(route.feature);
         const current = this.circuitContext();
-        const signal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
+        const signal = callerSignal ? AbortSignal.any([callerSignal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
         signal.throwIfAborted();
-        if (!current()) throw new Error('NodeLink decoded stream context changed');
+        if (!current()) throw new Error('NodeLink ' + context + ' context changed');
         try {
             const response = await this.streamRequest(this.url + route.path, {
                 method: route.method, headers: { ...this.authHeaders, 'Accept-Encoding': 'identity', ...(range ? { Range: range } : {}) }, signal
             }, timeout);
             try {
                 signal.throwIfAborted();
-                if (!current()) throw new Error('NodeLink decoded stream context changed');
-                const result = readDecodedStreamInfo(response.headers, response.statusCode, format, range);
+                if (!current()) throw new Error('NodeLink ' + context + ' context changed');
+                const result = decode(response.headers, response.statusCode);
                 backend.recordFeature(route.feature, 'available');
                 return result;
             } finally { response.stream.destroy(); }
         } catch (error) {
             signal.throwIfAborted();
-            if (!current()) throw new Error('NodeLink decoded stream context changed');
+            if (!current()) throw new Error('NodeLink ' + context + ' context changed');
             if (error instanceof HttpError) throw new HttpError(error.statusCode, undefined,
                 error.retryAfterMs === undefined ? undefined : String(Math.ceil(error.retryAfterMs / 1000)));
             if (error instanceof ProtocolResponseError) throw error;
-            throw new Error('NodeLink decoded stream probe failed');
+            throw new Error('NodeLink ' + context + ' probe failed');
         }
     }
 

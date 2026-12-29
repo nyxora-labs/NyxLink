@@ -521,3 +521,7 @@ void metricsText;
 const headCreateOptions: NodeLinkHlsHeadCreateOptions = { allowSessionCreation: true, segmentDuration: 1 };
 const createdHead: Promise<NodeLinkHlsCreatedResourceInfo> = node.rest.createHlsSessionResourceInfo('encoded', { kind: 'playlist' }, headCreateOptions);
 void createdHead;
+
+const sourceHeadOptions: import('../../dist').NodeLinkSourceStreamHeadOptions = { format: 'passthrough', allowSourceResolution: true, range: 'bytes=0-43' };
+const sourceHead: Promise<import('../../dist').NodeLinkSourceStreamHeadInfo> = node.rest.getNodeLinkSourceStreamInfo('encoded', sourceHeadOptions);
+void sourceHead;

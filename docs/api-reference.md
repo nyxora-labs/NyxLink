@@ -148,3 +148,7 @@ Use `node.rest.getLavalinkMetrics(['jvm_memory_bytes_used'], { endpoint: '/inter
 ### Explicit NodeLink HLS HEAD creation
 
 `node.rest.createHlsSessionResourceInfo(encodedTrack, { kind: 'playlist' }, { allowSessionCreation: true, segmentDuration: 1 })` creates a fresh native HLS session using HEAD on NodeLink 3.10.0 and returns the new session ID and metadata without downloading the manifest. The resource can also be `{ kind: 'init' }` or `{ kind: 'segment', index: 0, allowPreparation: true }`. Creation and segment generation are server-side work: do not issue automatically or retry after a timeout; a timed-out creation may remain until server expiry. Continue with the returned ID via the existing playlist/init/segment or HEAD read methods.
+
+### NodeLink source HEAD metadata
+
+`node.rest.getNodeLinkSourceStreamInfo(encodedTrack, { format: 'passthrough', allowSourceResolution: true, range: 'bytes=0-43' })` asks the pinned NodeLink server for selected original-source representation metadata without downloading audio. For `format: 'formats'`, HEAD reports the JSON representation length; the actual list requires `getStreamFormats`. Source resolution is explicit (server-side provider or HTTP-origin work can occur). A 200 response may ignore a range; use `rangeApplied` and do not infer audible seek success. No raw provider URL or response headers are returned.

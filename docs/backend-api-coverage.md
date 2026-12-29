@@ -240,7 +240,7 @@ The machine-readable [released inventory](../tests/fixtures/released-backend-api
 | Pinned backend | Source modules/handlers | SDK rows | Partial rows | Alias rows | Excluded rows |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Lavalink 4.3.0 | 7 | 15 | 0 | 0 | 0 |
-| NodeLink 3.10.0 | 32 | 50 | 3 | 5 | 11 |
+| NodeLink 3.10.0 | 32 | 51 | 2 | 5 | 11 |
 
 Rows are method/path or explicitly distinguished query variants; aliases and CORS entries are not additional SDK features. The NodeLink router and gateway declaration are pinned separately. Three NodeLink modules (profiler file, UI and socket) are deliberately not exposed. Profiler SSE, raw diagnostic access, OAuth GET query credentials, HTTP OPTIONS and unsupported HEAD variants are not silently counted as complete. The default metrics path and deliberate SDK restrictions are identified. `/v4/loadmedia` remains an optional experimental extension but is **absent** from the pinned NodeLink 3.10.0 source route tree; it is tracked separately rather than counted toward released coverage. All 40 SDK extension operations (39 released plus one experimental) are accounted for. Gateway name checks include the declared 24 NodeLink names and 8 Lavalink core names, with separate entries for NodeLink lyrics and protocol operations; this is not runtime delivery evidence. Plugin-specific, provider, actual voice and audible acceptance remain separate from the native inventory.
 
@@ -251,3 +251,7 @@ Rows are method/path or explicitly distinguished query variants; aliases and COR
 ### Native HLS HEAD session creation
 
 The pinned NodeLink HLS handler creates a session from an encoded track before selecting the playlist, init or media action, including HEAD. The opt-in `createHlsSessionResourceInfo(encodedTrack, resource, { allowSessionCreation: true })` now exposes all three canonical HEAD operations for a fresh isolated session and returns its ID plus validated representation metadata. The old `getHlsResourceInfo` continues to probe only an existing session. Segment generation still requires resource-level `allowPreparation: true`. The SDK requests no response body, does not retry, does not claim HEAD is side-effect-free, and does not guarantee cleanup of a session created before a timeout; the server owns session expiry. The release lab compares headers to subsequent GETs on the created sessions. No live Discord or audible acceptance is inferred.
+
+### Source-aware loadstream HEAD
+
+NodeLink 3.10.0 also supports HEAD `format=formats` and `format=passthrough`. `getNodeLinkSourceStreamInfo` implements their selected representation metadata with explicit `allowSourceResolution: true` because the server can resolve providers and query an HTTP origin. The formats variant returns JSON length, not the format list; call `getStreamFormats` for the latter. Passthrough validates the marker, selected MIME and metadata, HTTP range framing, and whether the range was applied. A 200 response to a Range request is not proof of seek, and a provider-advertised seekable flag is not audible verification. A suffix response with unknown total is deliberately rejected. No raw headers, provider URLs or audio body are returned. Existing decoded HEAD retains its behavior. The pinned release lab checks formats and HTTP fixture passthrough, pending CI.

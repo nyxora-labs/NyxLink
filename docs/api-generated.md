@@ -4665,6 +4665,57 @@ export interface NodeLinkRoutePlannerSnapshot {
 export type NodeLinkScratchStyle = 'wash' | 'backspin' | 'baby' | 'start' | 'stop' | 'random';
 ```
 
+## NodeLinkSourceStreamHeadInfo
+
+[Source declaration](../src/backends/NodeLinkSourceStreamHead.ts)
+
+```ts
+export type NodeLinkSourceStreamHeadInfo = {
+    format: 'formats';
+    statusCode: 200;
+    contentType: 'application/json';
+    contentLength: number;
+} | {
+    format: 'passthrough';
+    statusCode: 200 | 206;
+    contentType: string;
+    source: string;
+    sourceFormat: string;
+    protocol: string;
+    advertisedSeekable: boolean;
+    acceptRanges: 'bytes' | 'none';
+    rangeApplied: boolean;
+    contentLength?: number;
+    contentRange?: {
+        start: number;
+        end: number;
+        total?: number;
+    };
+};
+```
+
+## NodeLinkSourceStreamHeadOptions
+
+[Source declaration](../src/backends/NodeLinkSourceStreamHead.ts)
+
+```ts
+export type NodeLinkSourceStreamHeadOptions = {
+    format: 'formats';
+    allowSourceResolution: true;
+    itag?: number;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+} | {
+    format: 'passthrough';
+    allowSourceResolution: true;
+    itag?: number;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    position?: number;
+    range?: string;
+};
+```
+
 ## NodeLinkStreamFormat
 
 [Source declaration](../src/backends/NodeLinkContracts.ts)
@@ -6087,6 +6138,7 @@ export declare class Rest {
     getHlsResourceInfo(sessionId: string, resource: NodeLinkHlsResource, options?: NodeLinkHlsReadOptions): Promise<NodeLinkHlsResourceInfo>;
     createHlsSessionResourceInfo(encodedTrack: string, resource: NodeLinkHlsResource, options: NodeLinkHlsHeadCreateOptions): Promise<NodeLinkHlsCreatedResourceInfo>;
     getNodeLinkDecodedStreamInfo(encodedTrack: string, options?: NodeLinkDecodedStreamOptions): Promise<NodeLinkDecodedStreamInfo>;
+    getNodeLinkSourceStreamInfo(encodedTrack: string, options: NodeLinkSourceStreamHeadOptions): Promise<NodeLinkSourceStreamHeadInfo>;
     getStreamFormats(encodedTrack: string, options?: {
         itag?: number;
         signal?: AbortSignal;

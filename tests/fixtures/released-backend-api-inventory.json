@@ -465,12 +465,13 @@
             {
               "method": "HEAD",
               "path": "/v4/loadstream",
-              "disposition": "partial",
+              "disposition": "sdk",
               "sdk": [
-                "getNodeLinkDecodedStreamInfo"
+                "getNodeLinkDecodedStreamInfo",
+                "getNodeLinkSourceStreamInfo"
               ],
               "operation": "loadstream:head",
-              "note": "Decoded raw/WAV metadata only."
+              "note": "Decoded raw/WAV and explicit source formats/passthrough selected HEAD metadata. No body or URL; provider resolution opt-in."
             },
             {
               "method": "OPTIONS",

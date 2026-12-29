@@ -193,6 +193,7 @@ export type { SessionPatchOptions } from './src/backends/ReleasedApiContracts';
 export type { BackendPlayerSnapshot, BackendPlayerTrackSnapshot } from './src/backends/BackendPlayerSnapshot';
 
 export type { NodeLinkDecodedStreamInfo, NodeLinkDecodedStreamOptions } from './src/backends/NodeLinkDecodedStream';
+export type { NodeLinkSourceStreamHeadInfo, NodeLinkSourceStreamHeadOptions } from './src/backends/NodeLinkSourceStreamHead';
 
 export { readNodeLinkControlEvent } from './src/backends/NodeLinkControlEvents';
 export type { NodeLinkControlObservation } from './src/backends/NodeLinkControlEvents';
