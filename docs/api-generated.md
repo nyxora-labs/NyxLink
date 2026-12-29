@@ -5115,6 +5115,11 @@ export declare class Player {
         language?: string | null;
     } | undefined;
     setQueuePreload(options: QueuePreloadOptions): this;
+    getQueuePreloadState(): {
+        enabled: boolean;
+        leadMs: number;
+        status: 'disabled' | 'suspended' | 'unknown' | 'waiting' | 'pending' | 'reserved';
+    };
     requestQueuePreload(): void;
     completeAudioMigration(): boolean;
     consumePreloadedTrack(): void;

@@ -284,3 +284,7 @@ NyxLink now observes accepted, fresh WebSocket statistics and installed REST pro
 - Optional static equalizer/channel-mix configuration portability across the released pair, with explicit capabilities, local/remote normalized-state comparison, intent fencing and one bounded destination confirmation before source cleanup. Other common and backend-exclusive filters are classified but remain excluded from automatic cross-backend maintenance pending DSP/runtime validation.
 
 - Broaden verified filter configuration portability to bounded karaoke/distortion with shared defaults, and separately opt-in explicit tremolo, vibrato and rotation for paused/idle maintenance. Missing modulation parameters, differing rate/low-pass semantics and native/plugin effects remain excluded. The destination reinitializes DSP/modulation state; this is not audio equivalence.
+
+### Queue preload migration lifecycle
+
+The queue-aware scheduler now exposes detached `getQueuePreloadState()` status and preserves the live preference when migration suspends it. Confirmed unsupported backends incur no idle preload commands. Committed migrations reset scheduler backoff and invalidate stale queued work/failure callbacks; manual reservations remain nonportable. Disabling during an in-flight acknowledgment coalesces a cleanup. Automatic migration eligibility and process-restart persistence are unchanged.

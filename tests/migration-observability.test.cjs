@@ -61,3 +61,20 @@ test('rollback storage failures are reported as partial rather than confirmed re
   assert.ok(records.some(record => record.sanitizedContext.stage === 'rollback' && record.sanitizedContext.stageStatus === 'partial'));
   assert.ok(!records.some(record => record.sanitizedContext.stage === 'rollback' && record.sanitizedContext.stageStatus === 'acknowledged'));
 });
+
+
+test('a committed migration reports suspended queue preload intent on Lavalink',async t=>{
+  const {player,node,target,manager}=migration(t);
+  const {NodeLinkAdapter,BackendDetector}=require('../dist');
+  node.isNodeLink=true;node.backend=new NodeLinkAdapter('3.10.0',new Set(['nextTrack']));
+  target.isNodeLink=false;
+  target.backend=BackendDetector.detect({version:{semver:'4.3.0'}},{},new Set());
+  const reports=[];
+  manager.on('playerNodeFailover',(_player,report)=>reports.push(report));
+  player.setQueuePreload({enabled:true,leadMs:20000});
+  player.restart=async()=>true;
+  assert.equal(await player.transferNode(target),true);
+  assert.deepEqual(player.getQueuePreloadState(),{enabled:true,leadMs:20000,status:'suspended'});
+  assert.ok(reports.find(r=>r.status==='recovered').suspendedFeatures.includes('queuePreload'));
+  assert.equal(player.preloadJob,undefined);
+});

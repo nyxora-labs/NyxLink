@@ -206,7 +206,10 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
         rollback = undefined;
         // Never replay a source-node reservation. Queue-backed preparation is
         // recalculated on the new node; a manual reservation must be requested again.
-        try { manualPreloadDiscarded = player.completeAudioMigration?.() ?? false; } catch { /* optional preparation cannot roll back committed ownership */ }
+        try {
+            manualPreloadDiscarded = player.completeAudioMigration?.() ?? false;
+            if (player.getQueuePreloadState?.().status === 'suspended') suspendedFeatures.push('queuePreload');
+        } catch { /* optional preparation cannot roll back committed ownership */ }
         observe('cleanup-source', 'started');
         const reason = await cleanup(source);
         observe('cleanup-source', reason ? 'failed' : 'acknowledged');

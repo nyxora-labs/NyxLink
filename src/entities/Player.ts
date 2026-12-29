@@ -28,7 +28,7 @@ import { PlayerSnapshotCodec, recordRevision, type PlayerSnapshot } from '../dat
 import { mixCreateBody, validateMixCreated, validateMixLayers, type MixCreateOptions, type MixLayerCreated, type MixLayersResponse } from '../backends/NodeLinkMixContracts';
 import { PlayerOperationCancelledError } from '../errors/PlayerOperationCancelledError';
 import { isDisabledSource } from '../tracks/SourcePolicy';
-import { desiredPreload, QueuePreloadScheduler } from '../players/QueuePreload';
+import { desiredPreload, queuePreloadUnavailable, QueuePreloadScheduler } from '../players/QueuePreload';
 
 export class Player {
     public readonly manager: Manager;
@@ -1001,9 +1001,32 @@ export class Player {
         return this;
     }
 
+    /** Detached preference and local scheduler status; reserved is not a remote buffer health check. */
+    public getQueuePreloadState(): { enabled: boolean; leadMs: number; status: 'disabled' | 'suspended' | 'unknown' | 'waiting' | 'pending' | 'reserved' } {
+        const enabled = this.preloadOptions?.enabled === true;
+        const leadMs = this.preloadOptions?.leadMs ?? 35000;
+        const node = this.node;
+        const reservation = this.queuePreload;
+        if (!enabled) return { enabled, leadMs, status: 'disabled' };
+        if (queuePreloadUnavailable(node)) return { enabled, leadMs, status: 'suspended' };
+        if (!node.isNodeLink || node.backend?.kind !== 'nodelink' || !node.sessionId || !node.connected ||
+            node.destroyed || this.destroyed || this.manager.destroyed) return { enabled, leadMs, status: 'unknown' };
+        if (this.preloadJob) return { enabled, leadMs, status: 'pending' };
+        if (reservation && reservation.node === node && reservation.session === node.sessionId &&
+            reservation.socket === node.socket && reservation.backend === node.backend &&
+            reservation.track === this.queue.first && this.getNextTrack()) return { enabled, leadMs, status: 'reserved' };
+        return { enabled, leadMs, status: 'waiting' };
+    }
+
     /** @internal Coalesces queue/position changes into the existing player command queue. */
     public requestQueuePreload(): void {
-        if (this.destroyed || this.manager.destroyed || (!this.preloadOptions?.enabled && !this.queuePreload)) return;
+        if (this.destroyed || this.manager.destroyed) return;
+        // Even if intent is disabled during an in-flight PATCH, reconcile its acknowledgment.
+        if (!this.preloadJob && !this.queuePreload) {
+            if (!this.preloadOptions?.enabled || queuePreloadUnavailable(this.node) || !this.node.isNodeLink ||
+                !this.node.connected || this.paused || this.getNextTrack() ||
+                !desiredPreload(this, this.preloadOptions, !!this.crossfade?.enabled)) return;
+        }
         const guard = playbackGuard(this), ticket = guard.ticket, signal = guard.signal;
         const context = this.captureAudioContext();
         const { node, session, socket, backend } = context;
@@ -1019,7 +1042,7 @@ export class Player {
                 this.nextTrackContext = undefined;
                 playbackAttempt(this).preload(node, null);
             }
-            if (!node.isNodeLink) return;
+            if (!node.isNodeLink || queuePreloadUnavailable(node)) return;
             let candidate = desired();
             if (this.queuePreload) {
                 if (this.queuePreload.track === candidate) return;
@@ -1047,6 +1070,7 @@ export class Player {
         this.nextTrackContext = undefined;
         this.queuePreload = undefined;
         playbackAttempt(this).preload(this.node, null);
+        this.preloadScheduler.reset();
         this.requestQueuePreload();
         return manualPreloadDiscarded;
     }
