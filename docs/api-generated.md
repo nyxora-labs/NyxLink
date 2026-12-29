@@ -3537,6 +3537,7 @@ export declare class Node {
     draining: boolean;
     constructor(manager: Manager, config: IManagerNodeConfig);
     get latency(): number;
+    get latencyMeasuredAt(): number | undefined;
     get health(): import("../nodes/NodeHealthMonitor").NodeHealth;
     get loadTrend(): NodeLoadTrendSnapshot;
     assertFeature(feature: string): void;
@@ -5158,6 +5159,7 @@ export type NodeScoreWeights = Partial<Record<'players' | 'cpu' | 'memory' | 'la
 ```ts
 export type NodeSelectionOptions = NodeRequirements & {
     scoreWeights?: NodeScoreWeights;
+    maxLatencyAgeMs?: number;
     preferredNode?: string;
     minimumScoreImprovement?: number;
     exclude?: readonly string[];
@@ -7018,6 +7020,7 @@ export declare class VoiceReceiver extends EventEmitter<VoiceReceiverEvents> {
 ```ts
 export declare class WebSocket extends EventEmitter {
     latency: number;
+    get latencyMeasuredAt(): number | undefined;
     constructor(url: string, options?: {
         headers?: Record<string, string>;
     });

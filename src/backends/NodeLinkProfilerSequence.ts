@@ -68,12 +68,14 @@ export function readProfilerSequenceResult(value: unknown, expected: SequenceBod
         const gc=readProfilerCommandResult(value.steps.gc,'forceGc',scope);
         const afterGc=readNodeLinkProfilerSnapshot(value.steps.afterGc,scope);
         const heapSnapshot=readProfilerCommandResult(value.steps.heapSnapshot,'heapSnapshot',scope);
-        if (startedAt !== before.timestamp || finishedAt !== heapSnapshot.timestamp) return fail('sequence timestamps');
+        // The upstream timestamps each step before executing it, and finishes the sequence afterward.
+        if (startedAt !== before.timestamp || gc.timestamp < before.timestamp || afterGc.timestamp < gc.timestamp ||
+            heapSnapshot.timestamp < afterGc.timestamp || finishedAt < heapSnapshot.timestamp) return fail('sequence timestamps');
         return {action:'all',scope,startedAt,finishedAt,steps:{before,gc,afterGc,heapSnapshot}};
     }
     if (!integer(value.durationMs) || value.durationMs !== expected.durationMs) return fail('allocation duration');
     const started=readProfilerCommandResult(value.steps.started,'heapSamplingStart',scope);
     const stopped=readProfilerCommandResult(value.steps.stopped,'heapSamplingStop',scope);
-    if (startedAt !== started.timestamp || finishedAt !== stopped.timestamp) return fail('sequence timestamps');
+    if (startedAt !== started.timestamp || stopped.timestamp < started.timestamp || finishedAt < stopped.timestamp) return fail('sequence timestamps');
     return {action:'allocTop',scope,startedAt,finishedAt,durationMs:value.durationMs,steps:{started,stopped}};
 }

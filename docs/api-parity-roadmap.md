@@ -342,3 +342,9 @@ The #53 checks stopped in strict TypeScript at the optional control-reader retur
 ### Released native API inventory gate
 
 The pinned source inventory and automated contract guard now enumerate both released native route surfaces, link SDK methods, distinguish aliases and partial/excluded variants, and classify experimental loadmedia separately (see [coverage](backend-api-coverage.md#pinned-release-inventory-enforcement--2026-12-29)). This closes the static inventory task, not the real provider/Discord voice/soak gates. New CI pending.
+
+### Weighted node selection: RTT provenance
+
+NyxLink's weighted latency cost uses the timestamp of a correlated WebSocket pong on the current socket. The configurable `maxLatencyAgeMs` defaults to 65 seconds; missing, stale and future samples are unknown, including Bun transports without exposed control frames. A measured zero remains valid, and the existing selection fallback is unchanged. This is SDK-to-node RTT, not Discord voice latency. No extra polling is introduced. The released-backend lab probes both nodes for actual correlated RTT.
+
+The NodeLink 3.10 profiler sequence records individual step timestamps before commands execute and the sequence finish afterward; the decoder accepts ordered timestamps with a later finish.

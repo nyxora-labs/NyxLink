@@ -32,6 +32,7 @@ for (const backend of lab.backends) {
     await manager.init('123456789012345678');
     const [node] = await ready;
     const checks = [];
+    let measuredLatencyPassed = false;
     let customMetricsPassed = backend.kind !== 'lavalink' || !lab.lavalinkMetricsEndpoint;
     await t.test('identity, version, info, source capabilities and stats', async () => {
       assert.equal(node.backend.kind, backend.kind);
@@ -46,6 +47,13 @@ for (const backend of lab.backends) {
         assert.ok(stats.detailedStats?.api && stats.detailedStats?.sources && stats.detailedStats?.playback);
       }
       checks.push('ready/info/stats');
+    });
+    await t.test('correlated WebSocket pong provides observed latency', async () => {
+      const startedAt = Date.now();
+      const rtt = await node.socket.ping();
+      assert.ok(Number.isFinite(rtt) && rtt >= 0);
+      assert.ok(Number.isSafeInteger(node.latencyMeasuredAt) && node.latencyMeasuredAt >= startedAt && node.latencyMeasuredAt <= Date.now());
+      measuredLatencyPassed = true;
     });
     if (backend.kind === 'lavalink' && lab.lavalinkMetricsEndpoint) {
       await t.test('configured Prometheus path exposes real filtered JVM metrics', async () => {
@@ -183,7 +191,7 @@ for (const backend of lab.backends) {
       checks.push('terminal auth failure');
     });
     assert.equal(errors.length, 0, errors.map(error => error.message).join('; '));
-    evidence.push({ backend: backend.kind, version: backend.version, image: backend.image, checks, discordAudio: 'not-tested', passed: checks.length === 9 && errors.length === 0 && customMetricsPassed });
+    evidence.push({ backend: backend.kind, version: backend.version, image: backend.image, checks, discordAudio: 'not-tested', passed: checks.length === 9 && errors.length === 0 && customMetricsPassed && measuredLatencyPassed });
   });
 }
 
@@ -343,3 +351,4 @@ test.after(async () => {
   await fs.writeFile(target, JSON.stringify(report, null, 2) + '\n');
   console.log(`Protocol evidence: ${path.relative(process.cwd(), target)}`);
 });
+

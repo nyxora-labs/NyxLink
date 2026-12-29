@@ -264,3 +264,33 @@ test('known stale or future stats do not outrank a fresh node on legacy measured
     }
   }
 });
+
+test('measured latency ranking rejects core unknown, stale and future samples while preserving structural overrides',()=>{
+ const now=Date.now();
+ const observed=audioNode('observed',{latency:30,latencyMeasuredAt:now});
+ const options={scoreWeights:{latency:1}};
+ for(const at of [undefined,NaN,-1,now+10000,now-66000]){
+  const unmeasured=audioNode('unmeasured',{latency:0,latencyMeasuredAt:at});
+  assert.equal(NodeSelector.select([unmeasured,observed],{},options),observed);
+ }
+ const actualZero=audioNode('actual-zero',{latency:0,latencyMeasuredAt:now});
+ assert.equal(NodeSelector.select([observed,actualZero],{},options),actualZero);
+ const older=audioNode('older',{latency:1,latencyMeasuredAt:now-30000});
+ assert.equal(NodeSelector.select([older,observed],{},{...options,maxLatencyAgeMs:10000}),observed);
+ assert.equal(NodeSelector.select([older,observed],{},{...options,maxLatencyAgeMs:120000}),older);
+ const legacy=audioNode('legacy-supplied',{latency:2});
+ assert.equal(NodeSelector.select([observed,legacy],{},options),legacy);
+ for(const invalid of [0,-1,1.5,NaN,Infinity,3600001]) assert.throws(()=>NodeSelector.select([],{}, {...options,maxLatencyAgeMs:invalid}),TypeError);
+});
+
+
+
+test('Node latency provenance belongs to the current socket', () => {
+  const { Node } = require('../dist');
+  const node = Object.create(Node.prototype);
+  assert.equal(node.latencyMeasuredAt, undefined);
+  node.socket = { latency: 12, latencyMeasuredAt: 100 };
+  assert.equal(node.latencyMeasuredAt, 100);
+  node.socket = { latency: 0 };
+  assert.equal(node.latencyMeasuredAt, undefined);
+});

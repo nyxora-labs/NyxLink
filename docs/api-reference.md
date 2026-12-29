@@ -54,7 +54,7 @@ Destination metadata fallback is **opt-in** via `options.search.trackResolution`
 
 Only Lavalink v4 and NodeLink are supported backend families. `manager.nodes.findNode(options)` selects according to readiness and explicit constraints; `getBackendInventory()` returns detached evidence, not credentials. A capability can be advertised, observed, unknown or unavailable. Inspect actual availability rather than assuming all NodeLink features or Lavalink plugins exist.
 
-Optional `scoreWeights` combine measured costs, and `preferredNode`/`minimumScoreImprovement` provide caller-scoped hysteresis after eligibility and preferences. See [node selection](node-selection.md) and the compiled `examples/node-selection.ts` recipe.
+Optional `scoreWeights` combine measured costs (latency costs require a correlated WebSocket pong on the current socket, no older than `maxLatencyAgeMs`, default 65,000 ms; unmeasured/stale RTT is unknown, not zero), and `preferredNode`/`minimumScoreImprovement` provide caller-scoped hysteresis after eligibility and preferences. See [node selection](node-selection.md) and the compiled `examples/node-selection.ts` recipe.
 
 `node.refreshBackend()` coalesces refreshes and returns success/failure. `node.probe()` observes backend health; `node.ping()` requires a transport. `NodeHealthMonitor`, `NodeSelector`, `NodeCircuitBreaker` and NodeFailover are available for advanced consumers. `drain(identifier)` stops new placement and attempts migration; `eject(identifier)` additionally removes the node according to its result. Failed/partial migrations and orphaned players must be handled explicitly.
 

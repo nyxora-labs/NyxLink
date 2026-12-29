@@ -313,6 +313,11 @@ export class Node {
     return this.socket.latency;
   }
 
+  /** Timestamp of the last correlated WebSocket pong on the current socket. */
+  public get latencyMeasuredAt(): number | undefined {
+    return this.socket?.latencyMeasuredAt;
+  }
+
   public get health() {
     return NodeHealthMonitor.inspect(this, this.manager.options.node);
   }

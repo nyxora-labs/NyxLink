@@ -17,6 +17,8 @@ export type NodeRequirements = {
 export type NodeSelectionOptions = NodeRequirements & {
     /** Opt-in weighted cost; lower is better. Missing/stale selected metrics cost Infinity. */
     scoreWeights?: NodeScoreWeights;
+    /** Freshness window for measured WebSocket round trips (default 65 seconds). */
+    maxLatencyAgeMs?: number;
     /** Retain this eligible node unless another improves cost by more than this absolute margin. */
     preferredNode?: string;
     minimumScoreImprovement?: number;
@@ -37,6 +39,7 @@ export class NodeSelector {
         const strings = (value: unknown): value is readonly string[] => Array.isArray(value) &&
             Array.from(value).every(item => typeof item === 'string' && item.trim().length > 0);
         if (!selection || typeof selection !== 'object' || Array.isArray(selection) ||
+            selection.maxLatencyAgeMs !== undefined && (!Number.isSafeInteger(selection.maxLatencyAgeMs) || selection.maxLatencyAgeMs < 1 || selection.maxLatencyAgeMs > 3600000) ||
             selection.preferredNode !== undefined && (typeof selection.preferredNode !== 'string' || !selection.preferredNode.trim()) ||
             selection.minimumScoreImprovement !== undefined && (!Number.isFinite(selection.minimumScoreImprovement) || selection.minimumScoreImprovement < 0 || !selection.preferredNode) ||
             selection.backend !== undefined && !['lavalink', 'nodelink'].includes(selection.backend) ||
@@ -135,7 +138,7 @@ export class NodeSelector {
         const maxAge = options.maxStatsAgeMs ?? 120000;
         const arrivals = new Map(candidates.map(node => [node, recoveryPressure(node, now)]));
         const score = (node: Node): number => {
-            if (selection.scoreWeights) return weightedNodeScore(node, selection.scoreWeights, maxAge, now);
+            if (selection.scoreWeights) return weightedNodeScore(node, selection.scoreWeights, maxAge, now, selection.maxLatencyAgeMs);
             // Keep compatibility with caller-supplied untimestamped stats, but
             // never rank known stale or future samples as fresh measurements.
             const received = node.statsReceivedAt;

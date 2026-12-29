@@ -9,10 +9,10 @@ const alloc={...base,action:'allocTop',allowExistingSamplingStop:true,durationMs
 const memory={rss:100,heapTotal:80,heapUsed:40,external:10};
 const step=(action,timestamp,master)=>({action,scope:'master',timestamp,master});
 const snapshot=timestamp=>step('status',timestamp,{success:true,pid:9,memory,inspectorUrl:'private'});
-const report={action:'allocTop',scope:'master',startedAt:1000,finishedAt:2000,durationMs:1000,steps:{
+const report={action:'allocTop',scope:'master',startedAt:1000,finishedAt:2037,durationMs:1000,steps:{
  started:step('heapSamplingStart',1000,{success:true,pid:9,alreadyActive:true}),
  stopped:step('heapSamplingStop',2000,{success:true,pid:9,outputPath:'/private/artifact',topSites:[{url:'secret'}]})}};
-const all={action:'all',scope:'master',startedAt:10,finishedAt:40,steps:{before:snapshot(10),gc:step('forceGc',20,{success:false,error:'private failure'}),
+const all={action:'all',scope:'master',startedAt:10,finishedAt:55,steps:{before:snapshot(10),gc:step('forceGc',20,{success:false,error:'private failure'}),
  afterGc:snapshot(30),heapSnapshot:step('heapSnapshot',40,{success:true,outputPath:'/private/heap'})}};
 test('sequence inputs are explicit, bounded and cannot silently select workers or bind an inspector',()=>{
  assert.deepEqual(profilerSequenceRequest(origin,alloc).body,{action:'allocTop',scope:'master',name:'fixture',durationMs:1000,samplingInterval:4096});
@@ -26,13 +26,14 @@ test('sequence inputs are explicit, bounded and cannot silently select workers o
 });
 test('sequence projection checks every stage, preserves partial failures and redacts artifacts',()=>{
  const a=readProfilerSequenceResult(report,profilerSequenceRequest(origin,alloc).body);
- assert.equal(a.steps.started.master.alreadyActive,true);assert.equal(a.steps.stopped.master.artifactCreated,true);
+ assert.equal(a.finishedAt,2037);assert.equal(a.steps.started.master.alreadyActive,true);assert.equal(a.steps.stopped.master.artifactCreated,true);
  assert.ok(!JSON.stringify(a).includes('private'));assert.ok(!JSON.stringify(a).includes('secret'));
  const b=readProfilerSequenceResult(all,profilerSequenceRequest(origin,{...base,action:'all'}).body);
- assert.equal(b.steps.gc.master.success,false);assert.equal(b.steps.heapSnapshot.master.artifactCreated,true);
+ assert.equal(b.finishedAt,55);assert.equal(b.steps.gc.master.success,false);assert.equal(b.steps.heapSnapshot.master.artifactCreated,true);
  assert.ok(!JSON.stringify(b).includes('private'));
- for(const invalid of [{...report,durationMs:1001},{...report,startedAt:1},{...report,scope:'all'},{...report,steps:{...report.steps,stopped:{...report.steps.stopped,action:'cpuStop'}}}])
+ for(const invalid of [{...report,durationMs:1001},{...report,startedAt:1},{...report,finishedAt:1999},{...report,steps:{...report.steps,stopped:{...report.steps.stopped,timestamp:999}}},{...report,scope:'all'},{...report,steps:{...report.steps,stopped:{...report.steps.stopped,action:'cpuStop'}}}])
  assert.throws(()=>readProfilerSequenceResult(invalid,profilerSequenceRequest(origin,alloc).body),{code:'INVALID_PROTOCOL_RESPONSE'});
+ assert.throws(()=>readProfilerSequenceResult({...all,steps:{...all.steps,afterGc:snapshot(19)}},profilerSequenceRequest(origin,{...base,action:'all'}).body),{code:'INVALID_PROTOCOL_RESPONSE'});
 });
 test('native POST composite actions are one request with redacted results, not SDK-orchestrated retries',async t=>{
  const {node}=createPlayer(t),calls=[];let status=200;

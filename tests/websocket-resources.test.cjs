@@ -102,3 +102,33 @@ test('a failed close-frame write still rejects pings and clears heartbeat resour
   t.mock.timers.runAll();
   assert.equal(Date.now(), closedAt);
 });
+
+test('latency provenance is set only by a matching pong and cleared when the socket closes',async t=>{
+ const {socket,frames}=connectedSocket(t);
+ assert.equal(socket.latency,0);
+ assert.equal(socket.latencyMeasuredAt,undefined);
+ socket.handleFrame(0xa,true,Buffer.from('unmatched'));
+ assert.equal(socket.latencyMeasuredAt,undefined);
+ const first=socket.ping('measured-zero');
+ socket.handleFrame(0xa,true,payload(frames.at(-1)));
+ assert.equal(await first,0);
+ assert.equal(socket.latencyMeasuredAt,Date.now());
+ const previous=socket.latencyMeasuredAt;
+ t.mock.timers.tick(12);socket.handleFrame(0xa,true,Buffer.from('unsolicited'));
+ assert.equal(socket.latencyMeasuredAt,previous);
+ const next=socket.ping('measured-later');
+ t.mock.timers.tick(17);socket.handleFrame(0xa,true,payload(frames.at(-1)));
+ assert.equal(await next,17);assert.equal(socket.latencyMeasuredAt,Date.now());
+ socket.close();assert.equal(socket.latencyMeasuredAt,undefined);
+});
+
+test('a backward wall-clock step cannot create a fresh RTT observation',async t=>{
+ const {socket,frames}=connectedSocket(t);
+ const ping=socket.ping('backward-clock');
+ t.mock.timers.setTime(Date.now()-100);
+ socket.handleFrame(0xa,true,payload(frames.at(-1)));
+ await ping;
+ assert.equal(socket.latencyMeasuredAt,undefined);
+});
+
+
