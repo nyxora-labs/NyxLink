@@ -142,3 +142,14 @@ test('expanded and primary plugin checks isolate historical and released server 
   assert.doesNotMatch(data,/pull_request_target|self-hosted|id-token:\s*write|continue-on-error:\s*true/);
  }
 });
+
+test('plugin matrix evidence is independently aggregated for both servers without masking failed jobs',()=>{
+ const data=workflow('lavalink-plugin-matrix.yml');
+ assert.match(data,/needs: plugin/);
+ assert.match(data,/always\(\) && !cancelled\(\)/);
+ assert.match(data,/uses: actions\/download-artifact@v4/);
+ assert.match(data,/pattern: plugin-matrix-\*/);
+ assert.match(data,/check-plugin-matrix-evidence\.cjs "\$SERVER_PROFILE"/);
+ assert.match(data,/verified-lavalink-plugin-matrix-\$\{\{ matrix\.server \}\}/);
+ assert.doesNotMatch(data,/continue-on-error:\s*true/);
+});

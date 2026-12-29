@@ -2,8 +2,10 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const {Manager}=require('../dist');
+const {sourceRevision}=require('./check-endurance-evidence.cjs');
 const {event}=require('../tests/helpers/v4-server.cjs');
 const {serverPin,matrixProfile,withLavalinkPluginLab,PluginLabFailure}=require('../tests/helpers/lavalink-plugin-lab.cjs');
+const cleanRevision=()=>{try{return sourceRevision();}catch{return null;}};
 const profileArg=process.argv[2];
 const serverProfile=process.argv[3]??'baseline';
 const trackerCases={'xm-mod-http':'modHttp','xm-mod-local':'modLocal','xm-native':'xmHttp'};
@@ -11,6 +13,7 @@ const trackerCase=trackerCases[profileArg]??(profileArg==='xm'?'modHttp':undefin
 const id=trackerCase?'xm':profileArg;
 (async()=>{
  const profile=matrixProfile(id,serverProfile), expectedServer=serverPin(serverProfile);
+ const before=cleanRevision();
  let report, observedServer;const trackerObservations={};let trackerRuntime;
  try{
   const result=await withLavalinkPluginLab(async context=>{
@@ -89,7 +92,8 @@ const id=trackerCase?'xm':profileArg;
   },profile);
   report={profile:profileArg,...result,...(id==='xm'?{trackerObservations,trackerRuntime}:{})};
  }catch(error){report={profile:profileArg,passed:false,errorCode:error instanceof PluginLabFailure?error.code:'PLUGIN_MATRIX_FAILED',...(id==='xm'?{trackerObservations,trackerRuntime}:{})};}
- report={...report,serverProfile,expectedServer,expectedPlugins:profile.plugins.map(p=>({name:p.advertised??p.name,version:p.version,sha256:p.sha256})),...(observedServer?{observedServer}:{})};
+ const after=cleanRevision();
+ report={...report,sourceRevision:before===after?before:null,serverProfile,expectedServer,expectedPlugins:profile.plugins.map(p=>({name:p.advertised??p.name,version:p.version,sha256:p.sha256})),...(observedServer?{observedServer}:{})};
  const destination=path.resolve('.runtime/plugin-matrix',profileArg+(serverProfile==='release'?'-release':'')+'.json');
  await fs.mkdir(path.dirname(destination),{recursive:true,mode:0o700});
  await fs.writeFile(destination,JSON.stringify(report,null,2)+'\n',{mode:0o600});

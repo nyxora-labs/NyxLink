@@ -1,6 +1,6 @@
 # XM 0.2.8 — native compatibility incident
 
-**Status: incompatible with the tested runtime; upstream investigation required.** No general claim about all JVM, architecture or Lavalink versions.
+**Status: incompatible on pinned Lavalink 4.2.2; all three tested tracker-recognition cases passed on pinned Lavalink 4.3.0.** Historical upstream incident remains open for the old runtime. No general claim about all JVM, architecture, source files or audible playback.
 
 ## Observed evidence
 
@@ -31,7 +31,7 @@ The [pinned probe](https://github.com/esmBot/lava-xm-plugin/blob/v0.2.8/src/main
 
 ## Operator guidance
 
-Do not install this tested plugin build on a production audio node. Its probe is a server-side extension, so restricting explicit .xm/.mod requests in a client does not establish safety for all other media requests. Use nodes without the affected plugin while the issue is unresolved. The strict XM acceptance jobs remain failing until actual format recognition succeeds. A separate upstream issue or patched build is not submitted or distributed by this document.
+Do not install this tested XM build on the affected Lavalink 4.2.2 runtime in production. Its probe is a server-side extension, so restricting explicit .xm/.mod requests in a client does not establish safety for all other media requests. The pinned Lavalink 4.3.0 combination is the preferred candidate for further XM acceptance; voice/playback and broader native stability still require validation. The historical strict XM jobs remain failing. A separate upstream issue or patched build is not submitted or distributed by this document.
 
 
 ## Released-runtime comparison — 2026-12-29
@@ -44,4 +44,12 @@ node scripts/test-lavalink-plugin-matrix.cjs xm-mod-local release
 node scripts/test-lavalink-plugin-matrix.cjs xm-native release
 ```
 
-Each command creates a separate disposable container. The release report is separate from the baseline report and confirms runtime identity before acceptance. A crash stays a failure; no SDK workaround or upstream fix is asserted. Release-runtime results are pending CI. Do not use this build on production nodes based on an unexecuted comparison.
+Each command creates a separate disposable container. The release report is separate from the baseline report and confirms runtime identity before acceptance. A crash stays a failure; no SDK workaround or upstream fix is asserted. The [expanded matrix at source revision `79f841bb08e182bd7a55ac95eef36f79e622f443`](https://github.com/nyxora-labs/NyxLink/actions/runs/52594522312) completed:
+
+| Generated fixture | Lavalink 4.2.2 | Lavalink 4.3.0 |
+| --- | --- | --- |
+| HTTP MOD | [LIBXMP, exit 139; SDK not run](https://github.com/nyxora-labs/NyxLink/actions/runs/52594522312/job/162744303499) | [Native REST TRACK, SDK TRACK, server running](https://github.com/nyxora-labs/NyxLink/actions/runs/52594522312/job/162744303361) |
+| Local MOD | [LIBXMP, exit 139; SDK not run](https://github.com/nyxora-labs/NyxLink/actions/runs/52594522312/job/162744303683) | [Native REST TRACK, SDK TRACK, server running](https://github.com/nyxora-labs/NyxLink/actions/runs/52594522312/job/162744303446) |
+| HTTP XM | [LIBXMP, exit 139; SDK not run](https://github.com/nyxora-labs/NyxLink/actions/runs/52594522312/job/162744303448) | [Native REST TRACK, SDK TRACK, server running](https://github.com/nyxora-labs/NyxLink/actions/runs/52594522312/job/162744303555) |
+
+All six jobs used the exact same XM JAR digest. The released runtime matched its pinned server version and source revision. The historical crashes had OOM=false and occurred in the initial direct REST probe, before SDK load. On 4.3.0 all six REST/SDK recognition observations returned TRACK; all three containers remained running. This demonstrates an observed runtime-dependent difference, not the precise native root cause, general stability, audio decoding/playback, or an SDK workaround. No upstream patch was submitted, and no failure was suppressed. The new independent evidence verifier will keep released and historical outcomes separate after fresh runs.
