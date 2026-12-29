@@ -5,7 +5,7 @@ import { readNodeLinkOAuthTokens, type NodeLinkOAuthTokens, nodeLinkMediaQuery, 
 import { javaTimedLyricsSearchPath, lyricsKtVideoPath, lyricsKtSearchPath, lyricsKtTimeout, readLyricsKtResult, readLyricsKtSearch, type LyricsKtOptions, type LyricsKtResult, type LyricsKtSearchTrack } from '../backends/LyricsKtContracts';
 import { assertNodeLinkAdmin, readNodeLinkYoutubeConfig, nodeLinkYoutubeConfigBody, readNodeLinkYoutubeConfigAcknowledgement, nodeLinkWorkerTerminationBody, readNodeLinkWorkerTermination, type NodeLinkAdminOptions, type NodeLinkYoutubeConfig, type NodeLinkYoutubeConfigUpdate, type NodeLinkYoutubeConfigAcknowledgement, type NodeLinkWorkerTarget, type NodeLinkWorkerTerminationOptions, type NodeLinkWorkerTermination } from '../backends/NodeLinkAdminContracts';
 import { profilerCommandBody, readProfilerCommandResult, type NodeLinkProfilerCommandOptions, type NodeLinkProfilerCommandResult, profilerQuery, diagnosticsTimeout, readNodeLinkProfilerSnapshot, readNodeLinkWorkerSnapshots, type NodeLinkProfilerOptions, type NodeLinkProfilerSnapshot, type NodeLinkWorkerSnapshot } from '../backends/NodeLinkDiagnostics';
-import { hlsCreateQuery, hlsReadQuery, hlsHeadQuery, readHlsResourceInfo, type NodeLinkHlsResource, type NodeLinkHlsResourceInfo, hlsTimeout, validateHlsManifest, validateHlsFragment, type NodeLinkHlsOptions, type NodeLinkHlsReadOptions, type NodeLinkHlsManifest } from '../backends/NodeLinkHlsContracts';
+import { hlsCreateQuery, hlsReadQuery, hlsHeadQuery, hlsCreateHeadQuery, readHlsResourceInfo, type NodeLinkHlsResource, type NodeLinkHlsResourceInfo, type NodeLinkHlsHeadCreateOptions, type NodeLinkHlsCreatedResourceInfo, hlsTimeout, validateHlsManifest, validateHlsFragment, type NodeLinkHlsOptions, type NodeLinkHlsReadOptions, type NodeLinkHlsManifest } from '../backends/NodeLinkHlsContracts';
 import { assertYoutubeAdmin, youtubeTimeout, youtubeConfig, youtubeConfigBody, youtubeOAuthPath, youtubeOAuthToken, youtubeStreamPath, type LavalinkYoutubeAdminOptions, type LavalinkYoutubeConfig, type LavalinkYoutubeConfigUpdate, type LavalinkYoutubeOAuthToken, type LavalinkYoutubeStreamOptions, type LavalinkYoutubeStream } from '../backends/LavalinkYoutubeContracts';
 import { renderBackendPluginPath, type BackendPluginRoute, type BackendPluginRequest, type BackendPluginBinaryResponse } from '../backends/BackendPluginRoutes';
 import { mediaLookupQuery, validateMediaLookup, type NodeLinkMediaLookup, type NodeLinkMediaLookupResult } from '../backends/NodeLinkMediaLookup';
@@ -1772,9 +1772,20 @@ export class Rest {
 
     /** HEAD an existing HLS resource. Segment preparation is explicit; no client body is read. */
     public async getHlsResourceInfo(sessionId: string, resource: NodeLinkHlsResource, options: NodeLinkHlsReadOptions = {}): Promise<NodeLinkHlsResourceInfo> {
-        const { operation, query, kind, index } = hlsHeadQuery(sessionId, resource);
+        const request = hlsHeadQuery(sessionId, resource);
         if (!options || typeof options !== 'object' || Array.isArray(options) ||
             Object.keys(options).some(key => key !== 'signal' && key !== 'timeoutMs')) throw new TypeError('Invalid HLS HEAD options');
+        return this.hlsResourceHead(request, options);
+    }
+
+    /** Explicit server-side HLS session creation via HEAD; no manifest or media bytes are consumed. */
+    public async createHlsSessionResourceInfo(encodedTrack: string, resource: NodeLinkHlsResource, options: NodeLinkHlsHeadCreateOptions): Promise<NodeLinkHlsCreatedResourceInfo> {
+        const request = hlsCreateHeadQuery(encodedTrack, resource, options);
+        const info = await this.hlsResourceHead(request, options);
+        return { ...info, sessionId: request.sessionId };
+    }
+
+    private async hlsResourceHead({ operation, query, kind, index }: ReturnType<typeof hlsHeadQuery>, options: NodeLinkHlsReadOptions): Promise<NodeLinkHlsResourceInfo> {
         const timeout = hlsTimeout(options.timeoutMs);
         const node = this.node, backend = node.backend;
         if (!node.isNodeLink || backend?.kind !== 'nodelink' || backend.version !== '3.10.0') throw new FeatureUnavailableError('hls:head', backend?.kind ?? 'unknown');

@@ -144,3 +144,7 @@ Typed lyrics and stream observations are also fenced against synchronous raw/leg
 ### Lavalink Prometheus scraping
 
 Use `node.rest.getLavalinkMetrics(['jvm_memory_bytes_used'], { endpoint: '/internal/metrics', timeoutMs: 2000 })` when the operator has enabled Prometheus and set that literal endpoint in Lavalink. Omit the options to use `/metrics`. The path must be absolute on the configured node, with safe literal segments; URL origins, traversal, encoded segments, query, fragments and wildcard mappings are rejected. This is distinct from NodeLink metrics and does not change node playback health.
+
+### Explicit NodeLink HLS HEAD creation
+
+`node.rest.createHlsSessionResourceInfo(encodedTrack, { kind: 'playlist' }, { allowSessionCreation: true, segmentDuration: 1 })` creates a fresh native HLS session using HEAD on NodeLink 3.10.0 and returns the new session ID and metadata without downloading the manifest. The resource can also be `{ kind: 'init' }` or `{ kind: 'segment', index: 0, allowPreparation: true }`. Creation and segment generation are server-side work: do not issue automatically or retry after a timeout; a timed-out creation may remain until server expiry. Continue with the returned ID via the existing playlist/init/segment or HEAD read methods.

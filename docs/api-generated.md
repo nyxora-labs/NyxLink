@@ -3996,6 +3996,26 @@ export type NodeLinkFilterTransitionObservation = {
 export type NodeLinkFilterTransitions = Partial<Record<NodeLinkAnimatedFilter, NodeLinkFilterTransition>>;
 ```
 
+## NodeLinkHlsCreatedResourceInfo
+
+[Source declaration](../src/backends/NodeLinkHlsContracts.ts)
+
+```ts
+export interface NodeLinkHlsCreatedResourceInfo extends NodeLinkHlsResourceInfo {
+    sessionId: string;
+}
+```
+
+## NodeLinkHlsHeadCreateOptions
+
+[Source declaration](../src/backends/NodeLinkHlsContracts.ts)
+
+```ts
+export interface NodeLinkHlsHeadCreateOptions extends NodeLinkHlsOptions {
+    allowSessionCreation: true;
+}
+```
+
 ## NodeLinkHlsManifest
 
 [Source declaration](../src/backends/NodeLinkHlsContracts.ts)
@@ -6065,6 +6085,7 @@ export declare class Rest {
     getHlsInitSegment(sessionId: string, options?: NodeLinkHlsReadOptions): Promise<Buffer>;
     getHlsSegment(sessionId: string, index: number, options?: NodeLinkHlsReadOptions): Promise<Buffer>;
     getHlsResourceInfo(sessionId: string, resource: NodeLinkHlsResource, options?: NodeLinkHlsReadOptions): Promise<NodeLinkHlsResourceInfo>;
+    createHlsSessionResourceInfo(encodedTrack: string, resource: NodeLinkHlsResource, options: NodeLinkHlsHeadCreateOptions): Promise<NodeLinkHlsCreatedResourceInfo>;
     getNodeLinkDecodedStreamInfo(encodedTrack: string, options?: NodeLinkDecodedStreamOptions): Promise<NodeLinkDecodedStreamInfo>;
     getStreamFormats(encodedTrack: string, options?: {
         itag?: number;

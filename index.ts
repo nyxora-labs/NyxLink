@@ -166,7 +166,7 @@ export type { BackendPluginMethod, BackendPluginRoute, BackendPluginRequest, Bac
 
 export type { LavalinkYoutubeAdminOptions, LavalinkYoutubeConfig, LavalinkYoutubeConfigUpdate, LavalinkYoutubeOAuthToken, LavalinkYoutubeStream, LavalinkYoutubeStreamOptions } from './src/backends/LavalinkYoutubeContracts';
 
-export type { NodeLinkHlsOptions, NodeLinkHlsReadOptions, NodeLinkHlsManifest, NodeLinkHlsResource, NodeLinkHlsResourceInfo } from './src/backends/NodeLinkHlsContracts';
+export type { NodeLinkHlsOptions, NodeLinkHlsReadOptions, NodeLinkHlsManifest, NodeLinkHlsResource, NodeLinkHlsResourceInfo, NodeLinkHlsHeadCreateOptions, NodeLinkHlsCreatedResourceInfo } from './src/backends/NodeLinkHlsContracts';
 
 export type { NodeLinkProfilerScope, NodeLinkProfilerOptions, NodeLinkProcessMemory, NodeLinkProfilerProcess, NodeLinkProfilerSnapshot, NodeLinkWorkerSnapshot } from './src/backends/NodeLinkDiagnostics';
 

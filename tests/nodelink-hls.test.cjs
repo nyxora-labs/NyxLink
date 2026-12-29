@@ -145,3 +145,44 @@ test('HLS HEAD abort and backend replacement fence late replies',async t=>{
  await assert.rejects(node.rest.getHlsResourceInfo('existing',{kind:'init'},{signal:controller.signal}),{name:'AbortError'});
  assert.equal(calls.length,1);
 });
+
+test('HLS creation HEAD is opt-in, isolated and returns the new session for all resources',async t=>{
+ const {node,calls}=await setup(t,(url,res)=>{
+   const kind=url.pathname.endsWith('playlist.m3u8')?'playlist':url.pathname.endsWith('init.mp4')?'init':'segment';
+   const mime=kind==='playlist'?'application/vnd.apple.mpegurl':kind==='init'?'video/mp4':'video/iso.segment';
+   res.writeHead(200,{'content-type':mime,'content-length':'36'});res.end();
+ });
+ const rest=node.rest;
+ const options={allowSessionCreation:true,volume:90,segmentDuration:1,filters:{volume:0.8}};
+ const results=[];
+ for(const resource of [{kind:'playlist'},{kind:'init'},{kind:'segment',index:0,allowPreparation:true}]){
+   const info=await rest.createHlsSessionResourceInfo('fixture+/=',resource,options);
+   assert.equal(info.kind,resource.kind);assert.match(info.sessionId,/^[a-f0-9-]{36}$/);
+   assert.equal(info.contentLength,36);assert.equal(info.segmentIndex,resource.index);
+   results.push(info);
+ }
+ assert.equal(new Set(results.map(r=>r.sessionId)).size,3);
+ for(const [i,r] of results.entries()){
+   const request=calls[i];
+   assert.equal(request.method,'HEAD');assert.equal(request.auth,'test-only');
+   assert.equal(request.url.searchParams.get('sessionId'),r.sessionId);
+   assert.equal(request.url.searchParams.get('encodedTrack'),'fixture+/=');
+   assert.equal(request.url.searchParams.get('volume'),'90');
+   assert.equal(request.url.searchParams.get('segmentDuration'),'1');
+   assert.deepEqual(JSON.parse(request.url.searchParams.get('filters')),{volume:0.8});
+ }
+ assert.deepEqual(calls.map(c=>c.url.pathname),['/v4/hls/playlist.m3u8','/v4/hls/init.mp4','/v4/hls/segment.m4s']);
+ assert.equal(calls[2].url.searchParams.get('segment'),'0');
+ for(const invalid of [undefined,{}, {allowSessionCreation:false},{allowSessionCreation:true,sessionId:'existing'}]){
+   await assert.rejects(rest.createHlsSessionResourceInfo('fixture',{kind:'playlist'},invalid),TypeError);
+ }
+ await assert.rejects(rest.createHlsSessionResourceInfo('fixture',{kind:'segment',index:0},options),TypeError);
+ const c=new AbortController();c.abort();
+ await assert.rejects(rest.createHlsSessionResourceInfo('fixture',{kind:'init'},{...options,signal:c.signal}),{name:'AbortError'});
+ assert.equal(calls.length,3);
+ await rest.getHlsResourceInfo(results[0].sessionId,{kind:'playlist'});
+ assert.equal(calls[3].url.searchParams.has('encodedTrack'),false);
+ node.isNodeLink=false;node.backend=BackendDetector.detect({version:{semver:'4.3.0'}});
+ await assert.rejects(rest.createHlsSessionResourceInfo('fixture',{kind:'playlist'},options),{code:'FEATURE_UNAVAILABLE'});
+ assert.equal(calls.length,4);
+});

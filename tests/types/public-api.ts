@@ -1,4 +1,4 @@
-import { Manager, Player, Node, Track, Queue, Rest, Filters, SearchResult, NodeManager, PlayerManager, WebSocket, Connectors, VoiceReceiver, YouTubeLiveChat, SpotifySource, DeezerSource, AuroraEvents, createAuroraPinoEngine, TerminalDashboard, diagnoseError, NodeSelector, NodeHealthMonitor, NodeFailover, BackendDetector, HttpError, FeatureUnavailableError, NoEligibleNodeError, NodeCircuitBreaker, CircuitOpenError, type CircuitState, type CircuitBreakerOptions, type NodeRequirements, type NodeSelectionOptions, type NodeRejection, type FailoverResult, type StorageAdapter, type TrackSnapshot, TrackCodec, TrackResolver, TrackResolutionError, VoicePacketHandler, Memory, Local, version, PlayerSnapshotCodec, SnapshotConflictError, SnapshotValidationError, type PlayerSnapshot, type LavalinkMetricsOptions } from '../../dist';
+import { Manager, Player, Node, Track, Queue, Rest, Filters, SearchResult, NodeManager, PlayerManager, WebSocket, Connectors, VoiceReceiver, YouTubeLiveChat, SpotifySource, DeezerSource, AuroraEvents, createAuroraPinoEngine, TerminalDashboard, diagnoseError, NodeSelector, NodeHealthMonitor, NodeFailover, BackendDetector, HttpError, FeatureUnavailableError, NoEligibleNodeError, NodeCircuitBreaker, CircuitOpenError, type CircuitState, type CircuitBreakerOptions, type NodeRequirements, type NodeSelectionOptions, type NodeRejection, type FailoverResult, type StorageAdapter, type TrackSnapshot, TrackCodec, TrackResolver, TrackResolutionError, VoicePacketHandler, Memory, Local, version, PlayerSnapshotCodec, SnapshotConflictError, SnapshotValidationError, type PlayerSnapshot, type LavalinkMetricsOptions, type NodeLinkHlsHeadCreateOptions, type NodeLinkHlsCreatedResourceInfo } from '../../dist';
 
 declare const manager: Manager;
 declare const player: Player;
@@ -517,3 +517,7 @@ manager.on('nodeLinkControlEvent', (_player, observation) => {
 const metricsOptions: LavalinkMetricsOptions = { endpoint: '/internal/metrics', timeoutMs: 2000 };
 const metricsText: Promise<string | null> = node.rest.getLavalinkMetrics(['jvm_memory_bytes_used'], metricsOptions);
 void metricsText;
+
+const headCreateOptions: NodeLinkHlsHeadCreateOptions = { allowSessionCreation: true, segmentDuration: 1 };
+const createdHead: Promise<NodeLinkHlsCreatedResourceInfo> = node.rest.createHlsSessionResourceInfo('encoded', { kind: 'playlist' }, headCreateOptions);
+void createdHead;

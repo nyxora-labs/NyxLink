@@ -302,32 +302,35 @@
             {
               "method": "HEAD",
               "path": "/v4/hls/playlist.m3u8",
-              "disposition": "partial",
+              "disposition": "sdk",
               "sdk": [
-                "getHlsResourceInfo"
+                "getHlsResourceInfo",
+                "createHlsSessionResourceInfo"
               ],
               "operation": "hls:playlist:head",
-              "note": "Existing session only; segment preparation requires explicit opt-in."
+              "note": "Existing-session probe or explicit fresh session creation. Segment preparation requires permission; no client media body."
             },
             {
               "method": "HEAD",
               "path": "/v4/hls/init.mp4",
-              "disposition": "partial",
+              "disposition": "sdk",
               "sdk": [
-                "getHlsResourceInfo"
+                "getHlsResourceInfo",
+                "createHlsSessionResourceInfo"
               ],
               "operation": "hls:init:head",
-              "note": "Existing session only; segment preparation requires explicit opt-in."
+              "note": "Existing-session probe or explicit fresh session creation. Segment preparation requires permission; no client media body."
             },
             {
               "method": "HEAD",
               "path": "/v4/hls/segment.m4s",
-              "disposition": "partial",
+              "disposition": "sdk",
               "sdk": [
-                "getHlsResourceInfo"
+                "getHlsResourceInfo",
+                "createHlsSessionResourceInfo"
               ],
               "operation": "hls:segment:head",
-              "note": "Existing session only; segment preparation requires explicit opt-in."
+              "note": "Existing-session probe or explicit fresh session creation. Segment preparation requires permission; no client media body."
             },
             {
               "method": "GET",

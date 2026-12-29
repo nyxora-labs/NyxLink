@@ -12,7 +12,11 @@ export interface NodeLinkHlsReadOptions {
     signal?: AbortSignal;
     timeoutMs?: number;
 }
-/** Existing-session HEAD resources. A segment probe can generate server-side media. */
+/** Creating a server-side session via HEAD is an explicit mutating operation. */
+export interface NodeLinkHlsHeadCreateOptions extends NodeLinkHlsOptions {
+    allowSessionCreation: true;
+}
+/** HEAD resources. A segment probe can generate server-side media. */
 export type NodeLinkHlsResource =
     | { kind: 'playlist' }
     | { kind: 'init' }
@@ -24,6 +28,10 @@ export interface NodeLinkHlsResourceInfo {
     contentLength: number;
     statusCode: 200;
     segmentIndex?: number;
+}
+
+export interface NodeLinkHlsCreatedResourceInfo extends NodeLinkHlsResourceInfo {
+    sessionId: string;
 }
 
 export function hlsHeadQuery(sessionId: string, resource: NodeLinkHlsResource): {
@@ -42,6 +50,20 @@ export function hlsHeadQuery(sessionId: string, resource: NodeLinkHlsResource): 
         Object.keys(resource).some(key => !['kind','index','allowPreparation'].includes(key))) throw new TypeError('HLS segment HEAD requires explicit preparation permission');
     const index = resource.index;
     return { operation: 'hls:segment:head', query: hlsReadQuery(sessionId, index), kind, index };
+}
+
+/** A fresh SDK-generated session; no automatic retry or implicit creation. */
+export function hlsCreateHeadQuery(encodedTrack: string, resource: NodeLinkHlsResource, options: NodeLinkHlsHeadCreateOptions): ReturnType<typeof hlsHeadQuery> & { sessionId: string } {
+    if (!options || typeof options !== 'object' || Array.isArray(options) ||
+        !Object.hasOwn(options, 'allowSessionCreation') || options.allowSessionCreation !== true ||
+        Object.keys(options).some(key => !['allowSessionCreation','volume','segmentDuration','filters','signal','timeoutMs'].includes(key))) {
+        throw new TypeError('HLS HEAD requires explicit session creation permission');
+    }
+    const { sessionId, query } = hlsCreateQuery(encodedTrack, options);
+    const head = hlsHeadQuery(sessionId, resource);
+    if (head.index !== undefined) query.set('segment', String(head.index));
+    if (query.toString().length > 24000) throw new TypeError('HLS request exceeds URL limit');
+    return { ...head, sessionId, query };
 }
 
 export function readHlsResourceInfo(headers: Record<string, unknown>, status: number, kind: NodeLinkHlsResource['kind'], index?: number): NodeLinkHlsResourceInfo {

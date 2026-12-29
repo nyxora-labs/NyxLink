@@ -240,10 +240,14 @@ The machine-readable [released inventory](../tests/fixtures/released-backend-api
 | Pinned backend | Source modules/handlers | SDK rows | Partial rows | Alias rows | Excluded rows |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Lavalink 4.3.0 | 7 | 15 | 0 | 0 | 0 |
-| NodeLink 3.10.0 | 32 | 47 | 6 | 5 | 11 |
+| NodeLink 3.10.0 | 32 | 50 | 3 | 5 | 11 |
 
 Rows are method/path or explicitly distinguished query variants; aliases and CORS entries are not additional SDK features. The NodeLink router and gateway declaration are pinned separately. Three NodeLink modules (profiler file, UI and socket) are deliberately not exposed. Profiler SSE, raw diagnostic access, OAuth GET query credentials, HTTP OPTIONS and unsupported HEAD variants are not silently counted as complete. The default metrics path and deliberate SDK restrictions are identified. `/v4/loadmedia` remains an optional experimental extension but is **absent** from the pinned NodeLink 3.10.0 source route tree; it is tracked separately rather than counted toward released coverage. All 40 SDK extension operations (39 released plus one experimental) are accounted for. Gateway name checks include the declared 24 NodeLink names and 8 Lavalink core names, with separate entries for NodeLink lyrics and protocol operations; this is not runtime delivery evidence. Plugin-specific, provider, actual voice and audible acceptance remain separate from the native inventory.
 
 ### Configured Lavalink Prometheus endpoint
 
 `Rest.getLavalinkMetrics(names, { endpoint: '/internal/metrics' })` now covers the operator-configured `metrics.prometheus.endpoint` of Lavalink 4.3.0, retaining the default `/metrics` for existing clients. Only explicit literal same-origin paths are allowed; no URL, traversal, encoded or pattern-based paths, query or fragments. Existing timeout, abort, backend/session ownership, response MIME and redirect restrictions remain. This adds support for the configured route, not a new upstream route or a claim that optional metrics are enabled on every node. The released server lab exercises a configured custom path; pending CI.
+
+### Native HLS HEAD session creation
+
+The pinned NodeLink HLS handler creates a session from an encoded track before selecting the playlist, init or media action, including HEAD. The opt-in `createHlsSessionResourceInfo(encodedTrack, resource, { allowSessionCreation: true })` now exposes all three canonical HEAD operations for a fresh isolated session and returns its ID plus validated representation metadata. The old `getHlsResourceInfo` continues to probe only an existing session. Segment generation still requires resource-level `allowPreparation: true`. The SDK requests no response body, does not retry, does not claim HEAD is side-effect-free, and does not guarantee cleanup of a session created before a timeout; the server owns session expiry. The release lab compares headers to subsequent GETs on the created sessions. No live Discord or audible acceptance is inferred.
