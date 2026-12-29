@@ -530,13 +530,18 @@ function decodeErrorBody(buffer: Buffer, encoding: string | undefined): unknown 
   try { return JSON.parse(text); } catch { return text; }
 }
 
+/** The opening deadline bounds headers and error bodies, not successful stream duration. */
 export async function makeStreamRequest(
   initialUrl: string,
   options: http.RequestOptions & { body?: any },
   timeout = 100000
 ): Promise<StreamResponse> {
+  if (!Number.isSafeInteger(timeout) || timeout < 0 || timeout > 2147483647) throw new RangeError('Invalid HTTP timeout');
+  options.signal?.throwIfAborted();
+  const urlObject = requestUrl(initialUrl);
+  const bodyData = options.body == null ? undefined :
+    typeof options.body === "object" ? JSON.stringify(options.body) : String(options.body);
   return new Promise((resolve, reject) => {
-    const urlObject = requestUrl(initialUrl);
     const transport = urlObject.protocol === "https:" ? https : http;
 
     const requestOptions: http.RequestOptions = {
@@ -548,6 +553,18 @@ export async function makeStreamRequest(
     requestOptions.headers = requestHeaders(options.headers);
     for (const name of Object.keys(requestOptions.headers)) if (name.toLowerCase() === "host") delete requestOptions.headers[name];
 
+    // Keep a separate deadline for establishing the stream (including Agent
+    // queue time). Successful streaming stays governed by socket inactivity
+    // and the caller's AbortSignal, never by total audio length.
+    let deadline: NodeJS.Timeout | undefined;
+    const clearOpeningDeadline = () => {
+      if (deadline) clearTimeout(deadline);
+      deadline = undefined;
+    };
+    const fail = (error: unknown) => {
+      clearOpeningDeadline();
+      reject(error);
+    };
     const req = transport.request(requestOptions, (res) => {
       const statusCode = res.statusCode ?? 0;
       if (statusCode < 200 || statusCode >= 300) {
@@ -555,17 +572,18 @@ export async function makeStreamRequest(
         let size = 0;
         res.on('data', (chunk: Buffer) => {
           size += chunk.length;
-          if (size > 32768) { req.destroy(); reject(new HttpError(statusCode, undefined, res.headers['retry-after'])); }
+          if (size > 32768) { fail(new HttpError(statusCode, undefined, res.headers['retry-after'])); req.destroy(); }
           else chunks.push(chunk);
         });
-        res.on('error', reject);
+        res.on('error', fail);
         res.on('end', () => {
           let body: unknown;
           try { body = decodeErrorBody(Buffer.concat(chunks), res.headers['content-encoding']); } catch {}
-          reject(new HttpError(statusCode, body, res.headers['retry-after']));
+          fail(new HttpError(statusCode, body, res.headers['retry-after']));
         });
         return;
       }
+      clearOpeningDeadline();
       resolve({
         stream: res,
         statusCode,
@@ -573,19 +591,22 @@ export async function makeStreamRequest(
       });
     });
 
-    req.on("error", (err) => reject(new Error(`Stream request error: ${err.message}`)));
-    req.on("timeout", () => {
-      req.destroy();
-      reject(new Error("Stream request timed out"));
-    });
-
+    const expire = () => {
+      const error = Object.assign(new Error("Stream request timed out"), { code: 'ETIMEDOUT' });
+      fail(error);
+      req.destroy(error);
+    };
+    req.on("error", (err: NodeJS.ErrnoException) =>
+      fail(Object.assign(new Error(`Stream request error: ${err.message}`, { cause: err }), { code: err.code })));
+    req.on("timeout", expire);
+    req.once("close", clearOpeningDeadline);
+    if (timeout > 0) {
+      deadline = setTimeout(expire, timeout);
+      deadline.unref();
+    }
     req.setTimeout(timeout);
 
-    if (options.body) {
-      const bodyData =
-        typeof options.body === "object" && options.body !== null
-          ? JSON.stringify(options.body)
-          : options.body.toString();
+    if (bodyData !== undefined) {
       req.setHeader("Content-Length", Buffer.byteLength(bodyData));
       req.write(bodyData);
     }

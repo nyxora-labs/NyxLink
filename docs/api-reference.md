@@ -160,3 +160,7 @@ Call `node.rest.collectNodeLinkProfilerSnapshots({ code, scope: 'master', allowS
 ### Explicit native profiler sequences
 
 `runNodeLinkProfilerSequence({ code, scope: 'master', action: 'allocTop', confirm: true, allowResourceImpact: true, allowExistingSamplingStop: true, durationMs: 1000 })` invokes the official allocation sampling sequence with explicit permission to potentially stop a pre-existing sampler. The `all` action captures status, forces GC, captures status again and requests a heap snapshot; it requires explicit resource-impact consent. Both can affect playback latency and write server-side files. Use only on an operator-authorized node when diagnostic work is appropriate. The SDK preserves per-step success/failure but omits raw paths and callsites; timeout/abort does not prove cancellation or rollback. No automatic retry, worker-selector fallback or remote inspector opening/closing is exposed.
+
+### HTTP stream lifetime
+
+Stream opening timeouts include connection establishment, time waiting for an HTTP agent socket, response headers and bounded non-success response bodies. The opening deadline is cleared when successful headers arrive; ongoing audio is governed by socket inactivity and caller cancellation, not by total playback duration. `ETIMEDOUT` and network error codes are retained. A zero timeout retains the legacy disabled-deadline behavior. Streaming is not automatically retried.
