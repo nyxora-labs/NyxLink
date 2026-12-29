@@ -22,3 +22,37 @@ test('backend-specific lyrics observations preserve legacy events and reject for
  node.backend=BackendDetector.detect({version:{semver:'4.2.2'}});
  node.handleEvent(player,pluginEvent);assert.equal(lava.length,1);
 });
+
+test('typed lyrics are cancelled if a legacy observer changes session, player track or intent',t=>{
+ const {node,player,manager}=createPlayer(t);
+ const {createTrack}=require('./helpers/player.cjs');
+ const {playbackGuard}=require('../dist/src/players/PlaybackGuard');
+ const raw={op:'event',type:'LyricsLineEvent',guildId:player.guildId,lineIndex:0,line:{timestamp:100,duration:400,line:'fixture',words:[{text:'fixture'}],plugin:{}}};
+ node.backend=BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true});
+ node.sessionId='old-session';player.current=createTrack('first');
+ let native=0,lava=0,legacy=0;
+ manager.on('nodeLinkLyricsEvent',()=>native++);manager.on('lavaLyricsEvent',()=>lava++);
+ let dispose=manager.on('lyricsLine',()=>{legacy++;node.sessionId='new-session';});
+ node.handleEvent(player,raw);assert.equal(native,0);assert.equal(legacy,1);dispose();
+ dispose=manager.on('lyricsLine',()=>{player.current=createTrack('replacement');});
+ node.handleEvent(player,raw);assert.equal(native,0);dispose();
+ dispose=manager.on('lyricsLine',()=>playbackGuard(player).invalidate());
+ node.handleEvent(player,raw);assert.equal(native,0);dispose();
+ node.handleEvent(player,raw);assert.equal(native,1);
+ node.backend=BackendDetector.detect({version:{semver:'4.3.0'},plugins:[{name:'lavalyrics-plugin',version:'1.1.0'}]});
+ const pluginEvent={...raw,line:{timestamp:100,duration:null,line:'fixture',plugin:{}}};
+ dispose=manager.on('lyricsLine',()=>{node.sessionId='lava-session';});
+ node.handleEvent(player,pluginEvent);assert.equal(lava,0);dispose();
+ node.handleEvent(player,pluginEvent);assert.equal(lava,1);
+});
+test('raw observers cannot deliver stale normalized lyrics to a replacement intent',async t=>{
+ const {node,player,manager}=createPlayer(t);
+ const {playbackGuard}=require('../dist/src/players/PlaybackGuard');
+ node.backend=BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true});node.isNodeLink=true;
+ let typed=0,legacy=0,raw=0;
+ manager.on('nodeLinkLyricsEvent',()=>typed++);manager.on('lyricsNotFound',()=>legacy++);
+ const dispose=manager.on('nodeRaw',()=>{raw++;playbackGuard(player).invalidate();});
+ const data=JSON.stringify({op:'event',type:'LyricsNotFoundEvent',guildId:player.guildId});
+ await node.message({data});assert.equal(raw,1);assert.equal(typed,0);assert.equal(legacy,0);dispose();
+ await node.message({data});assert.equal(typed,1);assert.equal(legacy,1);
+});

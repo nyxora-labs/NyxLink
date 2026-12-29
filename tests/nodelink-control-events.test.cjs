@@ -66,3 +66,11 @@ test('raw observers changing playback intent cannot replay native control into t
  await node.message({data:JSON.stringify(event('VolumeChangedEvent',{volume:33}))});
  assert.equal(typed,0);assert.equal(player.volume,initial);
 });
+
+test('an unrecognized native event cannot emit an undefined typed control observation',async t=>{
+ const {node,player,manager}=createPlayer(t);node.isNodeLink=true;node.backend=new NodeLinkAdapter('3.10.0',new Set());
+ let typed=0;manager.on('nodeLinkControlEvent',()=>typed++);
+ await node.message({data:JSON.stringify(event('UnknownFutureEvent'))});
+ await node.message({data:JSON.stringify(event('SeekEvent',{position:100,duration:'invalid'}))});
+ assert.equal(typed,0);
+});

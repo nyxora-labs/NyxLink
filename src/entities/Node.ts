@@ -960,10 +960,14 @@ export class Node {
     const messageGeneration = this.backendGeneration;
     const messageBackend = this.backend;
     const messageSession = this.sessionId;
-    const nativeControl = payload.op === 'event' && (nodeLinkStateEventTypes.has(payload.type) || payload.type === 'PlayerCreatedEvent');
-    const controlPlayer = nativeControl && typeof payload.guildId === 'string' ? this.manager.players.get(payload.guildId) : undefined;
-    const controlGuard = controlPlayer ? playbackGuard(controlPlayer) : undefined;
-    const controlTicket = controlGuard?.ticket;
+    const fencedPlayerEvent = payload.op === 'event' && (nodeLinkStateEventTypes.has(payload.type) ||
+        payload.type === 'PlayerCreatedEvent' || payload.type === 'LyricsFoundEvent' ||
+        payload.type === 'LyricsLineEvent' || payload.type === 'LyricsNotFoundEvent' ||
+        payload.type === 'StreamMetadataEvent' || payload.type === 'EternalBoxInfoEvent' || payload.type === 'EternalBoxJumpEvent');
+    const eventPlayer = fencedPlayerEvent && typeof payload.guildId === 'string' ? this.manager.players.get(payload.guildId) : undefined;
+    const eventGuard = eventPlayer ? playbackGuard(eventPlayer) : undefined;
+    const eventTicket = eventGuard?.ticket;
+    const eventTrack = eventPlayer?.current;
     // All raw observers receive detached messages, including ready, stats and
     // playerUpdate. Observers cannot rewrite core state or plugin contracts.
     this.manager.emit("nodeRaw", this, structuredClone(payload));
@@ -1235,7 +1239,7 @@ export class Node {
           }.`
         );
         if (!currentPluginEvent() || player.destroyed || player.node !== this || this.manager.players.get(player.guildId) !== player ||
-            nativeControl && (player !== controlPlayer || !controlGuard || controlTicket === undefined || !controlGuard.isCurrent(controlTicket))) return;
+            fencedPlayerEvent && (player !== eventPlayer || player.current !== eventTrack || !eventGuard || eventTicket === undefined || !eventGuard.isCurrent(eventTicket))) return;
         this.handleEvent(player, payload as LavalinkEventPayload);
         loggedByCase = true;
         break;
@@ -1258,7 +1262,7 @@ export class Node {
     if (this.backend?.kind === 'lavalink' && nodeLinkStateEventTypes.has(payload.type)) return;
     if (this.backend?.kind === 'nodelink' && this.isNodeLink && this.backend.version === '3.10.0') {
         const observation = readNodeLinkControlEvent(payload);
-        if (observation?.guildId === player.guildId) {
+        if (observation !== undefined && observation.guildId === player.guildId) {
             const owns = this.failureRecoveryOwner(player);
             const guard = playbackGuard(player), ticket = guard.ticket;
             if (!owns()) return;
@@ -1819,12 +1823,14 @@ export class Node {
   private emitLyricsObservation(player: Player, payload: LyricsFoundEvent | LyricsLineEvent | LyricsNotFoundEvent,
     legacy: 'lyricsFound' | 'lyricsLine' | 'lyricsNotFound'): void {
     const backend = this.backend;
+    const owns = this.failureRecoveryOwner(player);
+    const guard = playbackGuard(player), ticket = guard.ticket, track = player.current;
     const native = backend?.kind === 'nodelink' ? readNodeLinkLyricsEvent(payload) : undefined;
     const lava = backend?.kind === 'lavalink' && hasLavaLyricsPlugin(backend.plugins) ? readLavaLyricsEvent(payload) : undefined;
     this.manager.emit(legacy, player, payload);
-    if (player.destroyed || player.node !== this || this.backend !== backend || this.manager.destroyed) return;
-    if (native?.guildId === player.guildId) this.manager.emit('nodeLinkLyricsEvent', player, native);
-    if (lava?.guildId === player.guildId) this.manager.emit('lavaLyricsEvent', player, lava);
+    if (!owns() || !guard.isCurrent(ticket) || player.current !== track) return;
+    if (native !== undefined && native.guildId === player.guildId) this.manager.emit('nodeLinkLyricsEvent', player, native);
+    if (lava !== undefined && lava.guildId === player.guildId) this.manager.emit('lavaLyricsEvent', player, lava);
   }
 
   private handleLyricsFound(player: any, payload: LyricsFoundEvent): void {
