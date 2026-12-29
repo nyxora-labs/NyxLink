@@ -247,3 +247,109 @@ test('disaster recovery does not report success from a replaced session',async t
   await pending;
   assert.deepEqual(events,[]);
 });
+
+function disconnectedNode(t) {
+  const { manager, node } = createPlayer(t);
+  node.connected = false;
+  node.state = NodeState.DISCONNECTED;
+  node.retryDelay = 1000;
+  node.retryAmount = 2;
+  return { manager, node };
+}
+
+test('reentrant state and reconnect observers share one timer and one retry attempt', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
+  const { manager, node } = disconnectedNode(t);
+  let stateEvents = 0, reconnectEvents = 0, connections = 0;
+  t.mock.method(node, 'connect', async () => { connections++; });
+  manager.on('nodeStateChange', (_node, _before, after) => {
+    if (after === NodeState.CONNECTING) { stateEvents++; node.reconnect(); }
+  });
+  manager.on('nodeReconnecting', () => { reconnectEvents++; node.reconnect(); });
+  node.reconnect();
+  assert.ok(node.reconnectTimeout);
+  node.reconnect();
+  assert.equal(stateEvents, 1);
+  assert.equal(reconnectEvents, 1);
+  t.mock.timers.tick(1000);
+  assert.equal(connections, 1);
+  assert.equal(node.reconnectAttempts, 1);
+  assert.equal(node.reconnectTimeout, undefined);
+});
+
+for (const eventName of ['nodeStateChange', 'nodeReconnecting']) {
+  test(`destroy from ${eventName} clears scheduled reconnect before any attempt`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
+    const { manager, node } = disconnectedNode(t);
+    let connections = 0;
+    t.mock.method(node, 'connect', async () => { connections++; });
+    manager.on(eventName, (_node, _before, after) => {
+      if (eventName === 'nodeReconnecting' || after === NodeState.CONNECTING) void node.destroy();
+    });
+    node.reconnect();
+    assert.equal(node.destroyed, true);
+    assert.equal(node.reconnectTimeout, undefined);
+    t.mock.timers.tick(5000);
+    assert.equal(connections, 0);
+    assert.equal(node.reconnectAttempts, 0);
+    assert.equal(node.state, NodeState.DESTROYED);
+  });
+}
+
+test('manual connect from a state observer consumes the retry timer without spending its budget', async t => {
+  const { manager, node } = disconnectedNode(t);
+  const entered = deferred(), release = deferred();
+  t.mock.method(node, 'loadStoredSessionId', async () => { entered.resolve(); await release.promise; });
+  let manual, reconnectEvents = 0;
+  manager.on('nodeStateChange', (_node, _before, after) => {
+    if (after === NodeState.CONNECTING && !manual && !node.connecting) manual = node.connect();
+  });
+  manager.on('nodeReconnecting', () => { reconnectEvents++; });
+  node.reconnect();
+  await entered.promise;
+  assert.equal(node.reconnectTimeout, undefined);
+  assert.equal(node.reconnectAttempts, 0);
+  assert.equal(reconnectEvents, 0);
+  await node.destroy();
+  release.resolve();
+  await manual;
+  assert.equal(node.socket, undefined);
+});
+
+test('throwing reconnect observers do not prevent a scheduled retry', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
+  const { manager, node } = disconnectedNode(t);
+  let connections = 0;
+  t.mock.method(node, 'connect', async () => { connections++; });
+  const errors = [];
+  manager.on('nodeError', (_node, error) => { errors.push(error.message); });
+  manager.on('nodeStateChange', (_node, _before, after) => { if (after === NodeState.CONNECTING) throw new Error('state observer'); });
+  manager.on('nodeReconnecting', () => { throw new Error('retry observer'); });
+  assert.doesNotThrow(() => node.reconnect());
+  assert.deepEqual(errors, ['state observer', 'retry observer']);
+  t.mock.timers.tick(1000);
+  assert.equal(connections, 1);
+  assert.equal(node.reconnectAttempts, 1);
+});
+
+test('a connected node cannot schedule a retry or lose ready state', async t => {
+  const { node } = createPlayer(t);
+  node.reconnect();
+  assert.equal(node.reconnectTimeout, undefined);
+  assert.equal(node.state, NodeState.READY);
+  assert.equal(node.reconnectAttempts, 0);
+});
+
+test('a manager shutting down prevents a scheduled reconnect from consuming an attempt', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
+  const { manager, node } = disconnectedNode(t);
+  let connections = 0;
+  t.mock.method(node, 'connect', async () => { connections++; });
+  node.reconnect();
+  const stopping = manager.shutdown();
+  t.mock.timers.tick(1000);
+  assert.equal(connections, 0);
+  assert.equal(node.reconnectAttempts, 0);
+  await stopping;
+  assert.equal(node.reconnectTimeout, undefined);
+});

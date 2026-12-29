@@ -505,19 +505,23 @@ export class Node {
   }
 
   public async connect(): Promise<void> {
-    if (this.destroyed || this.connected || this.connecting || this.state === NodeState.CONNECTING && this.socket) return;
+    if (this.destroyed || this.manager.destroyed || this.connected || this.connecting || this.state === NodeState.CONNECTING && this.socket) return;
+    // A manual connection takes ownership of a previously scheduled retry.
+    if (this.reconnectTimeout) clearTimeout(this.reconnectTimeout);
+    this.reconnectTimeout = undefined;
     this.connecting = true;
     return observeOperation(this.manager, 'nyxlink.connect', async () => {
     try {
     this.setState(NodeState.CONNECTING);
-    if (this.destroyed) return;
+    if (this.destroyed || this.manager.destroyed) return;
     this.manager.emit(
       "debug",
       `NyxLink > Node -> Attempting connection to ${this.identifier} (${this.host}:${this.port}).`
     );
 
+    if (this.destroyed || this.manager.destroyed) return;
     const sessionId = await this.loadStoredSessionId();
-    if (this.destroyed) return;
+    if (this.destroyed || this.manager.destroyed) return;
 
     let headers: Record<string, string> = {
       Authorization: this.password,
@@ -538,6 +542,7 @@ export class Node {
       `NyxLink > Node >> WebSocket handshake prepared for ${this.identifier}. Resume: ${Boolean(headers["Session-Id"])}.`
     );
 
+    if (this.destroyed || this.manager.destroyed) return;
     const socket: WebSocket = new (Structure.get("WebSocket"))(
       `ws${this.secure ? "s" : ""}://${
         this.address
@@ -588,19 +593,40 @@ export class Node {
   }
 
   public reconnect(): void {
-    if (this.destroyed || this.reconnectTimeout || !Number.isInteger(this.retryAmount) || this.reconnectAttempts >= this.retryAmount) return;
-    this.setState(NodeState.CONNECTING);
-    if (this.destroyed) return;
-    this.manager.emit('nodeReconnecting', this, this.reconnectAttempts + 1);
-    this.reconnectTimeout = setTimeout(() => {
+    const canRetry = () => !this.destroyed && !this.manager.destroyed && !this.connected &&
+      !this.connecting && !(this.state === NodeState.CONNECTING && this.socket) &&
+      Number.isInteger(this.retryAmount) && this.reconnectAttempts < this.retryAmount;
+    if (this.reconnectTimeout || !canRetry()) return;
+    // Publish the timer before synchronous observers can re-enter reconnect,
+    // manually connect or destroy the node. Only this timer owns its retry.
+    const timer = setTimeout(() => {
+      if (this.reconnectTimeout !== timer) return;
       this.reconnectTimeout = undefined;
-      if (this.destroyed) return;
+      if (!canRetry()) return;
       this.reconnectAttempts++;
       void this.connect().catch(error => {
-        this.error({ error });
-        void this.close({ code: 1006, reason: error.message });
+        if (this.destroyed || this.manager.destroyed || this.connected || this.connecting) return;
+        const failure = error instanceof Error ? error : new Error(String(error));
+        this.reportReconnectObserver(() => this.error({ error: failure }));
+        if (this.destroyed || this.manager.destroyed || this.connected || this.connecting) return;
+        void this.close({ code: 1006, reason: failure.message }).catch(closeError =>
+          this.reportReconnectObserver(() => this.manager.emit('nodeError', this, closeError instanceof Error ? closeError : new Error(String(closeError)))));
       });
     }, this.calculateReconnectDelay());
+    this.reconnectTimeout = timer;
+    this.reportReconnectObserver(() => this.setState(NodeState.CONNECTING));
+    if (this.reconnectTimeout === timer && canRetry()) {
+      this.reportReconnectObserver(() => this.manager.emit('nodeReconnecting', this, this.reconnectAttempts + 1));
+    }
+  }
+
+  /** Observer exceptions must not strand or duplicate reconnect work. */
+  private reportReconnectObserver(callback: () => void): void {
+    try { callback(); }
+    catch (error) {
+      try { this.manager.emit('nodeError', this, error instanceof Error ? error : new Error(String(error))); }
+      catch { /* an error observer also threw */ }
+    }
   }
 
   private resetResumeUpdateState(): void {
