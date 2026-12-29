@@ -10,6 +10,9 @@ import { recoveryPressure, reserveRecovery } from './RecoveryPressure';
 import { retryDelay, retryJitter } from './RetryDelay';
 import { readNodeLoadTrend } from './NodeLoadTrend';
 import { NodeHealthMonitor } from './NodeHealthMonitor';
+import { NodeState } from '../typings/types';
+import { beginRebalance } from './RebalanceTelemetry';
+import type { INodeRebalanceReport } from '../typings/Interfaces';
 
 export type FailoverOptions = { maxAttempts?: number; retryDelayMs?: number; retryJitter?: number; preserveOnFailure?: boolean };
 export type FailoverResult = { status: 'recovered' | 'failed' | 'cancelled'; attempts: number; node?: Node; reason?: 'queue-full' };
@@ -50,6 +53,13 @@ function eligiblePlayer(player: Player, source: Node, now: number): boolean {
         (!player.playing || player.paused) && now >= (playerCooldown.get(player) ?? 0);
 }
 
+function hasHeadroom(node: Node, options: NonNullable<Manager['options']['node']>, now: number): boolean {
+    const health = NodeHealthMonitor.inspect(node, options, now);
+    return health.state === 'healthy' &&
+        health.cpuPercent !== undefined && health.cpuPercent < (options.maxCpuLoad ?? 80) * 0.85 &&
+        health.memoryPercent !== undefined && health.memoryPercent < (options.maxMemoryUsage ?? 90) * 0.85;
+}
+
 function rebalanceDestination(source: Node, player: Player, admission: RecoveryAdmission, now: number): Node | undefined {
     const options = source.manager.options.node ?? {};
     const saturated = new Set(admission.saturated(source.manager.nodes.nodes.values()));
@@ -57,10 +67,7 @@ function rebalanceDestination(source: Node, player: Player, admission: RecoveryA
         if (node === source || !source.backend || node.backend?.kind !== source.backend.kind ||
             saturated.has(node.identifier) || recoveryPressure(node, now) > 0 ||
             readNodeLoadTrend(node, now).state !== 'healthy') return false;
-        const health = NodeHealthMonitor.inspect(node, options, now);
-        return health.state === 'healthy' &&
-            health.cpuPercent !== undefined && health.cpuPercent < (options.maxCpuLoad ?? 80) * 0.85 &&
-            health.memoryPercent !== undefined && health.memoryPercent < (options.maxMemoryUsage ?? 90) * 0.85;
+        return hasHeadroom(node, options, now);
     });
     return NodeSelector.select(candidates, options, { ...player.nodeSelection, allowUnhealthyFallback: false });
 }
@@ -86,22 +93,59 @@ export function considerAutoRebalance(source: Node): void {
             if (!releaseSlot) return { status: 'cancelled', attempts: 0 };
             sourceCooldown.set(source, at + sourceCooldownMs);
             playerCooldown.set(player, at + playerCooldownMs);
-            let restored = false;
+            const finish = beginRebalance(player, source, target);
+            const guard = playbackGuard(player);
+            let transferTicket = ticket;
+            const outcome: Pick<INodeRebalanceReport, 'status' | 'reason'> = { status: 'failed', reason: 'transfer-error' };
             let releaseReservation: ((arrived: boolean) => void) | undefined;
+            const departed = () => player.destroyed || manager.destroyed ||
+                manager.players.get(player.guildId) !== player || !guard.isCurrent(transferTicket) ||
+                player.node !== source && player.node !== target;
+            const destinationLive = () => manager.nodes.nodes.get(target.identifier) === target && target.state === NodeState.READY &&
+                NodeSelector.matches(target, player.nodeSelection);
             try {
-                releaseReservation = reserveRecovery(target);
-                restored = await player.transferNode(target);
-                const arrived = restored && player.node === target && !player.destroyed && !manager.destroyed &&
-                    target.connected && !target.destroyed && manager.nodes.nodes.get(target.identifier) === target;
-                return arrived ? { status: 'recovered', attempts: 1, node: target } : { status: 'cancelled', attempts: 1 };
-            } catch {
-                return { status: 'failed', attempts: 1 };
+                await observeOperation(manager, 'nyxlink.rebalance', async () => {
+                    try {
+                        // Instrumentation is host code too: it may synchronously change intent.
+                        if (departed() || player.node !== source || pending.has(player) ||
+                            player.pendingCommands !== 0 || player.isResuming || player.playing && !player.paused ||
+                            manager.options.node?.autoRebalance !== true || !readNodeLoadTrend(source).rebalanceCandidate) {
+                            outcome.status = 'cancelled'; outcome.reason = 'intent-cancelled';
+                            return outcome.status;
+                        }
+                        if (!destinationLive() || readNodeLoadTrend(target).state !== 'healthy' || recoveryPressure(target) > 0 ||
+                            !hasHeadroom(target, manager.options.node ?? {}, Date.now())) {
+                            outcome.status = 'cancelled'; outcome.reason = 'destination-unavailable';
+                            return outcome.status;
+                        }
+                        releaseReservation = reserveRecovery(target);
+                        const transferring = player.transferNode(target);
+                        // The transfer owns at most one new intent; never adopt a later command.
+                        if (guard.ticket > ticket) transferTicket = ticket + 1;
+                        const restored = await transferring;
+                        if (restored && player.node === target && !player.destroyed && !manager.destroyed &&
+                            manager.players.get(player.guildId) === player && destinationLive()) {
+                            outcome.status = 'recovered'; outcome.reason = 'migrated';
+                        } else if (departed()) {
+                            outcome.status = 'cancelled'; outcome.reason = 'intent-cancelled';
+                        } else {
+                            outcome.status = 'failed'; outcome.reason = destinationLive() ? 'transfer-rejected' : 'destination-unavailable';
+                        }
+                    } catch {
+                        outcome.status = departed() ? 'cancelled' : 'failed';
+                        outcome.reason = outcome.status === 'cancelled' ? 'intent-cancelled' : 'transfer-error';
+                    }
+                    return outcome.status;
+                }, outcome => outcome === 'recovered' ? 'success' : outcome === 'failed' ? 'error' : 'cancelled');
             } finally {
                 try {
-                    releaseReservation?.(restored && player.node === target && !player.destroyed && !manager.destroyed &&
-                        target.connected && !target.destroyed && manager.nodes.nodes.get(target.identifier) === target);
-                } finally { releaseSlot(); }
+                    releaseReservation?.(outcome.status === 'recovered');
+                } finally {
+                    releaseSlot();
+                    finish(outcome.status, outcome.reason);
+                }
             }
+            return outcome.status === 'recovered' ? { status: outcome.status, attempts: 1, node: target } : { status: outcome.status, attempts: 1 };
         });
         if (!operation) return;
         rebalancing.add(manager);

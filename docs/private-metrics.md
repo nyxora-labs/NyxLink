@@ -31,9 +31,10 @@ Clients must include the header Authorization: Bearer **your-secret**. Only exac
 | GET /health | Service health boolean | All application/Discord IDs |
 | GET /nodes | Opaque 16-char SHA-256 node keys; backend family, readiness, draining and counts | Hostnames, ports, passwords, Discord guild IDs, sessions, tracks |
 | GET /players/summary | Aggregate total/playing/paused counts | Guild, user, voice and track information |
+| GET /rebalance | Aggregate automatic rebalance attempts, outcomes, in-flight count and last duration | Node/guild IDs, raw errors, tracks, credentials |
 | GET /logging | Logger configuration state and aggregate delivery/drop/failure counters | Log messages, context, timeline and application identifiers |
 | GET /versions | NyxLink version and connected backend versions when safely formatted, keyed by opaque node hash | Raw node identifiers, unvalidated remote metadata or credentials |
-| GET /metrics | Prometheus plaintext gauges and optional logger counters with fixed names | Dynamic labels, IDs and credentials |
+| GET /metrics | Prometheus plaintext gauges and rebalance and optional logger counters with fixed names | Dynamic labels, IDs and credentials |
 
 Unauthenticated requests return 401. Other methods return 405 after authentication. No query-string selectors or playback-control endpoints are supported. The server does not maintain request history, metrics by user, stream audio, or expose filesystem access. The response disables caching and framing.
 
@@ -57,3 +58,7 @@ No release or npm publication is implied by this feature. The end-to-end accepta
 ### Canonical logging metrics
 
 `/logging` reports whether the canonical Aurora route is attached, its accepted/filtered/targetErrors/criticalTargetErrors counters and closed flag. `nyxlink_log_target_accepted_total` counts successful target invocations, not confirmed disk or terminal writes. `nyxlink_log_filtered_total`, `nyxlink_log_target_errors_total` and `nyxlink_log_critical_target_errors_total` are route-local. Queue/stream rejection counts belong to the host TerminalCoordinator and are not fabricated by the private endpoint. The removed legacy logger counters no longer describe Manager logging.
+
+### Automatic rebalance metrics
+
+The authenticated `GET /rebalance` route returns the same detached, manager-local aggregate as `manager.nodes.getRebalanceStats()`. Prometheus exposes `nyxlink_rebalance_attempts_total`, `nyxlink_rebalance_recovered_total`, `nyxlink_rebalance_failed_total` and `nyxlink_rebalance_cancelled_total` as counters; `nyxlink_rebalance_enabled`, `nyxlink_rebalance_in_flight` and, once measured, `nyxlink_rebalance_last_duration_ms` are gauges. No identifiers, per-player labels or histories are exposed. An attempt is admitted policy work, not necessarily a backend request; skips before admission are not counted. Counters reset with the Manager.

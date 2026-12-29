@@ -182,6 +182,9 @@ export class PrivateMetricsServer {
             case '/players/summary':
                 this.send(response, 200, JSON.stringify(this.snapshot().players));
                 return;
+            case '/rebalance':
+                this.send(response, 200, JSON.stringify(this.manager.nodes.getRebalanceStats()));
+                return;
             case '/logging':
                 this.send(response, 200, JSON.stringify({ configured: Boolean(getManagerLogRoute(this.manager)), ...getManagerLogRoute(this.manager)?.getStats() }));
                 return;
@@ -216,12 +219,23 @@ export class PrivateMetricsServer {
                     nyxlink_players_paused: players.paused,
                 };
                 const logging = getManagerLogRoute(this.manager)?.getStats();
-                const counters = logging ? {
+                const loggingCounters = logging ? {
                     nyxlink_log_target_accepted_total: logging.accepted,
                     nyxlink_log_filtered_total: logging.filtered,
                     nyxlink_log_target_errors_total: logging.targetErrors,
                     nyxlink_log_critical_target_errors_total: logging.criticalTargetErrors,
                 } : {};
+                const rebalance = this.manager.nodes.getRebalanceStats();
+                values.nyxlink_rebalance_in_flight = rebalance.inFlight;
+                values.nyxlink_rebalance_enabled = Number(rebalance.enabled);
+                if (rebalance.lastDurationMs !== undefined) values.nyxlink_rebalance_last_duration_ms = rebalance.lastDurationMs;
+                const counters = {
+                    ...loggingCounters,
+                    nyxlink_rebalance_attempts_total: rebalance.attempts,
+                    nyxlink_rebalance_recovered_total: rebalance.recovered,
+                    nyxlink_rebalance_failed_total: rebalance.failed,
+                    nyxlink_rebalance_cancelled_total: rebalance.cancelled,
+                };
                 const observed = this.manager.performanceMonitor?.snapshot();
                 if (observed) {
                     values.nyxlink_pending_requests = observed.resources.pendingRequests;

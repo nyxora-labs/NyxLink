@@ -81,3 +81,61 @@ test('opportunistic recovery work cannot join a full recovery queue or jump its 
   assert.equal(await queue.tryRun(async()=>3),3);
   assert.deepEqual(events,['first','second']);
 });
+
+
+test('rebalance stats and OpenTelemetry distinguish admitted rejected, superseded and confirmed migrations',async t=>{
+  const {OpenTelemetry}=require('../dist');
+  const {playbackGuard}=require('../dist/src/players/PlaybackGuard.js');
+  const x=setup(t);x.manager.options.node.autoRebalance=true;
+  const spans=[],metrics=[],reports=[];
+  const telemetry=new OpenTelemetry(x.manager,{
+    tracer:{startSpan(name){return {setStatus(){},setAttribute(_key,value){this.outcome=value;},end(){spans.push([name,this.outcome]);}};}},
+    meter:{createCounter(){return {add(){}};},createHistogram(name){return {record(value,attributes){metrics.push({name,value,attributes});}};}},
+  });
+  t.after(()=>telemetry.close());
+  x.manager.on('playerNodeRebalance',(_player,report)=>{reports.push({...report});report.status='recovered';throw Error('private-observer');});
+  assert.deepEqual(x.manager.nodes.getRebalanceStats(),{enabled:true,attempts:0,inFlight:0,recovered:0,failed:0,cancelled:0});
+  x.player.transferNode=async()=>false;
+  await x.cycle();await x.cycle();await x.cycle();
+  assert.deepEqual(reports.map(r=>[r.status,r.reason]),[['failed','transfer-rejected']]);
+  const stats=x.manager.nodes.getRebalanceStats();
+  assert.equal(stats.failed,1);assert.equal(stats.attempts,1);assert.equal(stats.inFlight,0);
+  stats.failed=9000;
+  assert.equal(x.manager.nodes.getRebalanceStats().failed,1);
+  const gate=deferred(),entered=deferred();
+  x.player.transferNode=async()=>{playbackGuard(x.player).invalidate();entered.resolve();await gate.promise;return false;};
+  await x.cycle(.95,.1,300000);
+  // Both trend histories expired; require fresh separated load samples.
+  await x.cycle();await x.cycle();
+  await entered.promise;
+  assert.equal(x.manager.nodes.getRebalanceStats().inFlight,1);
+  playbackGuard(x.player).invalidate();gate.resolve();await x.settle();
+  assert.deepEqual(reports.map(r=>[r.status,r.reason]),[['failed','transfer-rejected'],['cancelled','intent-cancelled']]);
+  x.player.transferNode=async to=>{x.player.node=to;return true;};
+  await x.cycle(.95,.1,300000);await x.cycle();await x.cycle();
+  assert.deepEqual(reports.map(r=>[r.status,r.reason]),[['failed','transfer-rejected'],['cancelled','intent-cancelled'],['recovered','migrated']]);
+  const final=x.manager.nodes.getRebalanceStats();
+  assert.equal(final.attempts,3);assert.equal(final.failed,1);assert.equal(final.cancelled,1);assert.equal(final.recovered,1);assert.equal(final.inFlight,0);
+  assert.ok(reports.every(r=>r.source===x.node.identifier&&r.target===x.target.identifier&&r.backend==='lavalink'&&r.durationMs>=0));
+  assert.deepEqual(spans.filter(s=>s[0]==='nyxlink.rebalance').map(s=>s[1]),['error','cancelled','success']);
+  const exported=metrics.filter(m=>m.attributes.operation==='nyxlink.rebalance');
+  assert.deepEqual(exported.map(m=>m.attributes.outcome),['error','cancelled','success']);
+  assert.doesNotMatch(JSON.stringify(exported),/test-node|target|private-observer|123456789012345678/);
+});
+
+test('private diagnostic route exposes only aggregate rebalance counters and requires authentication',async t=>{
+  const x=setup(t);x.manager.options.node.autoRebalance=true;
+  x.player.transferNode=async()=>{throw Error('private-transfer-error');};
+  await x.cycle();await x.cycle();await x.cycle();
+  const token='fixture-rebalance-metrics-private-token-32';
+  const endpoint=await x.manager.startPrivateMetricsServer({token});
+  t.after(()=>endpoint.close());
+  assert.equal((await fetch(endpoint.url+'/rebalance')).status,401);
+  const options={headers:{Authorization:'Bearer '+token}};
+  const snapshot=await (await fetch(endpoint.url+'/rebalance',options)).json();
+  assert.equal(snapshot.attempts,1);assert.equal(snapshot.failed,1);assert.equal(snapshot.inFlight,0);
+  const metrics=await (await fetch(endpoint.url+'/metrics',options)).text();
+  assert.match(metrics,/# TYPE nyxlink_rebalance_failed_total counter\nnyxlink_rebalance_failed_total 1/);
+  assert.match(metrics,/# TYPE nyxlink_rebalance_in_flight gauge\nnyxlink_rebalance_in_flight 0/);
+  assert.doesNotMatch(JSON.stringify(snapshot)+metrics,/private-transfer-error|test-node|123456789012345678|fixture-rebalance-metrics-private-token-32/);
+});

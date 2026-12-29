@@ -1965,6 +1965,7 @@ export interface IManagerEvents {
     playersMoved: (players: Player[], oldNode: Node, newNode: Node) => void;
     playersOrphaned: (players: Player[], deadNode: Node) => void;
     playerNodeFailover: (player: Player, report: INodeFailoverReport) => void;
+    playerNodeRebalance: (player: Player, report: INodeRebalanceReport) => void;
     playerTriggeredPlay: (player: Player, track: Track) => void;
     playerTriggeredPause: (player: Player) => void;
     playerTriggeredResume: (player: Player) => void;
@@ -2210,6 +2211,37 @@ export interface INodeOptions {
     maxMemoryUsage?: number;
     autoMovePlayers?: boolean;
     autoRebalance?: boolean;
+}
+```
+
+## INodeRebalanceReport
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export interface INodeRebalanceReport {
+    source: string;
+    target: string;
+    backend: BackendKind | 'unknown';
+    status: 'recovered' | 'failed' | 'cancelled';
+    reason: 'migrated' | 'transfer-rejected' | 'transfer-error' | 'intent-cancelled' | 'destination-unavailable';
+    durationMs: number;
+}
+```
+
+## INodeRebalanceStats
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export interface INodeRebalanceStats {
+    enabled: boolean;
+    attempts: number;
+    inFlight: number;
+    recovered: number;
+    failed: number;
+    cancelled: number;
+    lastDurationMs?: number;
 }
 ```
 
@@ -4748,6 +4780,7 @@ export declare class NodeManager {
     get stats(): Record<string, INodeStats>;
     getBackendInventory(): BackendInventoryEntry[];
     getLoadTrends(): NodeLoadTrendSnapshot[];
+    getRebalanceStats(): INodeRebalanceStats;
     findNode(options?: NodeSelectionOptions): Node | undefined;
     setDraining(identifier: string, draining?: boolean): boolean;
     drain(identifier: string): Promise<boolean>;

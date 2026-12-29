@@ -463,3 +463,8 @@ void recoveryNodeOptions;
 const loadTrend: import('../../dist').NodeLoadTrendSnapshot = node.loadTrend;
 const allLoadTrends: import('../../dist').NodeLoadTrendSnapshot[] = manager.nodes.getLoadTrends();
 void [loadTrend,allLoadTrends];
+
+const rebalanceStats: import('../../dist').INodeRebalanceStats = manager.nodes.getRebalanceStats();
+manager.on('playerNodeRebalance', (_player, report: import('../../dist').INodeRebalanceReport) => { void report.durationMs; });
+const rebalanceOperation: import('../../dist').TelemetryOperation = 'nyxlink.rebalance';
+void rebalanceStats; void rebalanceOperation;

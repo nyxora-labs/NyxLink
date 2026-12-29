@@ -72,6 +72,7 @@ export interface IManagerEvents {
     playersMoved: (players: Player[], oldNode: Node, newNode: Node) => void;
     playersOrphaned: (players: Player[], deadNode: Node) => void;
     playerNodeFailover: (player: Player, report: INodeFailoverReport) => void;
+    playerNodeRebalance: (player: Player, report: INodeRebalanceReport) => void;
     
     // Player Triggered Events
     playerTriggeredPlay: (player: Player, track: Track) => void;
@@ -131,6 +132,27 @@ export interface INodeFailoverReport {
     manualPreloadDiscarded?: boolean;
     /** Optional explicit mixer reconstruction; never claims seamless layer resume. */
     mixRecovery?: import('../players/MixRecovery').MixRecoveryReport;
+}
+
+/** Terminal result of one attempted discretionary rebalance, not an emergency failover. */
+export interface INodeRebalanceReport {
+    source: string;
+    target: string;
+    backend: BackendKind | 'unknown';
+    status: 'recovered' | 'failed' | 'cancelled';
+    reason: 'migrated' | 'transfer-rejected' | 'transfer-error' | 'intent-cancelled' | 'destination-unavailable';
+    durationMs: number;
+}
+
+/** Detached process-local aggregate; skipped evaluations are not attempts. */
+export interface INodeRebalanceStats {
+    enabled: boolean;
+    attempts: number;
+    inFlight: number;
+    recovered: number;
+    failed: number;
+    cancelled: number;
+    lastDurationMs?: number;
 }
 
 export interface IManagerNodeConfig {
