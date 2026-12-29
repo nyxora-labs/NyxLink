@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { normalizeNodeLinkFading } from '../backends/NodeLinkFading';
+import { requireIdleFilterRecovery, pendingIdleFilterRecovery, confirmIdleFilterRecovery } from '../players/IdleFilterRecovery';
 import { normalizeNativeAudioPreferences } from '../players/NativeAudioPreferences';
 import { canSendNativeAudio, projectAdvancedAudio } from '../players/AdvancedAudioRecovery';
 import { observeOperation } from '../observability/OpenTelemetry';
@@ -670,16 +671,19 @@ export class Player {
         this.manager.emit("debug", `NyxLink > Player#play -> Sending play request to node ${this.node.identifier} for guild ${this.guildId}.`);
 
         try {
-            // Ordinary track changes keep the existing backend effects. A queued
-            // recovery has no such guarantee: restore compatible intent in its
-            // track PATCH, after resolution and before sending to the same session.
-            if (recoveryFilters) {
+            // Ordinary track changes keep the existing backend effects. Queued
+            // and deferred idle recovery restore compatible remembered intent in
+            // the track PATCH rather than issuing a separate idle filter PATCH.
+            const idleRecovery = pendingIdleFilterRecovery(this);
+            const idleContext = idleRecovery !== undefined ? this.captureAudioContext() : undefined;
+            if (recoveryFilters || idleRecovery !== undefined) {
                 if (!allowed() || this.destroyed || !guard.isCurrent(ticket)) throw new PlayerOperationCancelledError('restart');
-                payload.filters = this.filters.toPayload({ compatibleOnly: true, suspended: recoveryFilters.suspendedFeatures });
+                payload.filters = this.filters.toPayload({ compatibleOnly: true, suspended: recoveryFilters?.suspendedFeatures });
             }
             const response = await this.sendPlayerUpdate(payload, finalOptions.noReplace ?? this.manager.options.noReplace, undefined, { id: audioTrackId });
             if (response == null) throw new Error("Backend did not acknowledge playback");
             if (!guard.isCurrent(ticket) || this.destroyed) return false;
+            if (idleContext?.current()) confirmIdleFilterRecovery(this, idleRecovery);
             this.updateData("current", serializeActiveTrack(this));
             this.manager.emit("debug", `NyxLink > Player#play >> Successfully sent play request for track "${this.current.title}" for guild ${this.guildId}`);
         } catch (e) {
@@ -1903,8 +1907,10 @@ export class Player {
                 if (!await this.restoreVoiceForRestart(ticket, active)) return false;
                 // Direct filter setters may change intent while voice acknowledgement is pending.
                 if (!active()) return false;
+                const idleRecovery = pendingIdleFilterRecovery(this);
                 payload.filters = this.filters.toPayload({ compatibleOnly: true, suspended: options.suspendedFeatures });
                 if (!await this.sendRestartUpdate(payload, active, undefined, audioSelection)) return false;
+                if (active()) confirmIdleFilterRecovery(this, idleRecovery);
                 // Migration persists this atomically with its own owner/rollback boundary.
                 if (!options[migrationRestart]) this.updateData('current', serializeActiveTrack(this));
                 return active();
@@ -1920,13 +1926,20 @@ export class Player {
         } else {
             if (options[migrationRestart]) {
                 if (!await this.restoreVoiceForRestart(ticket, active)) return false;
+                const idleRecovery = pendingIdleFilterRecovery(this);
                 const payload: NodeLinkExtendedPlayerUpdate = { filters: this.filters.toPayload({ compatibleOnly: true, suspended: options.suspendedFeatures }), volume: this.volume, paused: this.paused };
                 projectAdvancedAudio(payload, this.node, {
                     fading: this.fading, crossfade: this.crossfade, loudnessNormalizer: this.loudnessNormalizer, ducking: this.ducking
                 }, options.suspendedFeatures);
                 if (!await this.sendRestartUpdate(payload, active)) return false;
+                if (active()) confirmIdleFilterRecovery(this, idleRecovery);
+            } else {
+                // No current local track to restore; do not modify a potentially
+                // unknown remote player merely because the local queue is idle.
+                if (!active()) return false;
+                requireIdleFilterRecovery(this);
             }
-            this.manager.emit("debug", `NyxLink > Player#restart >> No track to restore and queue is empty for guild ${this.guildId}`);
+            this.manager.emit("debug", `NyxLink > Player#restart >> No track to restore; queued playback not started for guild ${this.guildId}`);
             return active();
         }
 

@@ -381,3 +381,67 @@ test('queued recovery cannot restore filters or consume a track after voice ackn
  assert.equal(await pending,false);assert.equal(resumed,0);
  assert.deepEqual(player.queue.tracks,[queued]);assert.equal(updates.length,1);assert.equal(updates[0].filters,undefined);
 });
+
+test('idle restart defers compatible settings until the first acknowledged track without an idle PATCH',async t=>{
+ const {player,node,requests}=createPlayer(t);player.voice.connect=async()=>{};
+ node.isNodeLink=true;node.backend=new (require('../dist').NodeLinkAdapter)('3.10.0',new Set(['filter:echo']));
+ player.filters.setEcho({delay:50}).setLowPass({smoothing:10});
+ const first=createTrack('idle-first'),second=createTrack('idle-second');
+ player.queue.add(first);player.queue.add(second);
+ assert.equal(await player.restart({startQueued:false}),true);
+ assert.equal(requests.length,0);assert.deepEqual(player.queue.tracks,[first,second]);
+ player.filters.setLowPass({smoothing:20});
+ assert.equal(await player.play(),true);
+ assert.deepEqual(requests.findLast(r=>r.payload.track).payload.filters,{lowPass:{smoothing:20},echo:{delay:50}});
+ assert.equal(await player.play(),true);
+ assert.equal(requests.findLast(r=>r.payload.track).payload.filters,undefined);
+});
+test('idle recovery remains pending after a rejected play and projects the latest settings on retry',async t=>{
+ const {player,node}=createPlayer(t);player.voice.connect=async()=>{};
+ player.filters.setLowPass({smoothing:10});const track=createTrack('idle-retry');player.queue.add(track);
+ assert.equal(await player.restart({startQueued:false}),true);
+ const updates=[];let rejected=false;
+ node.rest.updatePlayer=async(_guild,payload)=>{updates.push(payload);if(payload.track&&!rejected){rejected=true;throw new Error('fixture play failure');}return payload;};
+ assert.equal(await player.play(),false);assert.equal(player.queue.first,track);
+ player.filters.setLowPass({smoothing:30});
+ assert.equal(await player.play(),true);
+ assert.deepEqual(updates.filter(x=>x.track).map(x=>x.filters),[{lowPass:{smoothing:10}},{lowPass:{smoothing:30}}]);
+});
+test('successful explicit filter apply consumes idle recovery without replaying animation on the next track',async t=>{
+ const {player,node,requests}=createPlayer(t);player.voice.connect=async()=>{};
+ node.isNodeLink=true;node.backend=new (require('../dist').NodeLinkAdapter)('3.10.0',new Set(['filter:echo','filter:transition']));
+ player.filters.setEcho({delay:50});
+ assert.equal(await player.restart(),true);
+ await player.filters.apply({transitions:{echo:{durationMs:500,curve:'linear'}}});
+ assert.deepEqual(requests.find(r=>r.payload.filters).payload.filters.echo.transition,{durationMs:500,curve:'linear'});
+ assert.equal(await player.play({track:createTrack('explicit-apply')}),true);
+ assert.equal(requests.findLast(r=>r.payload.track).payload.filters,undefined);
+});
+test('a replaced session during idle restart does not arm deferred recovery',async t=>{
+ const {player,node,requests}=createPlayer(t);node.sessionId='old-session';player.filters.setLowPass({smoothing:10});
+ const entered=deferred(),gate=deferred();player.voice.connect=()=>{entered.resolve();return gate.promise;};
+ const pending=player.restart();await entered.promise;node.sessionId='new-session';gate.resolve();
+ assert.equal(await pending,false);
+ assert.equal(await player.play({track:createTrack('replacement-session')}),true);
+ assert.equal(requests.findLast(r=>r.payload.track).payload.filters,undefined);
+});
+test('idle recovery token is not cleared by an older acknowledgement',()=>{
+ const {requireIdleFilterRecovery,pendingIdleFilterRecovery,confirmIdleFilterRecovery}=require('../dist/src/players/IdleFilterRecovery');
+ const player={};requireIdleFilterRecovery(player);const old=pendingIdleFilterRecovery(player);
+ requireIdleFilterRecovery(player);const current=pendingIdleFilterRecovery(player);
+ assert.notEqual(old,current);confirmIdleFilterRecovery(player,old);assert.equal(pendingIdleFilterRecovery(player),current);
+ confirmIdleFilterRecovery(player,undefined);assert.equal(pendingIdleFilterRecovery(player),current);
+ confirmIdleFilterRecovery(player,current);assert.equal(pendingIdleFilterRecovery(player),undefined);
+});
+
+test('deferred idle recovery projects against the session that actually starts playback',async t=>{
+ const {player,node,requests}=createPlayer(t);player.voice.connect=async()=>{};
+ node.isNodeLink=true;node.backend=new (require('../dist').NodeLinkAdapter)('3.10.0',new Set(['filter:echo']));
+ node.sessionId='old-session';player.filters.setLowPass({smoothing:20}).setEcho({delay:50});
+ assert.equal(await player.restart(),true);
+ node.sessionId='new-session';node.backend=new (require('../dist').NodeLinkAdapter)('3.10.0',new Set());
+ node.backend.recordFeature('filter:echo','unavailable');
+ assert.equal(await player.play({track:createTrack('new-session-idle')}),true);
+ assert.deepEqual(requests.findLast(r=>r.payload.track).payload.filters,{lowPass:{smoothing:20}});
+ assert.deepEqual(player.filters.echo,{delay:50});
+});

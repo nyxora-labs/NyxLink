@@ -2,6 +2,7 @@ import { animateFilterPayload, rejectStoredFilterTransitions } from "../backends
 import { normalizeLavaDSPX, supportsLavaDSPX, suspendLavaDSPX, type LavaDSPXKey, type LavaDSPXFilters } from '../backends/LavaDSPXContracts';
 import { FeatureUnavailableError } from '../errors/FeatureUnavailableError';
 import { canSendNativeAudio, suspendNativeFilters } from '../players/AdvancedAudioRecovery';
+import { pendingIdleFilterRecovery, confirmIdleFilterRecovery } from '../players/IdleFilterRecovery';
 import type { Node } from './Node';
 import { inspectCrossBackendFilters } from '../backends/FilterPortability';
 import { Player } from "./Player";
@@ -580,10 +581,17 @@ export class Filters implements IFilters {
         const payload = options.transitions === undefined ? settings : animateFilterPayload(settings, options.transitions, backend,
             feature => node.backend?.featureStatus(feature) === 'unavailable');
 
+        const idleRecovery = pendingIdleFilterRecovery(this.player);
+        const session = node.sessionId, socket = node.socket, adapter = node.backend;
         this.player.manager.emit("debug", "NyxLink > Filters > Applying filters");
         const updatedPlayer = await this.player.updatePlayer({ filters: payload });
         if (updatedPlayer == null) throw new Error("Backend did not acknowledge filters");
-        if (!this.player.destroyed) this.player.manager.emit("filtersUpdate", this.player, this);
+        if (!this.player.destroyed) {
+            if (this.player.node === node && !node.destroyed && node.sessionId === session && node.socket === socket && node.backend === adapter) {
+                confirmIdleFilterRecovery(this.player, idleRecovery);
+            }
+            this.player.manager.emit("filtersUpdate", this.player, this);
+        }
         
         return this.player;
     }
