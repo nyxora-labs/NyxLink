@@ -77,7 +77,7 @@ test('continuous soak is manually armed on a dedicated runner, never a PR or pus
  assert.match(data,/cancel-in-progress: false/);
  assert.match(data,/timeout-minutes: 4440/);
  assert.match(data,/test-soak\.cjs --hours "\$SOAK_HOURS" --armed/);
- assert.match(data,/check-endurance-evidence\.cjs --soak/);
+ assert.match(data,/check-endurance-evidence\.cjs --release-profile --soak/);
  assert.match(data,/path: \.runtime\/soak-verification\/result\.json/);
  assert.doesNotMatch(data,/NODE_AUTH_TOKEN|NPM_TOKEN|id-token:\s*write/);
 });
@@ -102,4 +102,25 @@ test('npm OIDC staging is explicit, development-only and isolated from validatio
  assert.match(manual,/npm stage publish "\.\/\$archive" --tag dev/);
  assert.match(manual,/sha256sum -c -/);
  assert.match(manual,/verify-stage-artifact\.cjs/);
+});
+
+test('short and extended endurance cover independent legacy and pinned release profiles',()=>{
+ const data=workflow('endurance.yml');
+ assert.match(data,/profile: \[baseline, release\]/);
+ assert.match(data,/fail-fast: false/);
+ assert.match(data,/NYXLINK_NODELINK_PROFILE: \$\{\{ matrix\.profile \}\}/);
+ assert.match(data,/check-endurance-evidence\.cjs --release-profile/);
+ assert.match(data,/stability-evidence-release/);
+});
+
+test('long release soak keeps dedicated runner and immutable trusted repository bounds after transfer',()=>{
+ const data=workflow('long-protocol-soak.yml');
+ assert.match(data,/github\.repository == 'nyxora-labs\/NyxLink' && github\.repository_id == '1442377085'/);
+ assert.match(data,/github\.event_name == 'workflow_dispatch'/);
+ assert.match(data,/github\.ref == 'refs\/heads\/dev'/);
+ assert.match(data,/startsWith\(github\.ref, 'refs\/tags\/v'\)/);
+ assert.match(data,/NYXLINK_NODELINK_PROFILE: release/);
+ assert.match(data,/check-endurance-evidence\.cjs --release-profile --soak/);
+ // The historical npm trust configuration is intentionally not moved with the soak runner.
+ assert.match(manual,/github\.repository == 'SebasLoadJs\/NyxLink'/);
 });

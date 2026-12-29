@@ -32,6 +32,10 @@ jobs:
   endurance:
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.seconds && 130 || 10 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [baseline, release]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -44,14 +48,22 @@ jobs:
       - run: pnpm run test:endurance -- "$ENDURANCE_SECONDS"
         env:
           NYXLINK_CONTAINER_ENGINE: docker
+          NYXLINK_NODELINK_PROFILE: ${{ matrix.profile }}
           ENDURANCE_SECONDS: ${{ inputs.seconds || '60' }}
       - name: Verify SHA-bound extended endurance evidence
         if: ${{ inputs.seconds == '600' }}
-        run: pnpm run release:check-endurance-evidence
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          if [ "$PROFILE" = release ]; then
+            node scripts/check-endurance-evidence.cjs --release-profile
+          else
+            pnpm run release:check-endurance-evidence
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: stability-evidence
+          name: ${{ matrix.profile == 'baseline' && 'stability-evidence' || 'stability-evidence-release' }}
           path: |
             .runtime/integration/endurance-report.json
             .runtime/benchmark/latest.json

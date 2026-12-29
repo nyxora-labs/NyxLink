@@ -71,3 +71,34 @@ test('final soak reports remain independently verifiable without trusting stored
   assert.equal(inspectSoakReport(revision,{...report,...change,validation:{all:true}},24).soakEvidenceComplete,false);
  }
 });
+
+test('release endurance evidence requires the exact pinned versions and image digests',()=>{
+ const pins=require('./integration/backend-servers.json');
+ const report=sample();
+ report.backends=report.backends.map(b=>({...b,...(b.backend==='lavalink'?pins.lavalinkRelease:pins.nodelinkRelease)}));
+ assert.equal(inspectEndurance(revision,report,true).enduranceEvidenceComplete,true);
+ for(const change of [
+  {...report.backends[0],version:pins.lavalink.version},
+  {...report.backends[0],image:pins.lavalink.image},
+  {...report.backends[0],image:'ghcr.io/lavalink-devs/lavalink:latest'}
+ ]){
+  const invalid={...report,backends:[change,report.backends[1]]};
+  assert.equal(inspectEndurance(revision,invalid).enduranceEvidenceComplete,true);
+  assert.equal(inspectEndurance(revision,invalid,true).enduranceEvidenceComplete,false);
+ }
+ assert.equal(inspectEndurance(revision,sample(),true).enduranceEvidenceComplete,false);
+});
+
+test('a complete historical soak cannot certify the pinned released backend profile',()=>{
+ const {inspectSoakReport}=require('../scripts/check-endurance-evidence.cjs');
+ const pins=require('./integration/backend-servers.json');
+ const report={...sample(),durationSeconds:86400,elapsedSeconds:86401,samplingEverySeconds:60,
+  backends:sample().backends.map(b=>({...b,cycles:43200})),samples:Array.from({length:1441},(_,i)=>({elapsedSeconds:i*60,heapUsedBytes:100,rssBytes:1000})),
+  acceptanceScope:'isolated backend protocol soak; no Discord voice or audible playback',requestedHours:24,completed:true,interrupted:false,audioVerified:false,releaseApproved:false};
+ assert.equal(inspectSoakReport(revision,report,24).soakEvidenceComplete,true);
+ assert.equal(inspectSoakReport(revision,report,24,true).soakEvidenceComplete,false);
+ report.backends=report.backends.map(b=>({...b,...(b.backend==='lavalink'?pins.lavalinkRelease:pins.nodelinkRelease)}));
+ assert.equal(inspectSoakReport(revision,report,24,true).soakEvidenceComplete,true);
+ report.backends[1].image=pins.nodelinkModern.image;
+ assert.equal(inspectSoakReport(revision,report,24,true).soakEvidenceComplete,false);
+});

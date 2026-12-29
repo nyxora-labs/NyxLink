@@ -2,9 +2,8 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
-const { withBackendLab } = require('../tests/helpers/backend-lab.cjs');
 const { sourceRevision, writePrivateReport, buildForLiveVoice } = require('./test-live-voice.cjs');
-const {inspectSoak}=require('./check-endurance-evidence.cjs');
+const {inspectSoak,releasedBackends}=require('./check-endurance-evidence.cjs');
 const root = path.resolve(__dirname, '..');
 
 function parseArguments(args) {
@@ -32,7 +31,8 @@ function soakDirectory(base, runKey) {
 }
 
 async function run(options) {
-  if (!options.armed) return { ...options, networkActionsPerformed: false, scope: 'configuration only; Linux and a container engine required for execution' };
+  if (!options.armed) return { ...options, networkActionsPerformed: false, backendProfile: 'release', configuredReleaseProfile: process.env.NYXLINK_NODELINK_PROFILE === 'release', scope: 'configuration only; Linux and a container engine required for execution' };
+  if (process.env.NYXLINK_NODELINK_PROFILE !== 'release') throw new Error('Soak requires the pinned release backend profile');
   if (process.platform !== 'linux') throw new Error('Soak requires a Linux container host');
   const before = sourceRevision(root);
   if (!before) throw new Error('Soak requires a clean source checkout');
@@ -49,7 +49,11 @@ async function run(options) {
   const original = path.join(directory, runId + '.worker.json');
   let interrupted = false, completed = false;
   try {
+    const { withBackendLab } = require('../tests/helpers/backend-lab.cjs');
     await withBackendLab(async context => {
+      if (!releasedBackends({ backends: context.backends.map(backend => ({ ...backend, backend: backend.kind })) })) {
+        throw new Error('Soak backend lab does not match the pinned releases');
+      }
       const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('NYXLINK_')));
       const child = spawn(process.execPath, ['--expose-gc', '--max-old-space-size=512', 'scripts/endurance-worker.cjs', String(options.seconds)], {
         cwd: root, stdio: 'inherit', env: { ...inherited, NYXLINK_ENDURANCE_SOAK: '1', NYXLINK_ENDURANCE_REPORT: original, NYXLINK_BACKENDS_JSON: JSON.stringify(context) },
@@ -69,11 +73,11 @@ async function run(options) {
   } catch { completed = false; }
   let measured = {};
   try { measured = JSON.parse(await fs.readFile(original, 'utf8')); } catch { /* Aborted runs may have no worker report. */ }
-  const validation=inspectSoak(before,measured,options.hours);
+  const validation=inspectSoak(before,measured,options.hours,true);
   delete measured.error; // Never copy arbitrary backend error text into a summary.
   const after = sourceRevision(root);
   const report = { ...measured, timestamp: new Date().toISOString(), acceptanceScope: 'isolated backend protocol soak; no Discord voice or audible playback',
-    requestedHours: options.hours, sourceRevision: before === after ? before : null, interrupted,
+    requestedHours: options.hours, backendProfile: 'release', sourceRevision: before === after ? before : null, interrupted,
     validation:validation.checks,
     completed, passed: Boolean(completed && validation.soakEvidenceComplete && before === after), audioVerified: false, releaseApproved: false };
   const target = path.join(directory, runId + '.json');
@@ -83,9 +87,9 @@ async function run(options) {
 }
 
 if (require.main === module) {
-  if (process.argv.includes('--help')) console.log('node scripts/test-soak.cjs --hours <24..72> [--check | --armed]');
+  if (process.argv.includes('--help')) console.log('NYXLINK_NODELINK_PROFILE=release node scripts/test-soak.cjs --hours <24..72> [--check | --armed]');
   else Promise.resolve().then(() => run(parseArguments(process.argv.slice(2)))).then(result => {
     console.log(JSON.stringify(result)); if (result.passed === false) process.exitCode = 1;
-  }).catch(() => { console.error('Soak preparation failed; check duration, clean source and Linux container runtime.'); process.exitCode = 1; });
+  }).catch(() => { console.error('Soak preparation failed; check release backend profile, duration, clean source and Linux container runtime.'); process.exitCode = 1; });
 }
 module.exports = { parseArguments, run, soakDirectory };

@@ -38,3 +38,8 @@ NodeLink 3.10.0's [source catalog](https://github.com/PerformanC/NodeLink/blob/c
 ## API parity tranche 2
 
 NodeLink's [CPU/frame wire types](https://github.com/PerformanC/NodeLink/blob/c7769333e72a57d287de7fe7c3e7a9b98cd7ab10/src/typings/utils.types.ts) use `nodelinkLoad`; its [REST stats endpoint](https://github.com/PerformanC/NodeLink/blob/c7769333e72a57d287de7fe7c3e7a9b98cd7ab10/src/api/stats.ts) adds detailed counters. Retain the legacy public `lavalinkLoad` as a compatibility alias for a finite NodeLink load when the server did not supply it. Preserve the native value, frames and counters. Add optional typed native fields to `INodeStats`; REST and WS apply the same non-mutating projection. No fabricated measurements, no change to Lavalink payloads. A release-only stats lab assertion and local regression fixture are included. CI on this change remains required.
+
+
+## Stabilization evidence and remaining acceptance
+
+At `9b4ea6dab25c2961de090093c217a5338757528a`, the [released backend job](https://github.com/nyxora-labs/NyxLink/actions/runs/52581869632/job/162700577822) passed all 26 protocol tests, including both cross-backend rollback directions with real destination volume drift, no Discord voice. The [Node 22 validation](https://github.com/nyxora-labs/NyxLink/actions/runs/52581869618/job/162700578156) passed 1,516 tests. The new independent release-profile short and extended endurance lanes require fresh verification; previously passing endurance used the historical profile. The dedicated 24–72 h soak additionally requires exact release image/version evidence. See [the release gates](release-5.4-runbook.md). No audible migration, long-duration released soak, provider playback, or release approval is inferred.

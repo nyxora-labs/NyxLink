@@ -10,11 +10,22 @@ test('long soak remains an explicitly armed 24..72-hour operator action', () => 
 
 test('soak configuration checks do not start containers or the worker process', async () => {
   const result = await run(parseArguments(['--hours', '48', '--check']));
-  assert.equal(result.networkActionsPerformed, false); assert.equal(result.seconds, 172800); assert.equal(result.armed, false);
+  assert.equal(result.networkActionsPerformed, false); assert.equal(result.backendProfile, 'release'); assert.equal(result.seconds, 172800); assert.equal(result.armed, false);
 });
 
 test('dedicated soak reports are isolated by a bounded CI run/attempt identity',()=>{
  const {soakDirectory}=require('../scripts/test-soak.cjs');const path=require('node:path');const base=path.resolve('.runtime/soak');
  assert.equal(soakDirectory(base),base);assert.equal(soakDirectory(base,'ci-123-2'),path.join(base,'ci-123-2'));
  for(const value of ['',null,'../escape','ci-123-0','ci-123-2/other','ci-123-2.json','ci-0001-2','ci-123456789012345678901-2'])assert.throws(()=>soakDirectory(base,value),TypeError);
+});
+
+test('armed soak refuses any non-release backend profile before build or containers',async()=>{
+ const previous=process.env.NYXLINK_NODELINK_PROFILE;
+ try {
+  process.env.NYXLINK_NODELINK_PROFILE='baseline';
+  await assert.rejects(run(parseArguments(['--hours','24','--armed'])),/pinned release backend profile/);
+ } finally {
+  if(previous===undefined)delete process.env.NYXLINK_NODELINK_PROFILE;
+  else process.env.NYXLINK_NODELINK_PROFILE=previous;
+ }
 });

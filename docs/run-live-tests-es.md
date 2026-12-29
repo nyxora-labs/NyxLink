@@ -72,8 +72,8 @@ Si falla una prueba, conservá el reporte privado y compartí solo el modo, etap
 En un host Linux con Docker/Podman, hay un ejecutor separado que conserva el mismo proceso/SDK durante toda la duración, sin reiniciar el cliente en bloques de dos horas:
 
 ```bash
-node scripts/test-soak.cjs --hours 24 --check
-NYXLINK_CONTAINER_ENGINE=docker node scripts/test-soak.cjs --hours 24 --armed
+NYXLINK_NODELINK_PROFILE=release node scripts/test-soak.cjs --hours 24 --check
+NYXLINK_CONTAINER_ENGINE=docker NYXLINK_NODELINK_PROFILE=release node scripts/test-soak.cjs --hours 24 --armed
 ```
 
 Admite horas enteras entre 24 y 72. El comando normal de endurance conserva su límite de 7200 segundos; la ampliación larga solo se habilita por este runner. Compilá antes con `pnpm run build` y usá un checkout limpio. El host debe permanecer disponible durante toda la prueba. Un Ctrl+C solicita terminar el worker y permite que el laboratorio intente cerrar sus contenedores.
