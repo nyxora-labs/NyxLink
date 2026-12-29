@@ -238,6 +238,7 @@ export class NodeFailover {
         if (existing) return existing;
         const guard = playbackGuard(player);
         const ticket = guard.ticket;
+        const intentSignal = guard.signal;
         const cancelled = () => player.destroyed || source.destroyed || player.manager.destroyed ||
             player.node !== source || !guard.isCurrent(ticket);
         // Publish the shared recovery before transfer callbacks can request it again.
@@ -251,7 +252,7 @@ export class NodeFailover {
             }, () => {
                 player.manager.emit('playerRecoveryFailed', player);
                 return { status: 'failed', attempts: 0, reason: 'queue-full' };
-            });
+            }, { signal: intentSignal, onCancel: () => ({ status: 'cancelled', attempts: 0 }) });
         }).finally(() => pending.delete(player));
         pending.set(player, operation);
         return operation;

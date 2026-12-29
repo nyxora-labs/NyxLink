@@ -409,3 +409,38 @@ for(const value of [0,101,1.5,-1,NaN,null]){
     assert.deepEqual(lab.started,[]);
   });
 }
+
+test('cancelling a queued intent releases its waiting slot immediately without interrupting active recovery', async t => {
+  const lab = pool(t, { recoveryConcurrency: 1, recoveryQueueLimit: 1 });
+  const gate = deferred();
+  const active = lab.player('active', () => gate.promise);
+  const cancelled = lab.player('cancelled');
+  const next = lab.player('next');
+  const first = NodeFailover.move(active, lab.source);
+  const second = NodeFailover.move(cancelled, lab.source);
+  const all = [first, second];
+  t.after(async () => { gate.resolve(true); await Promise.allSettled(all); });
+  await turn();
+  assert.deepEqual(lab.started, ['active']);
+  let outcome;
+  second.then(result => { outcome = result; });
+  await cancelled.stop();
+  await turn();
+  assert.deepEqual(outcome, { status: 'cancelled', attempts: 0 });
+  assert.equal(lab.active, 1);
+  let failed = 0;
+  lab.manager.on('playerRecoveryFailed', () => { failed++; });
+  const third = NodeFailover.move(next, lab.source);
+  all.push(third);
+  let nextOutcome;
+  third.then(result => { nextOutcome = result; });
+  await turn();
+  assert.equal(nextOutcome, undefined);
+  assert.equal(failed, 0);
+  assert.deepEqual(lab.started, ['active']);
+  gate.resolve(true);
+  assert.equal((await first).status, 'recovered');
+  assert.equal((await third).status, 'recovered');
+  assert.deepEqual(lab.started, ['active', 'next']);
+  assert.equal(lab.maximum, 1);
+});
