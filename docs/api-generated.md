@@ -2866,6 +2866,16 @@ export declare class LavalinkAdapter extends BackendAdapter {
 }
 ```
 
+## LavalinkMetricsOptions
+
+[Source declaration](../src/backends/BackendRestContracts.ts)
+
+```ts
+export interface LavalinkMetricsOptions extends BackendInfoOptions {
+    endpoint?: string;
+}
+```
+
 ## LavalinkRoutePlannerSnapshot
 
 [Source declaration](../src/backends/RoutePlannerContracts.ts)
@@ -6019,7 +6029,7 @@ export declare class Rest {
     loadMeaning(encodedTrack: string, lang?: string): Promise<NodeLinkResponse<IMeaningResponse | Record<string, any>> | null>;
     getNodeLinkConnectionSnapshot(options?: BackendInfoOptions): Promise<NodeLinkConnectionSnapshot>;
     getConnectionStatus(): Promise<NodeLinkResponse<INodeConnectionStatus> | null>;
-    getLavalinkMetrics(names?: readonly string[], options?: BackendInfoOptions): Promise<string | null>;
+    getLavalinkMetrics(names?: readonly string[], options?: LavalinkMetricsOptions): Promise<string | null>;
     getNodeLinkMetrics(options?: NodeLinkMetricsOptions): Promise<string>;
     getMetrics(): Promise<string | null>;
     getNodeLinkProfilerStatus(options: NodeLinkProfilerOptions): Promise<NodeLinkProfilerSnapshot>;

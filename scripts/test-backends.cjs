@@ -9,4 +9,4 @@ withBackendLab(async context => {
   });
   const status = await new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', resolve); });
   if (status !== 0) process.exitCode = status || 1;
-}).catch(error => { console.error(error.message); process.exitCode = 1; });
+}, { lavalinkMetrics: true }).catch(error => { console.error(error.message); process.exitCode = 1; });

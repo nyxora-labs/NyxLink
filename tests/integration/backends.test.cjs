@@ -32,6 +32,7 @@ for (const backend of lab.backends) {
     await manager.init('123456789012345678');
     const [node] = await ready;
     const checks = [];
+    let customMetricsPassed = backend.kind !== 'lavalink' || !lab.lavalinkMetricsEndpoint;
     await t.test('identity, version, info, source capabilities and stats', async () => {
       assert.equal(node.backend.kind, backend.kind);
       assert.equal(node.backend.version, backend.version);
@@ -46,6 +47,16 @@ for (const backend of lab.backends) {
       }
       checks.push('ready/info/stats');
     });
+    if (backend.kind === 'lavalink' && lab.lavalinkMetricsEndpoint) {
+      await t.test('configured Prometheus path exposes real filtered JVM metrics', async () => {
+        const metric = 'jvm_memory_bytes_used';
+        const result = await node.rest.getLavalinkMetrics([metric], { endpoint: lab.lavalinkMetricsEndpoint });
+        assert.equal(typeof result, 'string');
+        assert.match(result, /^# TYPE jvm_memory_bytes_used gauge$/m);
+        assert.match(result, /^jvm_memory_bytes_used(?:\{|\s)/m);
+        customMetricsPassed = true;
+      });
+    }
     let track;
     await t.test('load and decode generated HTTP audio', async () => {
       const loaded = await node.rest.loadTracks(lab.mediaUrl);
@@ -172,7 +183,7 @@ for (const backend of lab.backends) {
       checks.push('terminal auth failure');
     });
     assert.equal(errors.length, 0, errors.map(error => error.message).join('; '));
-    evidence.push({ backend: backend.kind, version: backend.version, image: backend.image, checks, discordAudio: 'not-tested', passed: checks.length === 9 && errors.length === 0 });
+    evidence.push({ backend: backend.kind, version: backend.version, image: backend.image, checks, discordAudio: 'not-tested', passed: checks.length === 9 && errors.length === 0 && customMetricsPassed });
   });
 }
 

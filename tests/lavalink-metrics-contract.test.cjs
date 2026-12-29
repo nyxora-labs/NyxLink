@@ -18,3 +18,27 @@ test('Lavalink Prometheus scrape is bounded, same-origin and session-fenced',asy
  const c=new AbortController();c.abort();await assert.rejects(node.rest.getLavalinkMetrics([],{signal:c.signal}),{name:'AbortError'});
  status=200;type='text/plain';change=true;await assert.rejects(node.rest.getLavalinkMetrics(),/context changed/);
 });
+
+test('Lavalink custom Prometheus endpoint is explicit, literal and same-origin',async t=>{
+ const {node}=createPlayer(t);
+ node.isNodeLink=false;node.backend=BackendDetector.detect({version:{semver:'4.3.0'}});
+ const calls=[];
+ const server=http.createServer((req,res)=>{
+   calls.push(req.url);res.writeHead(200,{'content-type':'text/plain; version=0.0.4'});res.end('fixture_total 1\n');
+ });
+ server.listen(0,'127.0.0.1');await once(server,'listening');node.port=server.address().port;
+ t.after(()=>{server.closeAllConnections();return new Promise(resolve=>server.close(resolve));});
+ assert.equal(await node.rest.getLavalinkMetrics(['fixture_total'],{endpoint:'/internal/prometheus-v2'}),'fixture_total 1\n');
+ const actual=new URL(calls[0],'http://localhost');
+ assert.equal(actual.pathname,'/internal/prometheus-v2');
+ assert.deepEqual(actual.searchParams.getAll('name[]'),['fixture_total']);
+ await node.rest.getLavalinkMetrics();
+ assert.equal(calls[1],'/metrics');
+ for(const endpoint of ['https://elsewhere.invalid/metrics','//elsewhere.invalid/metrics','metrics','/../metrics','/a/./metrics','/a//metrics','/a/%2e%2e/metrics','/a?x=1','/a#fragment','/a\\\\metrics','/a\nmetrics','/a\n','/a ','/'+ 'x'.repeat(512),null,42]){
+   await assert.rejects(node.rest.getLavalinkMetrics([],{endpoint}),TypeError);
+ }
+ assert.equal(calls.length,2);
+ node.backend=BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true});
+ await assert.rejects(node.rest.getLavalinkMetrics([],{endpoint:'/internal/metrics'}),{code:'FEATURE_UNAVAILABLE'});
+ assert.equal(calls.length,2);
+});

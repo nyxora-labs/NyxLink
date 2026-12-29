@@ -1,7 +1,7 @@
 import { decodedStreamQuery, readDecodedStreamInfo, type NodeLinkDecodedStreamOptions, type NodeLinkDecodedStreamInfo } from '../backends/NodeLinkDecodedStream';
 import { readBackendPlayerSnapshot, type BackendPlayerSnapshot } from '../backends/BackendPlayerSnapshot';
 import { readRoutePlannerSnapshot, routePlannerAddress, type RoutePlannerSnapshot } from '../backends/RoutePlannerContracts';
-import { readNodeLinkOAuthTokens, type NodeLinkOAuthTokens, nodeLinkMediaQuery, readNodeLinkMeaningResult, readNodeLinkChapters, type NodeLinkMeaningResult, readNodeLinkConnectionSnapshot, nodeLinkEncodeInput, readNodeLinkEncodedTrack, readNodeLinkEncodedTracks, type NodeLinkConnectionSnapshot, type NodeLinkTrackEncodeInput, nodeLinkMetricsHeader, type NodeLinkMetricsOptions, backendRestTimeout, readBackendInfoSnapshot, nodeLinkTrackStreamParameters, readNodeLinkTrackStreamInfo, type BackendInfoSnapshot, type BackendInfoOptions, type NodeLinkTrackStreamOptions, type NodeLinkTrackStreamInfo } from '../backends/BackendRestContracts';
+import { readNodeLinkOAuthTokens, type NodeLinkOAuthTokens, nodeLinkMediaQuery, readNodeLinkMeaningResult, readNodeLinkChapters, type NodeLinkMeaningResult, readNodeLinkConnectionSnapshot, nodeLinkEncodeInput, readNodeLinkEncodedTrack, readNodeLinkEncodedTracks, type NodeLinkConnectionSnapshot, type NodeLinkTrackEncodeInput, nodeLinkMetricsHeader, type NodeLinkMetricsOptions, lavalinkMetricsEndpoint, type LavalinkMetricsOptions, backendRestTimeout, readBackendInfoSnapshot, nodeLinkTrackStreamParameters, readNodeLinkTrackStreamInfo, type BackendInfoSnapshot, type BackendInfoOptions, type NodeLinkTrackStreamOptions, type NodeLinkTrackStreamInfo } from '../backends/BackendRestContracts';
 import { javaTimedLyricsSearchPath, lyricsKtVideoPath, lyricsKtSearchPath, lyricsKtTimeout, readLyricsKtResult, readLyricsKtSearch, type LyricsKtOptions, type LyricsKtResult, type LyricsKtSearchTrack } from '../backends/LyricsKtContracts';
 import { assertNodeLinkAdmin, readNodeLinkYoutubeConfig, nodeLinkYoutubeConfigBody, readNodeLinkYoutubeConfigAcknowledgement, nodeLinkWorkerTerminationBody, readNodeLinkWorkerTermination, type NodeLinkAdminOptions, type NodeLinkYoutubeConfig, type NodeLinkYoutubeConfigUpdate, type NodeLinkYoutubeConfigAcknowledgement, type NodeLinkWorkerTarget, type NodeLinkWorkerTerminationOptions, type NodeLinkWorkerTermination } from '../backends/NodeLinkAdminContracts';
 import { profilerCommandBody, readProfilerCommandResult, type NodeLinkProfilerCommandOptions, type NodeLinkProfilerCommandResult, profilerQuery, diagnosticsTimeout, readNodeLinkProfilerSnapshot, readNodeLinkWorkerSnapshots, type NodeLinkProfilerOptions, type NodeLinkProfilerSnapshot, type NodeLinkWorkerSnapshot } from '../backends/NodeLinkDiagnostics';
@@ -1228,9 +1228,10 @@ export class Rest {
     /**
      * Lavalink Prometheus endpoint (default /metrics). This is an optional
      * operational endpoint, distinct from NodeLink's /v4/metrics.
-     * The node operator must enable Prometheus in Lavalink.
+     * The node operator must enable Prometheus in Lavalink. Pass endpoint only
+     * when the operator has configured a different literal same-origin path.
      */
-    public async getLavalinkMetrics(names: readonly string[] = [], options: BackendInfoOptions = {}): Promise<string | null> {
+    public async getLavalinkMetrics(names: readonly string[] = [], options: LavalinkMetricsOptions = {}): Promise<string | null> {
         const backend = this.node.backend;
         if (backend?.kind !== 'lavalink') {
             throw new FeatureUnavailableError('lavalink:metrics', backend?.kind ?? 'unknown');
@@ -1248,9 +1249,10 @@ export class Rest {
         for (const name of names) params.append('name[]', name);
         const query = params.toString();
         if (query.length > 16384) throw new TypeError('Prometheus query too large');
+        const endpoint = lavalinkMetricsEndpoint(options.endpoint);
         let result;
         try {
-            result = await this.request<unknown>(this.url + '/metrics' + (query ? '?' + query : ''), {
+            result = await this.request<unknown>(this.url + endpoint + (query ? '?' + query : ''), {
                 method: 'GET', headers: { ...this.authHeaders, Accept: 'text/plain, application/openmetrics-text' }, throwOnError: true,
                 returnHeaders: true, allowedOrigins: [new URL(this.url).origin], signal: options.signal,
             }, timeout, 0, 1000, 0);

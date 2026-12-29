@@ -140,3 +140,7 @@ manager.on('nodeLinkControlEvent', (player, observation) => {
 The detached released-contract observation covers volume, seek, pause, player creation, destruction and voice reconnect/connected notification. It never includes the raw native voice object or credentials. It is emitted before the legacy state mutation; synchronous changes of current node/session/intent cancel stale processing. Existing raw and legacy handlers remain available (they may expose sensitive native payloads). This is a server event observation, not proof of remote playback intent or audible voice state.
 
 Typed lyrics and stream observations are also fenced against synchronous raw/legacy listener changes of player ownership, current track and playback intent. Because native lyrics messages do not identify the playback attempt, this does not correlate late server messages with an exact track or guarantee lyric timing after a seek.
+
+### Lavalink Prometheus scraping
+
+Use `node.rest.getLavalinkMetrics(['jvm_memory_bytes_used'], { endpoint: '/internal/metrics', timeoutMs: 2000 })` when the operator has enabled Prometheus and set that literal endpoint in Lavalink. Omit the options to use `/metrics`. The path must be absolute on the configured node, with safe literal segments; URL origins, traversal, encoded segments, query, fragments and wildcard mappings are rejected. This is distinct from NodeLink metrics and does not change node playback health.

@@ -93,11 +93,11 @@
             {
               "method": "GET",
               "path": "/metrics",
-              "disposition": "partial",
+              "disposition": "sdk",
               "sdk": [
                 "getLavalinkMetrics"
               ],
-              "note": "Default Prometheus endpoint; custom server-configured paths not wrapped."
+              "note": "Default endpoint; explicit operator-configured literal path also supported (no URLs, traversal, queries or wildcards)."
             }
           ]
         },
