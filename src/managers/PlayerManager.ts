@@ -103,8 +103,10 @@ export class PlayerManager {
         if (options.autoLeave !== undefined) player.updateData("autoLeave", options.autoLeave);
         if (options.loop !== undefined) player.updateData("loop", options.loop);
         if (options.nodeSelection !== undefined) player.updateData('nodeSelection', player.nodeSelection);
-        if (options.queuePreload !== undefined) player.updateData('queuePreload', player.getQueuePreloadOptions());
-        if (options.crossfade !== undefined) player.updateData('crossfade', player.getCrossfade());
+        const preferences = player.getNativeAudioPreferences();
+        for (const feature of ['queuePreload', 'crossfade', 'fading', 'loudnessNormalizer', 'ducking', 'audioTrackId'] as const) {
+            if (options[feature] !== undefined) player.updateData(feature, preferences[feature]);
+        }
 
         this.manager.emit("playerCreate", player);
         this.manager.emit("debug", `NyxLink > PlayerManager >> Player created. Guild: ${options.guildId}`);

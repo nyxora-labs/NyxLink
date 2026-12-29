@@ -274,3 +274,46 @@ test('snapshot restores crossfade intent without treating it as a native acknowl
  assert.equal(restored.getQueuePreloadState().status,'reserved');
  assert.equal(requests.filter(r=>r.payload.nextTrack?.encoded===next.encoded).length,1);
 });
+
+
+test('native audio preferences round-trip independently of active track selection and remain dormant on Lavalink',async t=>{
+ const {manager,node,player,requests}=createPlayer(t);
+ const {NodeLinkAdapter,BackendDetector}=require('../dist');
+ node.isNodeLink=true;node.backend=new NodeLinkAdapter('3.10.0',new Set(['nextTrack']));
+ node.sessionId='first-session';
+ await manager.database.set(key,{guildId:guild,voiceChannelId:channel,node:node.identifier});
+ const fading={enabled:true,trackStart:{type:'tape',duration:100},ducking:{enabled:true,duration:500,targetVolume:0.2}};
+ await player.setFading(fading);
+ await player.setLoudnessNormalizer(false);
+ await player.updatePlayer({ducking:true});
+ player.setAudioTrackId('future-id');
+ assert.equal(await player.play({track:createTrack('active-native'),audioTrackId:'active-id'}),true);
+ const exported=await player.exportSnapshot();
+ assert.deepEqual(exported.data.fading,fading);
+ assert.equal(exported.data.ducking,true);assert.equal(exported.data.loudnessNormalizer,false);
+ assert.equal(exported.data.audioTrackId,'future-id');
+ assert.deepEqual(exported.data.current.audioTrackSelection,{id:'active-id'});
+ const stored=await manager.database.exportPlayer(guild);
+ assert.deepEqual(stored.data.fading,exported.data.fading);
+ assert.deepEqual(stored.data.current.audioTrackSelection,{id:'active-id'});
+ assert.equal(stored.data.audioTrackId,'future-id');
+ manager.players.players.delete(guild);
+ node.isNodeLink=false;node.backend=BackendDetector.detect({version:{semver:'4.3.0'}},{},new Set());
+ const restored=manager.players.restore({...stored.data,node:node.identifier});
+ restored.stopHealthCheck();
+ assert.deepEqual(restored.getNativeAudioPreferences(),{fading,loudnessNormalizer:false,ducking:true,audioTrackId:'future-id'});
+ for(const feature of ['fading','loudnessNormalizer','ducking']) assert.equal(restored.getNativeAudioApplicationStatus(feature),'suspended');
+ assert.equal(await restored.play({track:createTrack('plain-lava')}),true);
+ const plain=requests.findLast(r=>r.payload.track?.encoded==='encoded-plain-lava').payload;
+ assert.equal(plain.fading,undefined);assert.equal(plain.loudnessNormalizer,undefined);assert.equal(plain.ducking,undefined);assert.equal(plain.track.audioTrackId,undefined);
+ node.isNodeLink=true;node.backend=new NodeLinkAdapter('3.10.0',new Set(['nextTrack']));node.sessionId='new-session';
+ assert.equal(restored.getNativeAudioApplicationStatus('fading'),'unconfirmed');
+ assert.equal(await restored.play({track:createTrack('future-native')}),true);
+ const native=requests.findLast(r=>r.payload.track?.encoded==='encoded-future-native').payload;
+ assert.deepEqual(native.fading,fading);assert.equal(native.loudnessNormalizer,false);assert.equal(native.ducking,true);assert.equal(native.track.audioTrackId,'future-id');
+ for(const feature of ['fading','loudnessNormalizer','ducking']) assert.equal(restored.getNativeAudioApplicationStatus(feature),'acknowledged');
+ restored.setAudioTrackId(undefined);
+ const cleared=await manager.database.exportPlayer(guild);
+ assert.equal(cleared.data.audioTrackId,undefined);
+ assert.deepEqual(cleared.data.current.audioTrackSelection,{id:'future-id'});
+});

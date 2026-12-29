@@ -1,3 +1,6 @@
+import { isDeepStrictEqual } from 'node:util';
+import { normalizeNodeLinkFading } from '../backends/NodeLinkFading';
+import { normalizeNativeAudioPreferences } from '../players/NativeAudioPreferences';
 import { canSendNativeAudio, projectAdvancedAudio } from '../players/AdvancedAudioRecovery';
 import { observeOperation } from '../observability/OpenTelemetry';
 import { normalizeCrossfade, normalizeQueuePreload, type CrossfadeOptions, type QueuePreloadOptions } from '../backends/NodeLinkContracts';
@@ -82,6 +85,7 @@ export class Player {
     private audioTrackId?: string;
     private loudnessNormalizer?: boolean;
     private ducking?: boolean;
+    private readonly nativeAudioAcknowledgements: Partial<Record<'fading' | 'loudnessNormalizer' | 'ducking', { value: NodeLinkFadingOptions | boolean; current: () => boolean }>> = {};
     private nativeDuckingDisabledContext?: { current: () => boolean };
     private nativePreloadClearedContext?: { current: () => boolean };
     private endTime?: number;
@@ -119,6 +123,11 @@ export class Player {
         // A stored preference is allowed on either backend; native operations remain gated.
         this.preloadOptions = config.queuePreload === undefined ? undefined : normalizeQueuePreload(config.queuePreload);
         this.crossfade = config.crossfade === undefined ? undefined : normalizeCrossfade(config.crossfade);
+        const native = normalizeNativeAudioPreferences(config);
+        this.fading = native.fading;
+        this.loudnessNormalizer = native.loudnessNormalizer;
+        this.ducking = native.ducking;
+        this.audioTrackId = native.audioTrackId;
         this.historySize = this.manager.options.defaultPlayer?.historySize ?? 10;
 
         this.queue = new (Structure.get("Queue"))(this);
@@ -377,6 +386,9 @@ export class Player {
         if (wireNext !== undefined) this.nativePreloadClearedContext = undefined;
         if (finalPayload.ducking !== undefined) this.nativeDuckingDisabledContext = undefined;
         if (finalPayload.crossfade !== undefined) this.crossfadeAcknowledgement = undefined;
+        for (const feature of ['fading', 'loudnessNormalizer', 'ducking'] as const) {
+            if (finalPayload[feature] !== undefined) delete this.nativeAudioAcknowledgements[feature];
+        }
         if (wireNext?.identifier !== undefined) {
             throw new TypeError('Identifier-only preload is a low-level REST operation; use setNextTrack with a resolved Track');
         }
@@ -400,7 +412,10 @@ export class Player {
             if (finalPayload.crossfade !== undefined) {
                 this.crossfadeAcknowledgement = { config: normalizeCrossfade(finalPayload.crossfade), current: context.current };
             }
+            if (finalPayload.fading !== undefined) this.nativeAudioAcknowledgements.fading = { value: normalizeNodeLinkFading(finalPayload.fading), current: context.current };
+            if (finalPayload.loudnessNormalizer !== undefined) this.nativeAudioAcknowledgements.loudnessNormalizer = { value: finalPayload.loudnessNormalizer, current: context.current };
             if (finalPayload.ducking !== undefined) {
+                this.nativeAudioAcknowledgements.ducking = { value: finalPayload.ducking, current: context.current };
                 this.ducking = finalPayload.ducking;
                 if (finalPayload.ducking === false) this.nativeDuckingDisabledContext = context;
             }
@@ -446,9 +461,11 @@ export class Player {
         return this.commands.enqueue(async () => {
             if (this.destroyed) throw new Error("Cannot update a destroyed player");
             const explicitCrossfade = payload.crossfade !== undefined;
+            const explicitNative = (['fading', 'loudnessNormalizer', 'ducking'] as const).filter(feature => payload[feature] !== undefined);
             const response = await this.sendPlayerUpdate(payload, noReplace);
             const acknowledgement = this.crossfadeAcknowledgement;
             if (explicitCrossfade && acknowledgement?.current()) this.rememberCrossfade(acknowledgement.config);
+            for (const feature of explicitNative) this.rememberNativeAudio(feature);
             return response;
         });
     }
@@ -842,12 +859,14 @@ export class Player {
     public setFading(fading: IFadingOptions): Promise<this>;
     public setFading(fading: NodeLinkFadingOptions): Promise<this>;
     public async setFading(fading: NodeLinkFadingOptions): Promise<this> {
-        const config = structuredClone(fading);
+        const config = normalizeNodeLinkFading(fading);
         return this.commands.enqueue(async () => {
             if (this.destroyed) throw new Error("Cannot update a destroyed player");
             this.assertNodeLinkFeature("fading");
+            const context = this.captureAudioContext();
             await this.sendPlayerUpdate({ fading: config });
-            if (!this.destroyed) this.fading = config;
+            if (!context.current()) throw new PlayerOperationCancelledError('fading');
+            this.rememberNativeAudio('fading');
             return this;
         });
     }
@@ -866,6 +885,9 @@ export class Player {
     private canRebalanceNodeLinkControls(): boolean {
         return this.node.backend?.kind === 'nodelink' && disabledNodeLinkFading(this.fading) &&
                 this.crossfade?.enabled === false && this.loudnessNormalizer === false &&
+                this.getNativeAudioApplicationStatus('fading') === 'acknowledged' &&
+                this.getCrossfadeApplicationStatus() === 'acknowledged' &&
+                this.getNativeAudioApplicationStatus('loudnessNormalizer') === 'acknowledged' &&
                 this.ducking === false && this.nativeDuckingDisabledContext?.current() === true &&
                 this.nativePreloadClearedContext?.current() === true &&
                 !this.nextTrack && !this.queuePreload && !this.preloadOptions?.enabled && !this.preloadJob &&
@@ -918,6 +940,35 @@ export class Player {
             applied.curve !== config.curve || applied.mode !== config.mode ||
             applied.minBufferMs !== config.minBufferMs || applied.bufferMs !== config.bufferMs) return 'unconfirmed';
         return 'acknowledged';
+    }
+
+    /** All remembered native preferences, detached from the current server and active track. */
+    public getNativeAudioPreferences(): Pick<IPlayerConfig, 'fading' | 'crossfade' | 'loudnessNormalizer' | 'ducking' | 'audioTrackId' | 'queuePreload'> {
+        return {
+            ...normalizeNativeAudioPreferences({ fading: this.fading, loudnessNormalizer: this.loudnessNormalizer, ducking: this.ducking, audioTrackId: this.audioTrackId }),
+            ...(this.crossfade !== undefined ? { crossfade: this.getCrossfade() } : {}),
+            ...(this.preloadOptions !== undefined ? { queuePreload: this.getQueuePreloadOptions() } : {}),
+        };
+    }
+
+    /** Current-session acknowledgement of a native control; not proof of an audible effect. */
+    public getNativeAudioApplicationStatus(feature: 'fading' | 'crossfade' | 'loudnessNormalizer' | 'ducking'): 'unconfigured' | 'suspended' | 'unconfirmed' | 'acknowledged' {
+        if (feature === 'crossfade') return this.getCrossfadeApplicationStatus();
+        if (feature !== 'fading' && feature !== 'loudnessNormalizer' && feature !== 'ducking') throw new TypeError('Invalid native audio control');
+        const remembered = this[feature], node = this.node;
+        if (remembered === undefined) return 'unconfigured';
+        if (node.backend?.kind === 'lavalink' || node.backend?.featureStatus(feature) === 'unavailable') return 'suspended';
+        const ack = this.nativeAudioAcknowledgements[feature];
+        return node.connected && canSendNativeAudio(node, feature) && ack?.current() && isDeepStrictEqual(remembered, ack.value)
+            ? 'acknowledged' : 'unconfirmed';
+    }
+
+    private rememberNativeAudio(feature: 'fading' | 'loudnessNormalizer' | 'ducking'): void {
+        const ack = this.nativeAudioAcknowledgements[feature];
+        if (!ack?.current()) return;
+        if (feature === 'fading') this.fading = normalizeNodeLinkFading(ack.value);
+        else if (typeof ack.value === 'boolean') this[feature] = ack.value;
+        void this.updateData(feature, this[feature]);
     }
 
     private hasAppliedCrossfade(): boolean {
@@ -1143,8 +1194,11 @@ export class Player {
 
     /** NodeLink-only feature. See https://github.com/PerformanC/NodeLink */
     public setAudioTrackId(audioTrackId?: string): this {
+        if (this.destroyed || this.manager.destroyed) throw new Error('Cannot configure a destroyed player');
+        const preference = normalizeNativeAudioPreferences({ audioTrackId });
         this.assertNodeLinkFeature("audioTrackId");
-        this.audioTrackId = audioTrackId;
+        this.audioTrackId = preference.audioTrackId;
+        void this.updateData('audioTrackId', this.audioTrackId);
         return this;
     }
 
@@ -1154,8 +1208,10 @@ export class Player {
         return this.commands.enqueue(async () => {
             if (this.destroyed) throw new Error("Cannot update a destroyed player");
             this.assertNodeLinkFeature("loudnessNormalizer");
+            const context = this.captureAudioContext();
             await this.sendPlayerUpdate({ loudnessNormalizer: enabled });
-            if (!this.destroyed) this.loudnessNormalizer = enabled;
+            if (!context.current()) throw new PlayerOperationCancelledError('loudnessNormalizer');
+            this.rememberNativeAudio('loudnessNormalizer');
             return this;
         });
     }

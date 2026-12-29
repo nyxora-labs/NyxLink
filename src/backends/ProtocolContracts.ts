@@ -81,12 +81,16 @@ export function preparePlayerUpdate<T extends NodeLinkExtendedPlayerUpdate>(
         if (backend !== 'nodelink' || unavailable?.(feature)) throw new FeatureUnavailableError(feature, backend);
     }
     if (payload.ducking !== undefined && typeof payload.ducking !== 'boolean') throw new TypeError('Invalid ducking toggle');
+    if (payload.loudnessNormalizer !== undefined && typeof payload.loudnessNormalizer !== 'boolean') throw new TypeError('Invalid loudness normalizer state');
     for (const track of audioTracks) {
         if (track?.audioTrackId !== undefined && track.audioTrackId !== null && typeof track.audioTrackId !== 'string') throw new TypeError('Invalid audio track ID');
         if (track?.language !== undefined && track.language !== null && typeof track.language !== 'string') throw new TypeError('Invalid track language');
     }
     validateFilterTransitions(payload.filters, backend, unavailable);
-    if (payload.fading !== undefined) validateNodeLinkFading(payload.fading);
+    if (payload.fading !== undefined) {
+        validateNodeLinkFading(payload.fading);
+        result.fading = structuredClone(payload.fading);
+    }
     if (payload.crossfade !== undefined) result.crossfade = normalizeCrossfade(payload.crossfade);
     if (payload.voice) {
         const voice = { ...payload.voice };

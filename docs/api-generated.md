@@ -2420,6 +2420,10 @@ export interface IPlayerConfig {
     loopCount?: number;
     queuePreload?: QueuePreloadOptions;
     crossfade?: CrossfadeOptions;
+    fading?: NodeLinkFadingOptions;
+    loudnessNormalizer?: boolean;
+    ducking?: boolean;
+    audioTrackId?: string;
     current?: TrackSnapshot | {
         encoded: string;
         requester: any;
@@ -5105,6 +5109,8 @@ export declare class Player {
     getCrossfade(): CrossfadeOptions | undefined;
     getCrossfadeStatus(): 'unavailable' | 'suspended' | 'unknown' | 'disabled' | 'configured';
     getCrossfadeApplicationStatus(): 'unconfigured' | 'suspended' | 'unconfirmed' | 'acknowledged';
+    getNativeAudioPreferences(): Pick<IPlayerConfig, 'fading' | 'crossfade' | 'loudnessNormalizer' | 'ducking' | 'audioTrackId' | 'queuePreload'>;
+    getNativeAudioApplicationStatus(feature: 'fading' | 'crossfade' | 'loudnessNormalizer' | 'ducking'): 'unconfigured' | 'suspended' | 'unconfirmed' | 'acknowledged';
     requireQueuePreloadClear(): void;
     getAudioTelemetry(): Promise<NodeLinkPlayerTelemetry | undefined>;
     setCrossfade(options: CrossfadeOptions): Promise<this>;

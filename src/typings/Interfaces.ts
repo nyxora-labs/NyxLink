@@ -477,6 +477,11 @@ export interface IPlayerConfig {
     queuePreload?: QueuePreloadOptions;
     /** Remembered crossfade intent; restoring does not imply a native acknowledgement. */
     crossfade?: CrossfadeOptions;
+    fading?: NodeLinkFadingOptions;
+    loudnessNormalizer?: boolean;
+    ducking?: boolean;
+    /** Default selection for future tracks, separate from the active track's selection. */
+    audioTrackId?: string;
     current?: TrackSnapshot | { encoded: string; requester: any; position?: number };
     queue?: Array<TrackSnapshot | { encoded: string; requester: any }>;
     previous?: Array<TrackSnapshot | { encoded: string; requester: any }>;

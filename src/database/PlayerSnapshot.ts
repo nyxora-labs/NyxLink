@@ -2,6 +2,7 @@ import type { Player } from '../entities/Player';
 import type { IPlayerConfig } from '../typings/Interfaces';
 import { NodeSelector } from '../nodes/NodeSelector';
 import { TrackCodec, type TrackSnapshot } from '../tracks/TrackCodec';
+import { normalizeNativeAudioPreferences } from '../players/NativeAudioPreferences';
 import { normalizeCrossfade, normalizeQueuePreload } from '../backends/NodeLinkContracts';
 import { readStoredAudioSelection, serializeActiveTrack } from '../players/ActiveTrackSnapshot';
 
@@ -120,6 +121,9 @@ function data(record: unknown): PlayerSnapshotData {
         try { crossfade = normalizeCrossfade(record.crossfade); }
         catch { return invalid('Invalid snapshot crossfade preference'); }
     }
+    let native: ReturnType<typeof normalizeNativeAudioPreferences>;
+    try { native = normalizeNativeAudioPreferences({ fading: record.fading, loudnessNormalizer: record.loudnessNormalizer, ducking: record.ducking, audioTrackId: record.audioTrackId }); }
+    catch { return invalid('Invalid snapshot native audio preference'); }
     return snapshotJSON({
         guildId: record.guildId, voiceChannelId: record.voiceChannelId,
         ...(record.textChannelId !== undefined ? { textChannelId: record.textChannelId } : {}),
@@ -136,6 +140,7 @@ function data(record: unknown): PlayerSnapshotData {
         ...(record.filters !== undefined ? { filters: record.filters } : {}),
         ...(queuePreload !== undefined ? { queuePreload } : {}),
         ...(crossfade !== undefined ? { crossfade } : {}),
+        ...native,
     });
 }
 
@@ -168,8 +173,7 @@ export class PlayerSnapshotCodec {
             current: serializeActiveTrack(player),
             queue: player.queue.tracks.map(item => TrackCodec.serialize(item)), previous: player.previous.map(item => TrackCodec.serialize(item)),
             filters: player.filters.toJSON(),
-            queuePreload: player.getQueuePreloadOptions(),
-            crossfade: player.getCrossfade(),
+            ...player.getNativeAudioPreferences(),
         });
     }
 }

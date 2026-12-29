@@ -1,3 +1,5 @@
+import type { NodeLinkFadingOptions } from '../typings/Interfaces';
+
 const sections = ['trackStart', 'trackEnd', 'trackStop', 'seek', 'pause', 'resume'] as const;
 const types = new Set(['volume', 'tape', 'scratch', 'both']);
 const curves = new Set(['linear', 'exponential', 'logarithmic', 's-curve', 'sine', 'sinusoidal']);
@@ -32,4 +34,22 @@ export function validateNodeLinkFading(value: unknown): void {
             ducking.targetVolume < 0 || ducking.targetVolume > 1)))) {
         throw new TypeError('Invalid NodeLink ducking configuration');
     }
+}
+
+/** Canonical durable fading request; server runtime fields and unknown metadata are not retained. */
+export function normalizeNodeLinkFading(value: unknown): NodeLinkFadingOptions {
+    validateNodeLinkFading(value);
+    const input = value as Record<string, unknown>;
+    const result: Record<string, unknown> = {};
+    const copy = (source: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> => {
+        const selected: Record<string, unknown> = {};
+        for (const key of keys) if (source[key] !== undefined) selected[key] = source[key];
+        return selected;
+    };
+    if (input.enabled !== undefined) result.enabled = input.enabled;
+    for (const name of sections) {
+        if (input[name] !== undefined) result[name] = copy(input[name] as Record<string, unknown>, ['duration', 'curve', 'type']);
+    }
+    if (input.ducking !== undefined) result.ducking = copy(input.ducking as Record<string, unknown>, ['enabled', 'duration', 'targetVolume', 'curve']);
+    return result as NodeLinkFadingOptions;
 }

@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict');
-const {createPlayer}=require('./helpers/player.cjs');
+const {createPlayer,deferred}=require('./helpers/player.cjs');
 const {BackendDetector}=require('../dist');
 const {preparePlayerUpdate}=require('../dist/src/backends/ProtocolContracts');
 const {projectAdvancedAudio}=require('../dist/src/players/AdvancedAudioRecovery');
@@ -45,4 +45,51 @@ test('legacy fading and direct typed native updates keep the same route and back
     assert.deepEqual(preparePlayerUpdate('nodelink',native),native);
     assert.throws(()=>preparePlayerUpdate('lavalink',native),{code:'FEATURE_UNAVAILABLE'});
     assert.throws(()=>preparePlayerUpdate('nodelink',native,undefined,feature=>feature==='fading'),{code:'FEATURE_UNAVAILABLE'});
+});
+
+
+test('remembered native controls are detached and acknowledged only in the current session',async t=>{
+ const {node,player,requests}=createPlayer(t);
+ node.isNodeLink=true;node.backend=BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true});
+ node.sessionId='original';
+ await player.setFading(config);await player.setLoudnessNormalizer(false);await player.updatePlayer({ducking:true});
+ const intent=player.getNativeAudioPreferences();
+ assert.deepEqual(intent,{fading:config,loudnessNormalizer:false,ducking:true});
+ intent.fading.pause.duration=987;
+ assert.equal(player.getNativeAudioPreferences().fading.pause.duration,200);
+ for(const feature of ['fading','loudnessNormalizer','ducking']) assert.equal(player.getNativeAudioApplicationStatus(feature),'acknowledged');
+ node.sessionId='new';
+ for(const feature of ['fading','loudnessNormalizer','ducking']) assert.equal(player.getNativeAudioApplicationStatus(feature),'unconfirmed');
+ await player.updatePlayer({fading:{enabled:false},loudnessNormalizer:true,ducking:false});
+ assert.deepEqual(player.getNativeAudioPreferences(),{fading:{enabled:false},loudnessNormalizer:true,ducking:false});
+ const original=node.rest.updatePlayer;
+ node.rest.updatePlayer=async()=>{throw Error('ambiguous write');};
+ await assert.rejects(player.setLoudnessNormalizer(false),/ambiguous write/);
+ assert.equal(player.getNativeAudioPreferences().loudnessNormalizer,true);
+ assert.equal(player.getNativeAudioApplicationStatus('loudnessNormalizer'),'unconfirmed');
+ assert.equal(player.getNativeAudioApplicationStatus('fading'),'acknowledged');
+ node.rest.updatePlayer=original;
+ const count=requests.length;
+ await assert.rejects(player.updatePlayer({loudnessNormalizer:'true'}),TypeError);
+ assert.equal(requests.length,count);
+});
+
+test('fading canonicalization preserves native options without runtime or arbitrary metadata',()=>{
+ const {normalizeNodeLinkFading}=require('../dist/src/backends/NodeLinkFading');
+ const input={...config,serverRuntime:'omit',pause:{...config.pause,runtime:'omit'},ducking:{...config.ducking,secret:'omit'}};
+ assert.deepEqual(normalizeNodeLinkFading(input),config);
+ assert.notEqual(normalizeNodeLinkFading(input).pause,input.pause);
+});
+
+
+test('raw fading acknowledgement uses detached dispatched configuration',async t=>{
+ const {node,player}=createPlayer(t);
+ node.isNodeLink=true;node.backend=BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true});
+ const entered=deferred(),release=deferred();
+ node.rest.updatePlayer=async(_id,payload)=>{entered.resolve();await release.promise;return payload;};
+ const input={fading:{enabled:true,pause:{duration:100,type:'tape'}}};
+ const pending=player.updatePlayer(input);
+ await entered.promise;input.fading.pause.duration=900;release.resolve();await pending;
+ assert.deepEqual(player.getNativeAudioPreferences().fading,{enabled:true,pause:{duration:100,type:'tape'}});
+ assert.equal(player.getNativeAudioApplicationStatus('fading'),'acknowledged');
 });

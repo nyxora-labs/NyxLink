@@ -166,3 +166,19 @@ test('snapshot crossfade preference uses the released contract and removes runti
  value.data.crossfade={enabled:true,duration:1500,mode:'smart',reservation:'source',acknowledged:true};
  assert.deepEqual(PlayerSnapshotCodec.parse(value).data.crossfade,{enabled:true,duration:1500,mode:'smart'});
 });
+
+
+test('snapshot persists only canonical native audio preferences and rejects malformed values',()=>{
+ const value=snapshot();
+ for(const [field,items] of Object.entries({
+   fading:[null,[],{enabled:'yes'},{seek:{duration:-1}},{ducking:{targetVolume:2}}],
+   loudnessNormalizer:[null,'true',1],ducking:[null,{},0],audioTrackId:[null,42,{}]
+ })){
+   for(const item of items){value.data[field]=item;assert.throws(()=>PlayerSnapshotCodec.parse(value),{code:'INVALID_SNAPSHOT'});}
+   delete value.data[field];
+ }
+ Object.assign(value.data,{fading:{enabled:true,trackStart:{duration:100,type:'tape',runtime:'omit'},ducking:{enabled:false,targetVolume:0.2,secret:'omit'},runtime:'omit'},loudnessNormalizer:false,ducking:true,audioTrackId:'future-id'});
+ const result=PlayerSnapshotCodec.parse(value).data;
+ assert.deepEqual(result.fading,{enabled:true,trackStart:{duration:100,type:'tape'},ducking:{enabled:false,targetVolume:0.2}});
+ assert.equal(result.loudnessNormalizer,false);assert.equal(result.ducking,true);assert.equal(result.audioTrackId,'future-id');
+});
