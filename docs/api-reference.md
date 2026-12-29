@@ -125,3 +125,16 @@ The explicit HEAD request returns the format, status (200/206), range support, o
 ### Existing-session HLS HEAD metadata
 
 NodeLink 3.10.0's [native HLS handler](https://github.com/PerformanC/NodeLink/blob/c7769333e72a57d287de7fe7c3e7a9b98cd7ab10/src/api/hls.ts#L42-L205) supports HEAD for playlist, init and media resources. The SDK exposes `getHlsResourceInfo(sessionId, {kind:'playlist'})`, `{kind:'init'}`, or `{kind:'segment', index:0, allowPreparation:true}`. Each sends exactly one bounded HEAD for an existing session ID, no encoded track or automatic session creation, redirect or retry. Length and expected MIME are validated, no raw response headers or body are returned, and stale node/socket/session responses are rejected. The separate `hls:head` observation does not certify the GET feature, fMP4 body, or playback. HEAD error responses carry no JSON body, so 400/404 do not establish endpoint absence. The released [session implementation](https://github.com/PerformanC/NodeLink/blob/c7769333e72a57d287de7fe7c3e7a9b98cd7ab10/src/playback/hls/HLSServer.ts) refreshes access time even for playlist/init queries. Segment HEAD is not a cache-only read: it updates segment demand and may generate/fetch/cache source audio; explicitly acknowledging preparation is required even if a segment is believed cached. Cancelling the client request does not prove cancellation of server processing. The official generated-fixture test compares HEAD lengths against the existing playlist/init/last cached fragment; CI evidence remains required.
+
+### Native control and lifecycle observations (NodeLink 3.10.0)
+
+```ts
+manager.on('nodeLinkControlEvent', (player, observation) => {
+    if (observation.kind === 'seek') {
+        // deltaMs is signed: a backward seek has a negative displacement.
+        console.log(observation.positionMs, observation.deltaMs);
+    }
+});
+```
+
+The detached released-contract observation covers volume, seek, pause, player creation, destruction and voice reconnect/connected notification. It never includes the raw native voice object or credentials. It is emitted before the legacy state mutation; synchronous changes of current node/session/intent cancel stale processing. Existing raw and legacy handlers remain available (they may expose sensitive native payloads). This is a server event observation, not proof of remote playback intent or audible voice state.

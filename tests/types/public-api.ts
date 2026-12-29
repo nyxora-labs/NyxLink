@@ -497,3 +497,10 @@ const hlsResource:import('../../dist').NodeLinkHlsResource={kind:'playlist'};
 void [hlsResourceInfo,hlsResource];
 // @ts-expect-error Media HEAD can prepare native media; explicit acknowledgement is required.
 void node.rest.getHlsResourceInfo('existing',{kind:'segment',index:0});
+
+manager.on('nodeLinkControlEvent', (_player, observation) => {
+    const value: import('../../dist').NodeLinkControlObservation = observation;
+    if (value.kind === 'seek') { const delta: number = value.deltaMs; void delta; }
+    // @ts-expect-error Safe projection exposes no native voice credentials.
+    void value.voice;
+});

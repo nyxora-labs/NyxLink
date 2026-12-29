@@ -7,6 +7,7 @@ import { systemLoadPressure } from '../nodes/NodeLoadMetrics';
 import { validTrackStuck, validTrackException, validVoiceClose } from '../backends/GatewayFailureContracts';
 import { normalizeBackendStats } from '../backends/ReleasedApiContracts';
 import { readNodeLinkLyricsEvent } from '../backends/NodeLinkLyricsEvents';
+import { nodeLinkStateEventTypes, readNodeLinkControlEvent } from '../backends/NodeLinkControlEvents';
 import { readNodeLinkStreamEvent } from '../backends/NodeLinkStreamEvents';
 import { readLavaLyricsEvent, hasLavaLyricsPlugin } from '../backends/LavaLyricsContracts';
 import { readSponsorBlockEvent } from '../backends/SponsorBlockEvents';
@@ -959,6 +960,10 @@ export class Node {
     const messageGeneration = this.backendGeneration;
     const messageBackend = this.backend;
     const messageSession = this.sessionId;
+    const nativeControl = payload.op === 'event' && (nodeLinkStateEventTypes.has(payload.type) || payload.type === 'PlayerCreatedEvent');
+    const controlPlayer = nativeControl && typeof payload.guildId === 'string' ? this.manager.players.get(payload.guildId) : undefined;
+    const controlGuard = controlPlayer ? playbackGuard(controlPlayer) : undefined;
+    const controlTicket = controlGuard?.ticket;
     // All raw observers receive detached messages, including ready, stats and
     // playerUpdate. Observers cannot rewrite core state or plugin contracts.
     this.manager.emit("nodeRaw", this, structuredClone(payload));
@@ -1210,6 +1215,7 @@ export class Node {
         break;
       case "event":
         if ((payload as any).type === "WorkerFailedEvent") {
+          if (this.backend?.kind === "lavalink") return;
           void this.handleWorkerFailed(payload as WorkerFailedEvent).catch(() => {
             if (!this.destroyed) this.manager.emit("debug", `NyxLink > Worker recovery handler rejected on ${this.identifier}.`);
           });
@@ -1228,6 +1234,8 @@ export class Node {
             payload.type
           }.`
         );
+        if (!currentPluginEvent() || player.destroyed || player.node !== this || this.manager.players.get(player.guildId) !== player ||
+            nativeControl && (player !== controlPlayer || !controlGuard || controlTicket === undefined || !controlGuard.isCurrent(controlTicket))) return;
         this.handleEvent(player, payload as LavalinkEventPayload);
         loggedByCase = true;
         break;
@@ -1245,6 +1253,19 @@ export class Node {
 
   protected handleEvent(player: any, payload: LavalinkEventPayload): void {
     if (player.destroyed || player.node !== this) return;
+    // Known Lavalink plugins still receive raw and registered plugin events, but
+    // native NodeLink control names must not mutate Lavalink player state.
+    if (this.backend?.kind === 'lavalink' && nodeLinkStateEventTypes.has(payload.type)) return;
+    if (this.backend?.kind === 'nodelink' && this.isNodeLink && this.backend.version === '3.10.0') {
+        const observation = readNodeLinkControlEvent(payload);
+        if (observation?.guildId === player.guildId) {
+            const owns = this.failureRecoveryOwner(player);
+            const guard = playbackGuard(player), ticket = guard.ticket;
+            if (!owns()) return;
+            this.manager.emit('nodeLinkControlEvent', player, observation);
+            if (!owns() || !guard.isCurrent(ticket)) return;
+        }
+    }
     const sponsor = readSponsorBlockEvent(payload, this.backend?.kind);
     if (sponsor && sponsor.guildId === player.guildId) {
         this.manager.emit('sponsorBlockEvent', player, sponsor);
@@ -1288,7 +1309,7 @@ export class Node {
             this.handlePlayerCreated(player, payload);
             break;
         case "PlayerDestroyedEvent":
-            this.handlePlayerDestroyed(player, payload);
+            void this.handlePlayerDestroyed(player, payload).catch(() => this.reportFailureRecovery('remoteDestroy'));
             break;
         case "PlayerReconnectingEvent":
             this.handlePlayerReconnecting(player, payload);
@@ -1679,10 +1700,13 @@ export class Node {
     const statusValue = payload.status ?? payload.connected;
     let connected: boolean | undefined;
     if (typeof statusValue === "string") {
-      connected = statusValue.toLowerCase() === "connected";
+      const normalized = statusValue.toLowerCase();
+      if (normalized === "connected" || normalized === "disconnected") connected = normalized === "connected";
     } else if (typeof statusValue === "boolean") {
       connected = statusValue;
     }
+    // Transitional, malformed and conflicting statuses are observations only.
+    if (typeof payload.connected === "boolean" && typeof connected === "boolean" && payload.connected !== connected) connected = undefined;
 
     if (typeof connected === "boolean") {
       player.connected = connected;
@@ -1746,8 +1770,10 @@ export class Node {
   }
 
   private async handlePlayerDestroyed(player: any, payload: PlayerDestroyedEvent): Promise<void> {
+    const owns = this.failureRecoveryOwner(player);
+    const guard = playbackGuard(player), ticket = guard.ticket;
     this.manager.emit("playerDestroyed", player, payload);
-    if (!player.destroyed) {
+    if (owns() && guard.isCurrent(ticket)) {
       await player.destroy("Remote player destroyed");
     }
   }

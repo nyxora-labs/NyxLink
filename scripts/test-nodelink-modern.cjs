@@ -45,7 +45,26 @@ let seekMetadataProbe = { status: 'not-run' };
         assert.equal(typeof health.enabled, 'boolean');
         assert.equal(typeof health.summary.total, 'number');
         checks.push('validated source-health endpoint');
-        await node.rest.updatePlayer(guild, { volume: 35, paused: true });
+        if(version==='3.10.0'){
+          const {readNodeLinkControlEvent}=require('../dist');
+          const observations=new Map();let detach,timer;
+          const observed=new Promise((resolve,reject)=>{
+            detach=manager.on('nodeRaw',(_node,payload)=>{
+              if(payload.guildId!==guild)return;
+              const value=readNodeLinkControlEvent(payload);
+              if(value?.kind==='created'||value?.kind==='volume') observations.set(value.kind,value);
+              if(observations.has('created')&&observations.has('volume')) resolve();
+            });
+            timer=setTimeout(()=>reject(new Error('Native player creation/volume gateway observation not received')),8000);
+          });
+          try{
+            await Promise.all([node.rest.updatePlayer(guild,{volume:35,paused:true}),observed]);
+            assert.equal(observations.get('created').guildId,guild);
+            assert.equal(observations.get('volume').volume,35);
+            for(const value of observations.values())assert.equal(Object.hasOwn(value,'voice'),false);
+            checks.push('official 3.10 native created and volume WebSocket payloads projected without voice data');
+          }finally{clearTimeout(timer);detach?.();}
+        }else await node.rest.updatePlayer(guild, { volume: 35, paused: true });
         await node.rest.updatePlayer(other, { volume: 35, paused: true });
         const group = await node.rest.createGroup({id:'lab-radio',guildIds:[guild,other]});
         assert.deepEqual(new Set(group.guildIds),new Set([guild,other]));

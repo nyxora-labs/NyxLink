@@ -2008,6 +2008,7 @@ export interface IManagerEvents {
     eternalBoxInfo: (player: Player, payload?: any) => void;
     eternalBoxJump: (player: Player, payload?: any) => void;
     nodeLinkStreamEvent: (player: Player, observation: import('../backends/NodeLinkStreamEvents').NodeLinkStreamObservation) => void;
+    nodeLinkControlEvent: (player: Player, observation: import('../backends/NodeLinkControlEvents').NodeLinkControlObservation) => void;
 }
 ```
 
@@ -3742,6 +3743,36 @@ export type NodeLinkConnectionSnapshot = {
             connectionType: 'wifi' | 'ethernet' | 'mobile' | 'unknown';
         };
     };
+};
+```
+
+## NodeLinkControlObservation
+
+[Source declaration](../src/backends/NodeLinkControlEvents.ts)
+
+```ts
+export type NodeLinkControlObservation = {
+    kind: 'volume';
+    guildId: string;
+    volume: number;
+} | {
+    kind: 'seek';
+    guildId: string;
+    positionMs: number;
+    deltaMs: number;
+} | {
+    kind: 'pause';
+    guildId: string;
+    paused: boolean;
+} | {
+    kind: 'created';
+    guildId: string;
+    volume: number;
+    paused: boolean;
+    connected: boolean;
+} | {
+    kind: 'destroyed' | 'reconnecting' | 'connected';
+    guildId: string;
 };
 ```
 
@@ -5660,6 +5691,14 @@ export declare function readLavaSrcPlaylistMetadata(value: unknown): LavaSrcPlay
 
 ```ts
 export declare function readLavaSrcTrackMetadata(value: unknown): LavaSrcTrackMetadata | undefined;
+```
+
+## readNodeLinkControlEvent
+
+[Source declaration](../src/backends/NodeLinkControlEvents.ts)
+
+```ts
+export declare function readNodeLinkControlEvent(value: unknown): NodeLinkControlObservation | undefined;
 ```
 
 ## readNodeLinkLyricsEvent

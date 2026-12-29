@@ -210,3 +210,20 @@ The newly added HEAD route is verified by a specific transport test; the histori
 ### HLS HEAD tranche
 
 The three canonical released HLS HEAD resource operations are now implemented with an independent `hls:head` capability, verified MIME and bounded length. HEAD aliases and HTTP OPTIONS remain equivalent routing/CORS rather than separate SDK operations. Segment HEAD requires explicit permission for native preparation; no claim is made that it only inspects cached state. The earlier inventory's pending HLS HEAD item is superseded by this implementation, pending CI.
+
+## Released gateway inventory — Lavalink 4.3.0 and NodeLink 3.10.0
+
+| Wire family | SDK coverage |
+| --- | --- |
+| ready, stats, playerUpdate | Common validated dispatch and backend stats projection |
+| TrackStartEvent, TrackEndEvent, TrackExceptionEvent, TrackStuckEvent, WebSocketClosedEvent | Common lifecycle and recovery, track/owner fencing |
+| SponsorBlockSegmentsLoadedEvent, SponsorBlockSegmentSkippedEvent | Typed native SponsorBlock projection; plugin-specific Lavalink events separate |
+| VolumeChangedEvent, SeekEvent, PauseEvent, PlayerCreatedEvent, PlayerDestroyedEvent, PlayerReconnectingEvent, PlayerConnectedEvent | Existing legacy dispatch plus new detached native control observation |
+| ConnectionStatusEvent, FiltersChangedEvent | Legacy connection status and verified filter projection; transitional status does not imply disconnect |
+| MixStartedEvent, MixEndedEvent | Validated mixer dispatch |
+| EternalBoxInfoEvent, EternalBoxJumpEvent, StreamMetadataEvent | Typed stream observations |
+| SourceHealthSnapshotEvent, SourceHealthChangeEvent | Typed node-local monitor |
+| LyricsFoundEvent, LyricsLineEvent, LyricsNotFoundEvent | Typed released NodeLink projection and LavaLyrics plugin interoperability |
+| WorkerFailedEvent | Existing guarded compatibility recovery; not part of the 24 declared GatewayEvents entries |
+
+The source inventory matches names, not end-to-end runtime production of all events. Raw/legacy observer payloads may contain credentials and should not be logged; the new control observation is a deliberately detached selected field view. Actual Discord voice, provider and worker failover evidence remains separate.
