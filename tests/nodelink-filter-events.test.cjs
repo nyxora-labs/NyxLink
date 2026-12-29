@@ -91,3 +91,16 @@ test('3.10 native effects and coordinates project without server-owned animation
   assert.deepEqual(projectFilterEvent({filters:{reverb:{_disabled:true},flanger:{rate:'wrong'},lowpass:null}}),
     {reverb:undefined,lowPass:undefined});
 });
+
+test('duplicate lowpass aliases do not replace or clear local intent',async t=>{
+ const {node,player}=createPlayer(t);
+ node.backend=BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true});node.isNodeLink=true;
+ player.filters.setLowPass({smoothing:10});
+ const filters={filters:{lowPass:{_disabled:true},lowpass:{smoothing:20},timescale:{speed:1.1}}};
+ assert.deepEqual(projectFilterEvent(filters),{timescale:{speed:1.1}});
+ await node.message({data:JSON.stringify({op:'event',type:'FiltersChangedEvent',guildId:player.guildId,filters})});
+ assert.equal(player.filters.lowPass.smoothing,10);
+ assert.equal(player.filters.timescale.speed,1.1);
+ await node.message({data:JSON.stringify({op:'event',type:'FiltersChangedEvent',guildId:player.guildId,filters:{filters:{lowpass:{smoothing:20}}}})});
+ assert.equal(player.filters.lowPass.smoothing,20);
+});

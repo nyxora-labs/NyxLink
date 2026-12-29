@@ -44,6 +44,7 @@ export function projectFilterEvent(value: unknown): Partial<IFilters> | undefine
     const result: Record<string, unknown> = {};
     for (const key of keys) {
         // NodeLink names its lowpass processor in lowercase; SDK keeps Lavalink's lowPass spelling.
+        if (key === 'lowPass' && Object.hasOwn(source, 'lowPass') && Object.hasOwn(source, 'lowpass')) continue;
         const wireKey = key === 'lowPass' && !Object.hasOwn(source, key) ? 'lowpass' : key;
         if (!Object.hasOwn(source, wireKey)) continue;
         const item = source[wireKey];

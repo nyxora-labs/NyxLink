@@ -98,3 +98,23 @@ test('incomplete or malformed track identity and negative position never report 
   assert.equal(playbackStateReconciliation(backend,{...local(),track:null},'read',wire).playback.track,'match');
  }
 });
+
+test('NodeLink lowpass alias is read without mutation and duplicate aliases remain unknown',()=>{
+ const state=local();const wire=raw();
+ wire.filters={filters:{equalizer:{bands:[{band:2,gain:0.1}]},timescale:{speed:1.2},lowpass:{smoothing:20}}};
+ const before=structuredClone(wire);
+ const read=()=>playbackStateReconciliation(nl,state,'read',wire).filters;
+ assert.equal(read().controls.lowPass,'match');assert.equal(read().status,'match');assert.equal(read().unverified,false);
+ assert.deepEqual(wire,before);
+ wire.filters.filters.lowpass.smoothing=25;
+ assert.equal(read().controls.lowPass,'mismatch');
+ wire.filters.filters.lowPass={smoothing:20};
+ assert.equal(read().controls.lowPass,'unknown');assert.equal(read().status,'unknown');assert.equal(read().unverified,true);
+ wire.filters.filters.lowPass={_disabled:true};
+ assert.equal(read().controls.lowPass,'unknown');
+ delete wire.filters.filters.lowPass;
+ wire.filters.filters.lowpass={smoothing:20,transition:{durationMs:500}};
+ assert.equal(read().controls.lowPass,'unknown');
+ const lavaWire=raw();delete lavaWire.filters.lowPass;lavaWire.filters.lowpass={smoothing:20};
+ assert.notEqual(playbackStateReconciliation(lava,state,'read',lavaWire).filters.controls.lowPass,'match');
+});

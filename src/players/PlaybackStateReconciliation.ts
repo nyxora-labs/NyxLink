@@ -64,11 +64,17 @@ export function capturePlaybackReadback(player: Player): LocalState {
 }
 
 /** Comparison is about stored server settings, not the actual signal or an active animation. */
-function remoteFilterMap(raw: unknown, nl: boolean): { map?: Record<string, unknown>; opaque: boolean } {
+function remoteFilterMap(raw: unknown, nl: boolean): { map?: Record<string, unknown>; opaque: boolean; ambiguousLowPass?: boolean } {
     if (!record(raw)) return { opaque: true };
     if (!nl || Object.keys(raw).length === 0) return { map: raw, opaque: false };
     if (!record(raw.filters)) return { opaque: true };
-    return { map: raw.filters, opaque: Object.keys(raw).some(key => key !== 'filters') };
+    const opaque = Object.keys(raw).some(key => key !== 'filters');
+    if (!Object.hasOwn(raw.filters, 'lowpass')) return { map: raw.filters, opaque };
+    // NodeLink stores the supplied key, while its processor canonicalizes both spellings.
+    // If both exist, including a pending removal, do not choose one by insertion order.
+    if (Object.hasOwn(raw.filters, 'lowPass')) return { map: raw.filters, opaque: true, ambiguousLowPass: true };
+    const { lowpass, ...rest } = raw.filters;
+    return { map: { ...rest, lowPass: lowpass }, opaque };
 }
 
 function opaqueFilters(value: Record<string, unknown>): boolean {
@@ -114,7 +120,7 @@ function compareFilter(key: SharedFilterReadbackKey, local: unknown, remote: unk
 function compareFilters(local: LocalState, raw: unknown, node: Identity, read: boolean): PlaybackStateReconciliation['filters'] {
     const remote = remoteFilterMap(raw, node.isNodeLink);
     const known = local.filters !== undefined && remote.map !== undefined && read;
-    const controls = Object.fromEntries(filterKeys.map(key => [key, known
+    const controls = Object.fromEntries(filterKeys.map(key => [key, known && !(key === 'lowPass' && remote.ambiguousLowPass)
         ? compareFilter(key, local.filters![key], remote.map![key], node.isNodeLink) : 'unknown'])) as Record<SharedFilterReadbackKey, PlaybackReadbackStatus>;
     const unverified = !known || remote.opaque || !!local.filters && opaqueFilters(local.filters as Record<string, unknown>) ||
         !!remote.map && opaqueFilters(remote.map);
