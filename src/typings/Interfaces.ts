@@ -244,8 +244,10 @@ export interface INodeOptions {
     autoRebalanceCrossBackend?: boolean;
     /** Allow at most eight portable queue/history entries to be resolved before a cross-backend move. */
     autoRebalanceCrossBackendQueue?: boolean;
-    /** Allow verified static equalizer/channel-mix settings during paused or idle cross-backend moves. */
+    /** Allow verified equalizer/channel-mix and static effect settings during paused or idle cross-backend moves. */
     autoRebalanceCrossBackendFilters?: boolean;
+    /** Additionally allow explicit modulation settings; phase and DSP runtime state are reset. */
+    autoRebalanceCrossBackendModulation?: boolean;
 }
 
 export interface ISearchOptions {

@@ -564,14 +564,14 @@ test('queue flag, total entry cap and recording provenance are enforced before R
 
 async function staticFilterFixture(t,reverse=false){
   const {Player}=require('../dist'),x=crossFixture(t,reverse);
-  const flags=['equalizer','channelMix'];
+  const flags=['equalizer','channelMix','karaoke','distortion','tremolo','vibrato','rotation'];
   x.node.backend=BackendDetector.detect({version:{semver:reverse?'3.10.0':'4.3.0'},isNodelink:reverse,sourceManagers:['youtube'],filters:flags});
   x.target.backend=BackendDetector.detect({version:{semver:reverse?'4.3.0':'3.10.0'},isNodelink:!reverse,sourceManagers:['youtube'],filters:flags});
   if(reverse){await x.player.clearFading();await x.player.clearCrossfade();await x.player.setLoudnessNormalizer(false);await x.player.updatePlayer({ducking:false});await x.player.clearNextTrack();}
   x.manager.options.node.autoRebalanceCrossBackendFilters=true;
   x.player.filters.setEqualizer([{band:2,gain:.25},{band:0,gain:-.1}]).setChannelMix({leftToRight:.25});
   const local=()=>x.player.filters.toPayload();
-  const wire=(node,filters)=>node.isNodeLink?{filters:{equalizer:{bands:filters.equalizer},channelMix:filters.channelMix}}:{...filters,pluginFilters:{}};
+  const wire=(node,filters)=>node.isNodeLink?{filters:{...filters,...(filters.equalizer?{equalizer:{bands:filters.equalizer}}:{})}}:{...filters,pluginFilters:{}};
   const remote=x.remote,track=x.player.current;
   x.node.rest.getPlayer=async()=>({...remote(),filters:wire(x.node,local())});
   x.player.transferNode=Player.prototype.transferNode.bind(x.player);x.player.voice.connect=async()=>{};
@@ -630,4 +630,48 @@ test('changes to local filter intent during exact resolution prevent handoff',{t
   x.player.filters.setChannelMix({leftToRight:.5});gate.resolve();
   assert.notEqual((await done).status,'recovered');assert.equal(x.player.node,x.node);
   assert.equal(x.restored(),undefined);assert.equal(x.deletes(),0);
+});
+
+test('karaoke and distortion configuration can migrate with the existing filter opt-in',{timeout:5000},async t=>{
+  const x=await staticFilterFixture(t);
+  x.player.filters.setKaraoke({level:.65,filterBand:1234.123}).setDistortion({sinScale:.75,offset:.15});
+  const {canCrossBackendRebalance}=require('../dist/src/nodes/CrossBackendRebalance.js');
+  assert.equal(canCrossBackendRebalance(x.player,x.node,x.target),true);
+  const done=x.finished();await crossCycles(x);
+  assert.equal((await done).status,'recovered');assert.equal(x.player.node,x.target);
+  assert.deepEqual(x.restored().karaoke,{level:.65,filterBand:1234.123});
+  assert.deepEqual(x.restored().distortion,{sinScale:.75,offset:.15});
+  assert.equal(x.destReads(),1);assert.equal(x.deletes(),1);
+});
+test('modulation requires separate opt-in and explicit tremolo/vibrato parameters',{timeout:5000},async t=>{
+  const x=await staticFilterFixture(t,true);
+  const {canCrossBackendRebalance}=require('../dist/src/nodes/CrossBackendRebalance.js');
+  x.player.filters.setTremolo({frequency:3,depth:.4}).setVibrato({frequency:4,depth:.3}).setRotation({rotationHz:.2});
+  assert.equal(canCrossBackendRebalance(x.player,x.node,x.target),false);
+  x.manager.options.node.autoRebalanceCrossBackendModulation=true;
+  x.player.filters.setVibrato({frequency:4});assert.equal(canCrossBackendRebalance(x.player,x.node,x.target),false);
+  x.player.filters.setVibrato({frequency:4,depth:.3});
+  assert.equal(canCrossBackendRebalance(x.player,x.node,x.target),true);
+  const done=x.finished();await crossCycles(x);
+  assert.equal((await done).status,'recovered');assert.equal(x.player.node,x.target);
+  assert.deepEqual(x.restored().tremolo,{frequency:3,depth:.4});
+  assert.deepEqual(x.restored().vibrato,{frequency:4,depth:.3});assert.deepEqual(x.restored().rotation,{rotationHz:.2});
+  assert.equal(x.destReads(),1);assert.equal(x.deletes(),1);
+});
+test('matching parameter names do not admit rate, low-pass, or native filter state',async t=>{
+  const x=await staticFilterFixture(t);
+  x.manager.options.node.autoRebalanceCrossBackendModulation=true;
+  const {canCrossBackendRebalance}=require('../dist/src/nodes/CrossBackendRebalance.js');
+  x.player.filters.setTimescale({speed:1.2});assert.equal(canCrossBackendRebalance(x.player,x.node,x.target),false);
+  x.player.filters.remove('timescale').setLowPass({smoothing:20});assert.equal(canCrossBackendRebalance(x.player,x.node,x.target),false);
+  x.player.filters.remove('lowPass').setDistortion({sinScale:5});assert.equal(canCrossBackendRebalance(x.player,x.node,x.target),false);
+});
+test('destination modulation mismatch still triggers rollback',{timeout:5000},async t=>{
+  const x=await staticFilterFixture(t);
+  x.manager.options.node.autoRebalanceCrossBackendModulation=true;
+  x.player.filters.setTremolo({frequency:2,depth:.5});
+  x.target.rest.getPlayer=async()=>({...x.remote(),filters:x.wire(x.target,{...x.restored(),tremolo:{frequency:2,depth:.25}})});
+  const done=x.finished();await crossCycles(x);
+  assert.equal((await done).status,'failed');assert.equal(x.player.node,x.node);
+  assert.equal(x.deletes(),0);assert.equal(x.targetDeletes(),1);
 });

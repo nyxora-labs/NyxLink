@@ -7,7 +7,7 @@ import { validatePlayerRead } from '../backends/ProtocolValidation';
 import { validateMixLayers } from '../backends/NodeLinkMixContracts';
 import { disabledNodeLinkFading, type NodeLinkPreflightResult } from './NodeLinkRebalancePreflight';
 import { capturePortableLists, isPortableRecording, portableListsEligible } from '../players/PortableQueueMigration';
-import { inspectCrossBackendFilters, readPortableFilterState, samePortableFilters } from '../backends/FilterPortability';
+import { hasPortableModulation, inspectCrossBackendFilters, readPortableFilterState, samePortableFilters } from '../backends/FilterPortability';
 import { NodeState } from '../typings/types';
 
 const readLocalFilters = (player: Player): ReturnType<typeof readPortableFilterState> => {
@@ -31,6 +31,9 @@ export function canCrossBackendRebalance(player: Player, source: Node, target: N
             !inspectCrossBackendFilters(player.filters.toPayload(), source, target).portable ||
             !player.voice.sessionId || !player.voice.token || !player.voice.endpoint ||
             source.isNodeLink && source.backend?.featureStatus('mix:list') === 'unavailable') return false;
+        const filterState = readLocalFilters(player);
+        if (!filterState || hasPortableModulation(filterState) &&
+            player.manager.options.node?.autoRebalanceCrossBackendModulation !== true) return false;
         if (!player.current) return !player.playing;
         if (!player.paused) return false;
         const track = player.current, info = track.getInfo();

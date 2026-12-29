@@ -2221,6 +2221,7 @@ export interface INodeOptions {
     autoRebalanceCrossBackend?: boolean;
     autoRebalanceCrossBackendQueue?: boolean;
     autoRebalanceCrossBackendFilters?: boolean;
+    autoRebalanceCrossBackendModulation?: boolean;
 }
 ```
 

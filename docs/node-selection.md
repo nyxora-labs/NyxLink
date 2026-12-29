@@ -106,22 +106,30 @@ The automatic transfer resolves the current and every queued/historical recordin
 
 ### Static filter portability (separate opt-in)
 
-`autoRebalanceCrossBackendFilters: true` requires the general and cross-backend rebalance flags. It expands paused/idle admission to the following configuration subset only, when both released nodes advertise the individual filter:
+`autoRebalanceCrossBackendFilters: true` requires the general and cross-backend rebalance flags. It expands paused/idle admission to the following configuration subset only (the modulation rows additionally require their own opt-in), when both released nodes advertise the individual filter:
 
 | Filter | Cross-backend automatic policy |
 | --- | --- |
 | Equalizer | Allowed: unique bands 0–14, gains -0.25 to 1; compare sorted bands |
 | Channel mix | Allowed: four weights in 0–1, expand omitted weights to shared defaults |
 | Independent filter volume | Blocked: not a registered NodeLink 3.10.0 processing filter; player volume is a separate control |
-| Karaoke, distortion | Deferred: matching fields do not establish equivalent DSP |
+| Karaoke | Allowed: level/monoLevel 0–1, band 20–20,000 Hz, width 1–10,000; shared defaults |
+| Distortion | Allowed: eight coefficients in -4–4; shared defaults |
 | Timescale | Deferred: playback rate and position semantics |
-| Tremolo, vibrato, rotation | Deferred: modulation state/phase and differing defaults |
+| Tremolo, vibrato | Separate modulation opt-in: both frequency (0.01–14 Hz) and depth (0.01–1) must be explicit |
+| Rotation | Separate modulation opt-in: zero or 0.01–10 Hz; negative and near-zero ambiguous values blocked |
 | Low pass | Deferred: different implementation and default smoothing |
 | NodeLink echo, chorus, compressor, highpass, phaser, spatial, reverb, flanger, phonograph, tesseract | Blocked: backend-specific effects |
 | Plugin filters, including LavaDSPX | Blocked: no generic equivalent or safe parameter translation |
 
 Evidence: [Lavalink 4.3.0 filter protocol](https://github.com/lavalink-devs/Lavalink/blob/4.3.0/protocol/src/commonMain/kotlin/dev/arbjerg/lavalink/protocol/v4/filters.kt), [Lavalink filter chain](https://github.com/lavalink-devs/Lavalink/blob/4.3.0/LavalinkServer/src/main/java/lavalink/server/player/filters/FilterChain.kt), [NodeLink 3.10.0 filter registry](https://github.com/PerformanC/NodeLink/blob/v3.10.0/src/playback/processing/filtersManager.ts), [NodeLink player state](https://github.com/PerformanC/NodeLink/blob/v3.10.0/src/playback/player.ts), [equalizer](https://github.com/PerformanC/NodeLink/blob/v3.10.0/src/playback/filters/equalizer.ts), [channel mix](https://github.com/PerformanC/NodeLink/blob/v3.10.0/src/playback/filters/channelMix.ts), and [low pass](https://github.com/PerformanC/NodeLink/blob/v3.10.0/src/playback/filters/lowpass.ts).
 
-`player.filters.getCrossBackendPortability(destination)` returns a detached advisory report with portable, transferable and blocked keys. It does not confirm remote state, configuration flags, source/target health or signal equivalence. Source preflight compares the complete accepted static filter configuration against the local intent, normalizing Lavalink's direct list and NodeLink's wrapped equalizer bands, float precision and channel-mix defaults. Unknown keys, transitions, disabled markers, unsupported capabilities, and mismatched remote state fail closed. The local settings are fenced through the lookup and transaction. For a nonempty accepted configuration the restored destination must confirm the same settings via one additional bounded two-second GET before source cleanup. Missing or mismatched confirmation rolls back ownership. Default filter-free migration adds no new destination read.
+`player.filters.getCrossBackendPortability(destination)` returns a detached advisory report with portable, transferable and blocked keys. It does not confirm remote state, configuration flags, source/target health or signal equivalence. Source preflight compares the complete accepted static filter configuration against the local intent, normalizing Lavalink's direct list and NodeLink's wrapped equalizer bands, shared defaults and equivalent Float32 representations. Unknown keys, transitions, disabled markers, unsupported capabilities, and mismatched remote state fail closed. The local settings are fenced through the lookup and transaction. For a nonempty accepted configuration the restored destination must confirm the same settings via one additional bounded two-second GET before source cleanup. Missing or mismatched confirmation rolls back ownership. Default filter-free migration adds no new destination read.
 
 Both servers may implement different DSP algorithms even for the same settings; this is **configuration portability**, not identical audio output or preservation of filter runtime buffers. NodeLink automatic filter transitions must be disabled for these players. The previous same-backend active policy and manual/emergency transfers remain unchanged.
+
+#### Expanded shared settings and modulation
+
+The static filter option also admits bounded karaoke and distortion **configuration**, using their identical released default values; it does not attest to equivalent DSP algorithms or filter memory. `autoRebalanceCrossBackendModulation: true` additionally requires the filter, cross-backend and general rebalance flags. It admits explicit bounded tremolo/vibrato and nonnegative rotation **only for idle/paused maintenance**. In the released implementations Lavalink defaults tremolo/vibrato to 2 Hz and 0.5 depth while NodeLink defaults omitted values to zero; there is no shared default, so partial configurations are rejected. Modulation phase, delay buffers and fade state are not transported; the target initializes its own DSP state. Both nodes must advertise every requested filter and the original/target reads must confirm every parameter. Unknown fields, transitions, missing modulation settings, and out-of-range values fail closed. Bounds are conservative SDK admission limits, not upstream API maxima or acoustic guarantees. Timescale and low-pass remain excluded from automatic cross-backend migration.
+
+Additional source evidence: [NodeLink karaoke](https://github.com/PerformanC/NodeLink/blob/v3.10.0/src/playback/filters/karaoke.ts), [distortion](https://github.com/PerformanC/NodeLink/blob/v3.10.0/src/playback/filters/distortion.ts), [tremolo](https://github.com/PerformanC/NodeLink/blob/v3.10.0/src/playback/filters/tremolo.ts), [vibrato](https://github.com/PerformanC/NodeLink/blob/v3.10.0/src/playback/filters/vibrato.ts), and [rotation](https://github.com/PerformanC/NodeLink/blob/v3.10.0/src/playback/filters/rotation.ts).
