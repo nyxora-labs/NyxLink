@@ -32,3 +32,16 @@ The [pinned probe](https://github.com/esmBot/lava-xm-plugin/blob/v0.2.8/src/main
 ## Operator guidance
 
 Do not install this tested plugin build on a production audio node. Its probe is a server-side extension, so restricting explicit .xm/.mod requests in a client does not establish safety for all other media requests. Use nodes without the affected plugin while the issue is unresolved. The strict XM acceptance jobs remain failing until actual format recognition succeeds. A separate upstream issue or patched build is not submitted or distributed by this document.
+
+
+## Released-runtime comparison — 2026-12-29
+
+The upstream latest release still reports v0.2.8 with the exact previously pinned JAR digest. The expanded lab now supports the official digest-pinned Lavalink 4.3.0 runtime in addition to the historical 4.2.2 image:
+
+```sh
+node scripts/test-lavalink-plugin-matrix.cjs xm-mod-http release
+node scripts/test-lavalink-plugin-matrix.cjs xm-mod-local release
+node scripts/test-lavalink-plugin-matrix.cjs xm-native release
+```
+
+Each command creates a separate disposable container. The release report is separate from the baseline report and confirms runtime identity before acceptance. A crash stays a failure; no SDK workaround or upstream fix is asserted. Release-runtime results are pending CI. Do not use this build on production nodes based on an unexecuted comparison.

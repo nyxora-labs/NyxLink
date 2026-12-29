@@ -3,7 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { Manager } = require('../dist');
 const { event } = require('../tests/helpers/v4-server.cjs');
-const { withLavalinkPluginLab, PluginLabFailure } = require('../tests/helpers/lavalink-plugin-lab.cjs');
+const { serverPin, primaryProfile, withLavalinkPluginLab, PluginLabFailure } = require('../tests/helpers/lavalink-plugin-lab.cjs');
 
 async function verify(context) {
   const checks = [];
@@ -108,9 +108,11 @@ async function verify(context) {
 }
 
 (async () => {
-  let report;
+  const serverProfile = process.argv[2] ?? 'baseline';
+  const expectedServer = serverPin(serverProfile), selectedProfile = primaryProfile(serverProfile);
+  let report, observedServer;
   try {
-    const result = await withLavalinkPluginLab(verify);
+    const result = await withLavalinkPluginLab(context => { observedServer = context.server; return verify(context); }, selectedProfile);
     report = { timestamp: new Date().toISOString(),
       scope: 'real digest-pinned Lavalink with installed plugin jars, no Discord voice',
       ...result };
@@ -121,10 +123,12 @@ async function verify(context) {
       scope: 'real Lavalink plugin integration without Discord voice', passed: false,
       stage: 'plugin-lab', errorCode: error instanceof PluginLabFailure ? error.code : 'PLUGIN_LAB_FAILED' };
   }
-  const destination = path.resolve('.runtime/lavalink-plugins/latest-report.json');
+  report = { ...report, serverProfile, expectedServer, expectedPlugins: selectedProfile.plugins.map(p => ({ name: p.name, version: p.version, sha256: p.sha256 })), ...(observedServer ? { observedServer } : {}) };
+  const filename = serverProfile === 'release' ? 'release-report.json' : 'latest-report.json';
+  const destination = path.resolve('.runtime/lavalink-plugins', filename);
   await fs.mkdir(path.dirname(destination), { recursive: true, mode: 0o700 });
   await fs.writeFile(destination, JSON.stringify(report, null, 2) + '\n', { mode: 0o600 });
   console.log(JSON.stringify({ passed: report.passed, checks: report.checks?.length ?? 0,
-    scope: report.scope, errorCode: report.errorCode ?? null, report: '.runtime/lavalink-plugins/latest-report.json' }));
+    scope: report.scope, errorCode: report.errorCode ?? null, report: '.runtime/lavalink-plugins/' + filename }));
   if (!report.passed) process.exitCode = 1;
 })().catch(() => { console.error('Plugin lab infrastructure failed'); process.exitCode = 1; });

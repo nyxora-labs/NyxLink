@@ -124,3 +124,21 @@ test('long release soak keeps dedicated runner and immutable trusted repository 
  // The historical npm trust configuration is intentionally not moved with the soak runner.
  assert.match(manual,/github\.repository == 'SebasLoadJs\/NyxLink'/);
 });
+
+test('expanded and primary plugin checks isolate historical and released server profiles without suppressing failure',()=>{
+ const expanded=workflow('lavalink-plugin-matrix.yml'), primary=workflow('backend-integration.yml');
+ assert.match(expanded,/server: \[baseline, release\]/);
+ assert.match(expanded,/pull_request:/);
+ assert.match(expanded,/persist-credentials: false/);
+ assert.match(expanded,/test-lavalink-plugin-matrix\.cjs "\$PLUGIN_PROFILE" "\$SERVER_PROFILE"/);
+ assert.match(expanded,/xm-mod-http, xm-mod-local, xm-native/);
+ assert.match(expanded,/matrix\.server == 'release'/);
+ assert.match(primary,/server: \[baseline, release\]/);
+ assert.match(primary,/test-lavalink-plugins\.cjs "\$SERVER_PROFILE"/);
+ assert.match(primary,/lavalink-real-plugin-evidence-release/);
+ for(const data of [expanded,primary]){
+  assert.match(data,/contents: read/);
+  assert.match(data,/fail-fast: false/);
+  assert.doesNotMatch(data,/pull_request_target|self-hosted|id-token:\s*write|continue-on-error:\s*true/);
+ }
+});

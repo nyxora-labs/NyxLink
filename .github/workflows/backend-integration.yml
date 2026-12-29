@@ -91,12 +91,18 @@ jobs:
   lavalink-plugins:
     runs-on: ubuntu-latest
     timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        server: [baseline, release]
     permissions:
       contents: read
     env:
       NYXLINK_CONTAINER_ENGINE: docker
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -104,12 +110,16 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Real Lavalink LavaLyrics and SponsorBlock integration
-        run: pnpm run test:lavalink-plugins
+        env:
+          SERVER_PROFILE: ${{ matrix.server }}
+        run: |
+          pnpm run build
+          node scripts/test-lavalink-plugins.cjs "$SERVER_PROFILE"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: lavalink-real-plugin-evidence
-          path: .runtime/lavalink-plugins/latest-report.json
+          name: ${{ matrix.server == 'release' && 'lavalink-real-plugin-evidence-release' || 'lavalink-real-plugin-evidence' }}
+          path: .runtime/lavalink-plugins/${{ matrix.server == 'release' && 'release-report.json' || 'latest-report.json' }}
           include-hidden-files: true
           if-no-files-found: warn
 

@@ -110,3 +110,51 @@ test('native crash classification reports only known component labels',()=>{
  assert.equal(classifyNativeCrash('# Problematic frame:\n# V [libjvm.so+0x123]'),'JVM');
  assert.equal(classifyNativeCrash('private-data'),'NATIVE_FRAME_UNAVAILABLE');
 });
+
+test('every matrix and primary plugin profile can select only either immutable Lavalink server',()=>{
+ const {serverPin,primaryProfile,matrixProfile}=require('./helpers/lavalink-plugin-lab.cjs');
+ const matrix=require('./integration/lavalink-plugin-matrix.json');
+ for(const id of Object.keys(matrix)){
+  const old=matrixProfile(id),release=matrixProfile(id,'release');
+  assert.equal(old.image,pins.lavalink.image);
+  assert.equal(release.image,pins.lavalinkRelease.image);
+  assert.deepEqual(old.plugins,release.plugins);
+  assert.deepEqual(validateProfile(release),pins.lavalinkRelease);
+  assert.throws(()=>validateProfile({...release,image:old.image}));
+  assert.throws(()=>validateProfile({...old,image:release.image}));
+ }
+ assert.deepEqual(primaryProfile('release').plugins,pins.lavalinkPlugins.plugins);
+ assert.deepEqual(validateProfile(primaryProfile('release')),pins.lavalinkRelease);
+ assert.throws(()=>serverPin('latest'));
+ assert.throws(()=>matrixProfile('youtube','custom'));
+ assert.throws(()=>validateProfile({...primaryProfile('release'),serverProfile:'baseline'}));
+});
+
+test('primary release plugin profile rejects changed versions and artifact digests',()=>{
+ const {primaryProfile}=require('./helpers/lavalink-plugin-lab.cjs');
+ const selected=primaryProfile('release');
+ assert.throws(()=>validateProfile({...selected,plugins:selected.plugins.map((p,i)=>i?{...p,sha256:'0'.repeat(64)}:p)}));
+ assert.throws(()=>validateProfile({...selected,plugins:selected.plugins.map((p,i)=>i?{...p,version:'9.9.9'}:p)}));
+});
+
+test('plugin lab confirms actual backend version and released image revision before acceptance',()=>{
+ const {confirmServerIdentity,matrixProfile}=require('./helpers/lavalink-plugin-lab.cjs');
+ const release=matrixProfile('xm','release'), pin=pins.lavalinkRelease;
+ assert.deepEqual(confirmServerIdentity({version:{semver:pin.version}},pin.commit,release),pin);
+ assert.throws(()=>confirmServerIdentity({version:{semver:pins.lavalink.version}},pin.commit,release),{code:'PLUGIN_SERVER_VERSION_MISMATCH'});
+ assert.throws(()=>confirmServerIdentity({version:{semver:pin.version}},'0'.repeat(40),release),{code:'PLUGIN_SERVER_REVISION_MISMATCH'});
+ assert.throws(()=>confirmServerIdentity({version:{semver:pin.version}},undefined,release),{code:'PLUGIN_SERVER_REVISION_MISMATCH'});
+ assert.deepEqual(confirmServerIdentity({version:{semver:pins.lavalink.version}},undefined,matrixProfile('xm')),pins.lavalink);
+});
+
+test('plugin inventory requires exact advertised versions even for primary profiles',()=>{
+ const {confirmPluginInventory,primaryProfile,matrixProfile}=require('./helpers/lavalink-plugin-lab.cjs');
+ const primary=primaryProfile('release');
+ const current=primary.plugins.map(p=>({name:p.name.replace(/-plugin$/,''),version:p.version}));
+ confirmPluginInventory({plugins:current},primary);
+ assert.throws(()=>confirmPluginInventory({plugins:[{...current[0],version:'9.9.9'},current[1]]},primary),{code:'PLUGIN_INFO_MISMATCH'});
+ assert.throws(()=>confirmPluginInventory({plugins:[current[0]]},primary),{code:'PLUGIN_INFO_MISMATCH'});
+ const google=matrixProfile('google-tts','release');
+ confirmPluginInventory({plugins:[{name:'Google Cloud TTS',version:'1.0.1'}]},google);
+ assert.throws(()=>confirmPluginInventory({plugins:[]},google),{code:'PLUGIN_INFO_MISMATCH'});
+});

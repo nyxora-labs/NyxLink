@@ -3,16 +3,18 @@ const fs=require('node:fs/promises');
 const path=require('node:path');
 const {Manager}=require('../dist');
 const {event}=require('../tests/helpers/v4-server.cjs');
-const {matrixProfile,withLavalinkPluginLab,PluginLabFailure}=require('../tests/helpers/lavalink-plugin-lab.cjs');
+const {serverPin,matrixProfile,withLavalinkPluginLab,PluginLabFailure}=require('../tests/helpers/lavalink-plugin-lab.cjs');
 const profileArg=process.argv[2];
+const serverProfile=process.argv[3]??'baseline';
 const trackerCases={'xm-mod-http':'modHttp','xm-mod-local':'modLocal','xm-native':'xmHttp'};
 const trackerCase=trackerCases[profileArg]??(profileArg==='xm'?'modHttp':undefined);
 const id=trackerCase?'xm':profileArg;
 (async()=>{
- const profile=matrixProfile(id);
- let report;const trackerObservations={};let trackerRuntime;
+ const profile=matrixProfile(id,serverProfile), expectedServer=serverPin(serverProfile);
+ let report, observedServer;const trackerObservations={};let trackerRuntime;
  try{
   const result=await withLavalinkPluginLab(async context=>{
+   observedServer=context.server;
    const manager=new Manager({nodes:[context.node],send(){throw Error('Discord intentionally unavailable');},options:{database:{type:'memory'},resume:false}});
    let stage='NODE_CONNECT';
    try{
@@ -22,6 +24,7 @@ const id=trackerCase?'xm':profileArg;
     stage='PLUGIN_METADATA';
     const installed=context.versions.at(-1);
     assert.equal(node.backend?.kind,'lavalink');
+    assert.equal(node.backend?.version,context.server.version);
     const info=await node.rest.getBackendInfo();
     for(const expected of context.versions){
      const metadata=node.backend?.getPlugin(expected.name);
@@ -86,7 +89,8 @@ const id=trackerCase?'xm':profileArg;
   },profile);
   report={profile:profileArg,...result,...(id==='xm'?{trackerObservations,trackerRuntime}:{})};
  }catch(error){report={profile:profileArg,passed:false,errorCode:error instanceof PluginLabFailure?error.code:'PLUGIN_MATRIX_FAILED',...(id==='xm'?{trackerObservations,trackerRuntime}:{})};}
- const destination=path.resolve('.runtime/plugin-matrix',profileArg+'.json');
+ report={...report,serverProfile,expectedServer,expectedPlugins:profile.plugins.map(p=>({name:p.advertised??p.name,version:p.version,sha256:p.sha256})),...(observedServer?{observedServer}:{})};
+ const destination=path.resolve('.runtime/plugin-matrix',profileArg+(serverProfile==='release'?'-release':'')+'.json');
  await fs.mkdir(path.dirname(destination),{recursive:true,mode:0o700});
  await fs.writeFile(destination,JSON.stringify(report,null,2)+'\n',{mode:0o600});
  console.log(JSON.stringify(report));if(!report.passed)process.exitCode=1;
