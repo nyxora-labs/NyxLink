@@ -508,7 +508,7 @@ for (const scenario of ['volume', 'track', 'filter', 'wrong-guild', 'missing-tra
     assert.equal(player.node, source);
     assert.equal(player.current, current);
     assert.equal(await manager.database.get(`players.${player.guildId}.node`), source.identifier);
-    assert.equal(reports.at(-1).reasonCode, 'target-verification-failed');
+    assert.equal(reports.at(-1).reasonCode, 'restart-rejected');
     assert.equal(reports.at(-1).targetVerification.status, ['volume', 'track', 'filter'].includes(scenario) ? 'mismatch' : 'unavailable');
   });
 }
@@ -565,4 +565,49 @@ test('local volume change during ownership persistence invalidates a successful 
   assert.equal(player.volume, 19);
   assert.equal(reports.at(-1).targetVerification.status, 'cancelled');
   assert.equal(await manager.database.get(`players.${player.guildId}.node`), source.identifier);
+});
+
+for (const missing of [false, true]) {
+  test(`idle migration ${missing ? 'rejects missing track identity' : 'requires explicit null track'}`, async t => {
+    const fixture = await migration(t);
+    const { manager, source, target, player } = fixture;
+    player.current = null;
+    player.playing = false;
+    const { reports, response } = verificationFixture(fixture);
+    let sourceCleanup = 0;
+    source.rest.destroyPlayer = async () => { sourceCleanup++; };
+    target.rest.getPlayer = async () => {
+      const raw = response();
+      if (missing) delete raw.track;
+      return raw;
+    };
+    assert.equal(await player.transferNode(target), !missing);
+    assert.equal(player.node, missing ? source : target);
+    assert.equal(sourceCleanup, missing ? 0 : 1);
+    assert.equal(await manager.database.get(`players.${player.guildId}.node`), (missing ? source : target).identifier);
+    assert.equal(reports.at(-1).targetVerification.status, missing ? 'unavailable' : 'verified');
+  });
+}
+
+test('destination verification bounds a stuck read even if the transport ignores its deadline', { timeout: 6000 }, async t => {
+  const fixture = await migration(t);
+  const { manager, source, target, player } = fixture;
+  const { reports, response } = verificationFixture(fixture);
+  const release = deferred();
+  let sourceCleanup = 0, targetCleanup = 0, readSignal;
+  source.rest.destroyPlayer = async () => { sourceCleanup++; };
+  target.rest.destroyPlayer = async () => { targetCleanup++; };
+  target.rest.getPlayer = async (_guild, options) => { readSignal = options.signal; await release.promise; return response(); };
+  // AbortSignal.timeout uses an unref'ed timer; keep this isolated test alive until its deadline.
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    assert.equal(await player.transferNode(target), false);
+    assert.equal(readSignal.aborted, true);
+    assert.equal(reports.at(-1).reasonCode, 'restart-rejected');
+    assert.equal(reports.at(-1).targetVerification.status, 'unavailable');
+    assert.equal(sourceCleanup, 0);
+    assert.equal(targetCleanup, 1);
+    assert.equal(player.node, source);
+    assert.equal(await manager.database.get(`players.${player.guildId}.node`), source.identifier);
+  } finally { clearInterval(keepAlive); release.resolve(); }
 });

@@ -227,3 +227,8 @@ The three canonical released HLS HEAD resource operations are now implemented wi
 | WorkerFailedEvent | Existing guarded compatibility recovery; not part of the 24 declared GatewayEvents entries |
 
 The source inventory matches names, not end-to-end runtime production of all events. Raw/legacy observer payloads may contain credentials and should not be logged; the new control observation is a deliberately detached selected field view. Actual Discord voice, provider and worker failover evidence remains separate.
+
+
+### NyxLink migration destination readback and stable SDK compatibility
+
+The opt-in `options.node.verifyMigrationTarget` verifies remote player settings before migration ownership is finalized. This does not introduce new upstream routes. Verification failure uses the existing `restart-rejected` reason code; the optional `targetVerification` property supplies the finer-grained outcome without widening the public 5.3 reason-code union. The released server protocol test now injects a volume change on the destination server after the normal restore PATCH and reads the real player response. Either a confirmed mismatch or a concurrent gateway-driven cancellation must retain the source and roll back the target. It exercises both pinned releases without Discord voice or audible playback; successful strict handoffs with live voice are not certified by this test.

@@ -1221,7 +1221,7 @@ export type FailoverOptions = {
 [Source declaration](../src/typings/Interfaces.ts)
 
 ```ts
-export type FailoverReasonCode = 'source-cleanup-failed' | 'intent-cancelled' | 'restart-rejected' | 'migration-error' | 'target-verification-failed';
+export type FailoverReasonCode = 'source-cleanup-failed' | 'intent-cancelled' | 'restart-rejected' | 'migration-error';
 ```
 
 ## FailoverReport

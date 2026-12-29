@@ -119,7 +119,7 @@ export interface IManagerEvents {
     nodeLinkControlEvent: (player: Player, observation: import('../backends/NodeLinkControlEvents').NodeLinkControlObservation) => void;
 }
 
-export type FailoverReasonCode = 'source-cleanup-failed' | 'intent-cancelled' | 'restart-rejected' | 'migration-error' | 'target-verification-failed';
+export type FailoverReasonCode = 'source-cleanup-failed' | 'intent-cancelled' | 'restart-rejected' | 'migration-error';
 export interface INodeFailoverReport {
     source: string;
     target: string;

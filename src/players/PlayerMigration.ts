@@ -105,7 +105,7 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
         if (!active()) { report('cancelled', undefined, 'intent-cancelled'); return false; }
         if (verifyTarget && !supportsPlaybackReadback(target)) {
             targetVerification = { status: 'unsupported' };
-            report('failed', undefined, 'target-verification-failed');
+            report('failed', undefined, 'restart-rejected');
             return false;
         }
         const mixOptions = player.manager.options.node?.mixRecovery;
@@ -227,7 +227,7 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
             }
             if (targetVerification.status !== 'verified' && targetVerification.status !== 'partial') {
                 await runRollback();
-                report('failed', undefined, 'target-verification-failed');
+                report('failed', undefined, 'restart-rejected');
                 return false;
             }
         }

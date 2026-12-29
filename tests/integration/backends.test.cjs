@@ -238,6 +238,49 @@ test('tracks resolve in both directions using each destination server', async t 
         assert.equal((await target.rest.getPlayers()).some(value => value.guildId === guildId), false);
         assert.equal(await manager.database.get(`players.${guildId}.node`), source.identifier);
       } finally { target.rest.updatePlayer = update; }
+      let destinationVerification;
+      if (target.backend.kind === 'lavalink' && target.backend.version === '4.3.0' ||
+          target.backend.kind === 'nodelink' && target.backend.version === '3.10.0') {
+        // Real destination REST state diverges after the original restore PATCH.
+        // The injected fault changes server state, never the returned GET body.
+        manager.options.node.verifyMigrationTarget = true;
+        const read = target.rest.getPlayer.bind(target.rest);
+        const reports = [];
+        const detachReports = manager.on('playerNodeFailover', (p, report) => {
+          if (p === player) reports.push(report);
+        });
+        let reads = 0;
+        target.rest.getPlayer = async (...args) => {
+          reads++;
+          await update(guildId, { volume: 11 });
+          const remote = await read(...args);
+          assert.equal(remote.volume, 11);
+          return remote;
+        };
+        try {
+          assert.equal(await player.transferNode(target), false);
+          assert.equal(reads, 1);
+          const terminal = reports.at(-1);
+          assert.ok(terminal.targetVerification, JSON.stringify(terminal));
+          // A gateway event is allowed to invalidate the local intent before
+          // the read completes; otherwise the real volume mismatch must reject.
+          assert.ok(['mismatch', 'cancelled'].includes(terminal.targetVerification.status), JSON.stringify(terminal));
+          if (terminal.targetVerification.status === 'mismatch') {
+            assert.equal(terminal.reasonCode, 'restart-rejected');
+            assert.equal(terminal.targetVerification.observation.playback.volume, 'mismatch');
+          }
+          assert.equal(player.node, source);
+          assert.ok((await source.rest.getPlayers()).some(value => value.guildId === guildId));
+          assert.equal((await target.rest.getPlayers()).some(value => value.guildId === guildId), false);
+          assert.equal(await manager.database.get(`players.${guildId}.node`), source.identifier);
+          destinationVerification = { status: terminal.targetVerification.status, fault: 'real destination volume drift', sourceRetained: true };
+        } finally {
+          target.rest.getPlayer = read;
+          manager.options.node.verifyMigrationTarget = false;
+          player.volume = 62;
+          detachReports();
+        }
+      }
       let filterRequest;
       target.rest.updatePlayer = async (...args) => {
         if (args[1]?.filters) filterRequest = args[1].filters;
@@ -278,7 +321,7 @@ test('tracks resolve in both directions using each destination server', async t 
       assert.ok(player.filters.toJSON().activeFilters.includes('nightcore'));
       assert.equal(await manager.database.get(`players.${guildId}.node`), target.identifier);
       await player.destroy('Protocol migration check complete');
-      playerMigration.push({ source: source.backend.kind, target: target.backend.kind, passed: true, voice: 'stubbed', audio: 'not-tested', remoteEmptyFilters });
+      playerMigration.push({ source: source.backend.kind, target: target.backend.kind, passed: true, voice: 'stubbed', audio: 'not-tested', remoteEmptyFilters, ...(destinationVerification ? { destinationVerification } : {}) });
     });
   }
 });
