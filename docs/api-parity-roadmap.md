@@ -338,3 +338,7 @@ For native control messages the gateway also captures the player and intent befo
 ### Gateway follow-up: explicit TypeScript narrowing and observation ownership
 
 The #53 checks stopped in strict TypeScript at the optional control-reader return value (TS2345); the new guard explicitly verifies a defined observation before emitting it. No required CI check is removed. The same pre-raw observer fence now covers lyrics and stream metadata events as well as native controls, capturing player, current track reference and playback ticket. The typed NodeLink and LavaLyrics dispatch checks session/socket/backend, player registration, node ownership, track reference and intent again after synchronous legacy listeners. Existing legacy payload shapes remain unchanged when no ownership change occurs. Lyrics in the pinned gateway contain no track or playback-attempt identity, so no local guard can establish that a server-delayed event already arriving in a new playback attempt belonged to the old track. No synthetic correlation is introduced. New CI pending.
+
+### Released native API inventory gate
+
+The pinned source inventory and automated contract guard now enumerate both released native route surfaces, link SDK methods, distinguish aliases and partial/excluded variants, and classify experimental loadmedia separately (see [coverage](backend-api-coverage.md#pinned-release-inventory-enforcement--2026-12-29)). This closes the static inventory task, not the real provider/Discord voice/soak gates. New CI pending.

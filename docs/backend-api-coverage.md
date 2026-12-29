@@ -232,3 +232,14 @@ The source inventory matches names, not end-to-end runtime production of all eve
 ### NyxLink migration destination readback and stable SDK compatibility
 
 The opt-in `options.node.verifyMigrationTarget` verifies remote player settings before migration ownership is finalized. This does not introduce new upstream routes. Verification failure uses the existing `restart-rejected` reason code; the optional `targetVerification` property supplies the finer-grained outcome without widening the public 5.3 reason-code union. The released server protocol test now injects a volume change on the destination server after the normal restore PATCH and reads the real player response. Either a confirmed mismatch or a concurrent gateway-driven cancellation must retain the source and roll back the target. It exercises both pinned releases without Discord voice or audible playback; successful strict handoffs with live voice are not certified by this test.
+
+## Pinned release inventory enforcement — 2026-12-29
+
+The machine-readable [released inventory](../tests/fixtures/released-backend-api-inventory.json) supersedes the earlier November route names and informal family totals for the **native released** scope. It records upstream commit and source blob identity, individual method/path pairs, SDK entry points, and explicit exceptions. The test suite ties the inventory to the release image pins, public Rest methods, native extension catalog resolution/backend gating, and declared gateway names. It is a static contract guard, not a live upstream crawler or a guarantee of wire behavior.
+
+| Pinned backend | Source modules/handlers | SDK rows | Partial rows | Alias rows | Excluded rows |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Lavalink 4.3.0 | 7 | 14 | 1 | 0 | 0 |
+| NodeLink 3.10.0 | 32 | 47 | 6 | 5 | 11 |
+
+Rows are method/path or explicitly distinguished query variants; aliases and CORS entries are not additional SDK features. The NodeLink router and gateway declaration are pinned separately. Three NodeLink modules (profiler file, UI and socket) are deliberately not exposed. Profiler SSE, raw diagnostic access, OAuth GET query credentials, HTTP OPTIONS, custom Prometheus paths and unsupported HEAD variants are not silently counted as complete. The default metrics path and deliberate SDK restrictions are identified. `/v4/loadmedia` remains an optional experimental extension but is **absent** from the pinned NodeLink 3.10.0 source route tree; it is tracked separately rather than counted toward released coverage. All 40 SDK extension operations (39 released plus one experimental) are accounted for. Gateway name checks include the declared 24 NodeLink names and 8 Lavalink core names, with separate entries for NodeLink lyrics and protocol operations; this is not runtime delivery evidence. Plugin-specific, provider, actual voice and audible acceptance remain separate from the native inventory.
