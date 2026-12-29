@@ -75,3 +75,26 @@ test('late crossfade setting acknowledgement cannot overwrite configuration for 
  await entered.promise;node.sessionId='new-session';release.resolve();await rejected;
  assert.equal(player.getCrossfade().duration,1000);
 });
+
+
+test('crossfade application acknowledgement is distinct from remembered intent and session fenced',async t=>{
+ const {player,node}=createPlayer(t);setup(node);node.sessionId='first';
+ assert.equal(player.getCrossfadeApplicationStatus(),'unconfigured');
+ await player.setCrossfade({enabled:true,duration:1000});
+ assert.equal(player.getCrossfadeApplicationStatus(),'acknowledged');
+ node.sessionId='replacement';
+ assert.equal(player.getCrossfadeStatus(),'configured');
+ assert.equal(player.getCrossfadeApplicationStatus(),'unconfirmed');
+ await player.setCrossfade(player.getCrossfade());
+ assert.equal(player.getCrossfadeApplicationStatus(),'acknowledged');
+ const original=node.rest.updatePlayer;
+ node.rest.updatePlayer=async()=>{throw Error('ambiguous write');};
+ await assert.rejects(player.clearCrossfade(),/ambiguous write/);
+ assert.equal(player.getCrossfade().enabled,true);
+ assert.equal(player.getCrossfadeApplicationStatus(),'unconfirmed');
+ node.rest.updatePlayer=original;
+ await player.updatePlayer({crossfade:{enabled:false}});
+ assert.deepEqual(player.getCrossfade(),{enabled:false});
+ assert.equal(player.getCrossfadeApplicationStatus(),'acknowledged');
+ assert.deepEqual(await player.manager.database.get('players.'+player.guildId+'.crossfade'),{enabled:false});
+});

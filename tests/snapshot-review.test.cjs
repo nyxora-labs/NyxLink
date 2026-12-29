@@ -235,3 +235,42 @@ test('session adoption restores dormant queue preload preference without replayi
   restored.setQueuePreload({enabled:false});
   assert.deepEqual((await manager.database.exportPlayer(guild)).data.queuePreload,{enabled:false,leadMs:35000});
 });
+
+
+test('snapshot restores crossfade intent without treating it as a native acknowledgement or reservation',async t=>{
+ const {manager,node,player,requests}=createPlayer(t);
+ const {NodeLinkAdapter}=require('../dist');
+ node.isNodeLink=true;node.backend=new NodeLinkAdapter('3.10.0',new Set(['nextTrack']));
+ node.sessionId='original-session';
+ await manager.database.set(key,{guildId:guild,voiceChannelId:channel,node:node.identifier});
+ await player.setCrossfade({enabled:true,duration:1500,mode:'smart'});
+ player.setQueuePreload({enabled:true,leadMs:25000});
+ const exported=await player.exportSnapshot();
+ assert.deepEqual(exported.data.crossfade,{enabled:true,duration:1500,mode:'smart'});
+ assert.deepEqual((await manager.database.exportPlayer(guild)).data.crossfade,exported.data.crossfade);
+ manager.players.players.delete(guild);
+ node.sessionId='restored-session';
+ node.rest.getPlayers=async()=>[{guildId:guild,track:null,volume:50,paused:false,state:{position:0},crossfade:exported.data.crossfade}];
+ const detach=manager.on('playerCreate',p=>{p.stopHealthCheck();p.voice.connect=async()=>{};});
+ const count=requests.length;
+ try{await node._resumePlayers();}finally{detach();}
+ const restored=manager.players.get(guild);
+ assert.ok(restored);
+ assert.deepEqual(restored.getCrossfade(),exported.data.crossfade);
+ assert.equal(restored.getCrossfadeApplicationStatus(),'unconfirmed');
+ assert.equal(restored.getQueuePreloadState().status,'needs-clear');
+ assert.equal(requests.length,count);
+ assert.equal(await restored.play({track:createTrack('restored-crossfade')}),true);
+ assert.equal(restored.getCrossfadeApplicationStatus(),'acknowledged');
+ assert.deepEqual(requests.findLast(r=>r.payload.track?.encoded==='encoded-restored-crossfade').payload.crossfade,exported.data.crossfade);
+ restored.current.position=160000;
+ const next=createTrack('after-clear');restored.queue.add(next);
+ restored.requestQueuePreload();
+ assert.equal(restored.preloadJob,undefined);
+ assert.equal(requests.some(r=>r.payload.nextTrack?.encoded===next.encoded),false);
+ await restored.clearNextTrack();
+ restored.requestQueuePreload();
+ for(let i=0;i<16&&restored.preloadJob;i++)await restored.preloadJob;
+ assert.equal(restored.getQueuePreloadState().status,'reserved');
+ assert.equal(requests.filter(r=>r.payload.nextTrack?.encoded===next.encoded).length,1);
+});

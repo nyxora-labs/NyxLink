@@ -82,7 +82,12 @@ async function recover(context: Context, known: Map<string, Snapshot>): Promise<
                 if (saved) {
                     if (existing !== saved.player || !unchanged(saved, node) || !matchesTrack(existing, node, row)) continue;
                     existing.isResuming = true;
-                    try { apply(existing, row); manager.emit('playerResumed', existing); }
+                    try {
+                        // The released NodeLink read omits nextTrack. Without a current
+                        // crossfade acknowledgement the resumed session cannot prove preload ownership.
+                        if (existing.getCrossfadeApplicationStatus() !== 'acknowledged') existing.requireQueuePreloadClear();
+                        apply(existing, row); manager.emit('playerResumed', existing);
+                    }
                     finally { existing.isResuming = false; }
                     continue;
                 }

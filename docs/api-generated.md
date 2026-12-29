@@ -2419,6 +2419,7 @@ export interface IPlayerConfig {
     loop?: "off" | "track" | "queue";
     loopCount?: number;
     queuePreload?: QueuePreloadOptions;
+    crossfade?: CrossfadeOptions;
     current?: TrackSnapshot | {
         encoded: string;
         requester: any;
@@ -5103,6 +5104,8 @@ export declare class Player {
     canRebalancePortableAudio(allowPortableFilters: boolean): boolean;
     getCrossfade(): CrossfadeOptions | undefined;
     getCrossfadeStatus(): 'unavailable' | 'suspended' | 'unknown' | 'disabled' | 'configured';
+    getCrossfadeApplicationStatus(): 'unconfigured' | 'suspended' | 'unconfirmed' | 'acknowledged';
+    requireQueuePreloadClear(): void;
     getAudioTelemetry(): Promise<NodeLinkPlayerTelemetry | undefined>;
     setCrossfade(options: CrossfadeOptions): Promise<this>;
     clearCrossfade(): Promise<this>;
@@ -5120,7 +5123,7 @@ export declare class Player {
     getQueuePreloadState(): {
         enabled: boolean;
         leadMs: number;
-        status: 'disabled' | 'suspended' | 'unknown' | 'waiting' | 'pending' | 'reserved';
+        status: 'disabled' | 'suspended' | 'unknown' | 'needs-clear' | 'waiting' | 'pending' | 'reserved';
     };
     requestQueuePreload(): void;
     completeAudioMigration(): boolean;

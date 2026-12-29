@@ -2,7 +2,7 @@ import type { Player } from '../entities/Player';
 import type { IPlayerConfig } from '../typings/Interfaces';
 import { NodeSelector } from '../nodes/NodeSelector';
 import { TrackCodec, type TrackSnapshot } from '../tracks/TrackCodec';
-import { normalizeQueuePreload } from '../backends/NodeLinkContracts';
+import { normalizeCrossfade, normalizeQueuePreload } from '../backends/NodeLinkContracts';
 import { readStoredAudioSelection, serializeActiveTrack } from '../players/ActiveTrackSnapshot';
 
 export type PlayerSnapshotData = Omit<IPlayerConfig, 'current' | 'queue' | 'previous'> & {
@@ -115,6 +115,11 @@ function data(record: unknown): PlayerSnapshotData {
         try { queuePreload = normalizeQueuePreload(record.queuePreload); }
         catch { return invalid('Invalid snapshot queue preload preference'); }
     }
+    let crossfade: ReturnType<typeof normalizeCrossfade> | undefined;
+    if (record.crossfade !== undefined) {
+        try { crossfade = normalizeCrossfade(record.crossfade); }
+        catch { return invalid('Invalid snapshot crossfade preference'); }
+    }
     return snapshotJSON({
         guildId: record.guildId, voiceChannelId: record.voiceChannelId,
         ...(record.textChannelId !== undefined ? { textChannelId: record.textChannelId } : {}),
@@ -130,6 +135,7 @@ function data(record: unknown): PlayerSnapshotData {
         current: record.current == null ? null : track(record.current, true), queue: tracks('queue'), previous: tracks('previous'),
         ...(record.filters !== undefined ? { filters: record.filters } : {}),
         ...(queuePreload !== undefined ? { queuePreload } : {}),
+        ...(crossfade !== undefined ? { crossfade } : {}),
     });
 }
 
@@ -163,6 +169,7 @@ export class PlayerSnapshotCodec {
             queue: player.queue.tracks.map(item => TrackCodec.serialize(item)), previous: player.previous.map(item => TrackCodec.serialize(item)),
             filters: player.filters.toJSON(),
             queuePreload: player.getQueuePreloadOptions(),
+            crossfade: player.getCrossfade(),
         });
     }
 }

@@ -155,3 +155,14 @@ test('snapshot queue preload preference is optional, canonical and bounded', () 
   value.data.queuePreload={enabled:false,leadMs:120000};
   assert.deepEqual(PlayerSnapshotCodec.parse(value).data.queuePreload,{enabled:false,leadMs:120000});
 });
+
+
+test('snapshot crossfade preference uses the released contract and removes runtime fields',()=>{
+ const value=snapshot();
+ assert.equal(PlayerSnapshotCodec.parse(value).data.crossfade,undefined);
+ for(const crossfade of [null,{},true,{enabled:'yes'},{enabled:true,duration:30001},{enabled:true,minBufferMs:19},{enabled:true,mode:'invalid'}]){
+  value.data.crossfade=crossfade;assert.throws(()=>PlayerSnapshotCodec.parse(value),{code:'INVALID_SNAPSHOT'});
+ }
+ value.data.crossfade={enabled:true,duration:1500,mode:'smart',reservation:'source',acknowledged:true};
+ assert.deepEqual(PlayerSnapshotCodec.parse(value).data.crossfade,{enabled:true,duration:1500,mode:'smart'});
+});

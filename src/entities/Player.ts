@@ -71,6 +71,8 @@ export class Player {
     private optimisticVolumeRevision = 0;
     private fading?: NodeLinkFadingOptions;
     private crossfade?: CrossfadeOptions;
+    private crossfadeAcknowledgement?: { config: CrossfadeOptions; current: () => boolean };
+    private preloadRequiresClear = false;
     private nextTrack?: NonNullable<PlayerUpdatePayload['nextTrack']>;
     private nextTrackContext?: { current: () => boolean };
     private preloadOptions?: Required<QueuePreloadOptions>;
@@ -116,6 +118,7 @@ export class Player {
         this.loopCount = config.loopCount;
         // A stored preference is allowed on either backend; native operations remain gated.
         this.preloadOptions = config.queuePreload === undefined ? undefined : normalizeQueuePreload(config.queuePreload);
+        this.crossfade = config.crossfade === undefined ? undefined : normalizeCrossfade(config.crossfade);
         this.historySize = this.manager.options.defaultPlayer?.historySize ?? 10;
 
         this.queue = new (Structure.get("Queue"))(this);
@@ -373,6 +376,7 @@ export class Player {
         // A pending or ambiguous write is not proof of a disabled native state.
         if (wireNext !== undefined) this.nativePreloadClearedContext = undefined;
         if (finalPayload.ducking !== undefined) this.nativeDuckingDisabledContext = undefined;
+        if (finalPayload.crossfade !== undefined) this.crossfadeAcknowledgement = undefined;
         if (wireNext?.identifier !== undefined) {
             throw new TypeError('Identifier-only preload is a low-level REST operation; use setNextTrack with a resolved Track');
         }
@@ -393,6 +397,9 @@ export class Player {
             if (response == null) throw new Error("Backend did not acknowledge player update");
             acknowledged = true;
             if (attempt && !attempt.accepted(response)) throw new Error("Backend did not accept the requested track");
+            if (finalPayload.crossfade !== undefined) {
+                this.crossfadeAcknowledgement = { config: normalizeCrossfade(finalPayload.crossfade), current: context.current };
+            }
             if (finalPayload.ducking !== undefined) {
                 this.ducking = finalPayload.ducking;
                 if (finalPayload.ducking === false) this.nativeDuckingDisabledContext = context;
@@ -400,6 +407,7 @@ export class Player {
             if (preload && !this.destroyed) {
                 if (trackedNext === null) {
                     this.nativePreloadClearedContext = context;
+                    this.preloadRequiresClear = false;
                     this.nextTrack = undefined;
                     this.nextTrackContext = undefined;
                 } else if (preload.pending() && trackedNext) {
@@ -435,9 +443,13 @@ export class Player {
     public updatePlayer(payload: PlayerUpdatePayload, noReplace?: boolean): Promise<any>;
     public updatePlayer(payload: NodeLinkExtendedPlayerUpdate, noReplace?: boolean): Promise<any>;
     public async updatePlayer(payload: NodeLinkExtendedPlayerUpdate, noReplace?: boolean): Promise<any> {
-        return this.commands.enqueue(() => {
+        return this.commands.enqueue(async () => {
             if (this.destroyed) throw new Error("Cannot update a destroyed player");
-            return this.sendPlayerUpdate(payload, noReplace);
+            const explicitCrossfade = payload.crossfade !== undefined;
+            const response = await this.sendPlayerUpdate(payload, noReplace);
+            const acknowledgement = this.crossfadeAcknowledgement;
+            if (explicitCrossfade && acknowledgement?.current()) this.rememberCrossfade(acknowledgement.config);
+            return response;
         });
     }
 
@@ -675,6 +687,7 @@ export class Player {
 
 
         this.node.updateRecommendations(this).catch(() => {});
+        this.requestQueuePreload();
 
         return true;
     }
@@ -893,6 +906,35 @@ export class Player {
         return enabled ? 'configured' : 'disabled';
     }
 
+    /** Application evidence is scoped to the acknowledged session, not audible DSP health. */
+    public getCrossfadeApplicationStatus(): 'unconfigured' | 'suspended' | 'unconfirmed' | 'acknowledged' {
+        const config = this.crossfade, node = this.node;
+        if (!config) return 'unconfigured';
+        if (node.backend?.kind === 'lavalink' || node.backend?.featureStatus('crossfade') === 'unavailable') return 'suspended';
+        const ack = this.crossfadeAcknowledgement;
+        if (!node.connected || !canSendNativeAudio(node, 'crossfade') || !ack?.current()) return 'unconfirmed';
+        const applied = ack.config;
+        if (applied.enabled !== config.enabled || applied.duration !== config.duration ||
+            applied.curve !== config.curve || applied.mode !== config.mode ||
+            applied.minBufferMs !== config.minBufferMs || applied.bufferMs !== config.bufferMs) return 'unconfirmed';
+        return 'acknowledged';
+    }
+
+    private hasAppliedCrossfade(): boolean {
+        return this.crossfade?.enabled === true && this.getCrossfadeApplicationStatus() === 'acknowledged';
+    }
+
+    private rememberCrossfade(config: CrossfadeOptions): void {
+        this.crossfade = { ...config };
+        void this.updateData('crossfade', this.crossfade);
+        this.requestQueuePreload();
+    }
+
+    /** @internal Adopted server sessions do not expose their pending nextTrack. */
+    public requireQueuePreloadClear(): void {
+        if (this.node.isNodeLink && this.node.backend?.kind !== 'lavalink') this.preloadRequiresClear = true;
+    }
+
     /** Read-only native audio telemetry, fenced to this player and its current playback. */
     public async getAudioTelemetry(): Promise<NodeLinkPlayerTelemetry | undefined> {
         this.assertNodeLinkFeature('player:telemetry');
@@ -916,10 +958,7 @@ export class Player {
             const context = this.captureAudioContext();
             await observeOperation(this.manager, 'nyxlink.crossfade', () => this.sendPlayerUpdate({ crossfade: config }));
             if (!context.current()) throw new PlayerOperationCancelledError('crossfade');
-            if (!this.destroyed) {
-                this.crossfade = config;
-                this.requestQueuePreload();
-            }
+            if (!this.destroyed) this.rememberCrossfade(config);
             return this;
         });
     }
@@ -1008,7 +1047,7 @@ export class Player {
     }
 
     /** Detached preference and local scheduler status; reserved is not a remote buffer health check. */
-    public getQueuePreloadState(): { enabled: boolean; leadMs: number; status: 'disabled' | 'suspended' | 'unknown' | 'waiting' | 'pending' | 'reserved' } {
+    public getQueuePreloadState(): { enabled: boolean; leadMs: number; status: 'disabled' | 'suspended' | 'unknown' | 'needs-clear' | 'waiting' | 'pending' | 'reserved' } {
         const enabled = this.preloadOptions?.enabled === true;
         const leadMs = this.preloadOptions?.leadMs ?? 35000;
         const node = this.node;
@@ -1017,6 +1056,7 @@ export class Player {
         if (queuePreloadUnavailable(node)) return { enabled, leadMs, status: 'suspended' };
         if (!node.isNodeLink || node.backend?.kind !== 'nodelink' || !node.sessionId || !node.connected ||
             node.destroyed || this.destroyed || this.manager.destroyed) return { enabled, leadMs, status: 'unknown' };
+        if (this.preloadRequiresClear) return { enabled, leadMs, status: 'needs-clear' };
         if (this.preloadJob) return { enabled, leadMs, status: 'pending' };
         if (reservation && reservation.node === node && reservation.session === node.sessionId &&
             reservation.socket === node.socket && reservation.backend === node.backend &&
@@ -1026,20 +1066,20 @@ export class Player {
 
     /** @internal Coalesces queue/position changes into the existing player command queue. */
     public requestQueuePreload(): void {
-        if (this.destroyed || this.manager.destroyed) return;
+        if (this.destroyed || this.manager.destroyed || this.preloadRequiresClear) return;
         // Even if intent is disabled during an in-flight PATCH, reconcile its acknowledgment.
         if (!this.preloadJob && !this.queuePreload) {
             if (!this.preloadOptions?.enabled || queuePreloadUnavailable(this.node) || !this.node.isNodeLink ||
                 !this.node.connected || this.paused || this.getNextTrack() ||
-                !desiredPreload(this, this.preloadOptions, !!this.crossfade?.enabled)) return;
+                !desiredPreload(this, this.preloadOptions, this.hasAppliedCrossfade())) return;
         }
         const guard = playbackGuard(this), ticket = guard.ticket, signal = guard.signal;
         const context = this.captureAudioContext();
         const { node, session, socket, backend } = context;
         const active = () => context.current() && node.connected && guard.isCurrent(ticket);
-        const desired = (): Track | undefined => active() ? desiredPreload(this, this.preloadOptions, !!this.crossfade?.enabled) : undefined;
+        const desired = (): Track | undefined => active() && !this.preloadRequiresClear ? desiredPreload(this, this.preloadOptions, this.hasAppliedCrossfade()) : undefined;
         this.preloadScheduler.request(operation => this.commands.enqueue(operation), async () => {
-            if (!active()) return;
+            if (!active() || this.preloadRequiresClear) return;
             const reservation = this.queuePreload;
             if (reservation && (reservation.node !== node || reservation.session !== session ||
                 reservation.socket !== socket || reservation.backend !== backend)) {
@@ -1684,7 +1724,10 @@ export class Player {
         }
 
         if (!active()) return false;
-        if (!options[migrationRestart]) this.manager.emit("playerResumed", this);
+        if (!options[migrationRestart]) {
+            this.requestQueuePreload();
+            this.manager.emit("playerResumed", this);
+        }
         return active();
     }
 

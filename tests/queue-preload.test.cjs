@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const {NodeLinkAdapter}=require('../dist');
 const {createPlayer,createTrack,deferred}=require('./helpers/player.cjs');
 async function setup(t){
- const ctx=createPlayer(t);ctx.node.isNodeLink=true;ctx.node.backend=new NodeLinkAdapter('3.10.0',new Set(['nextTrack']));
+ const ctx=createPlayer(t);ctx.node.isNodeLink=true;ctx.node.backend=new NodeLinkAdapter('3.10.0',new Set(['nextTrack']));ctx.node.sessionId='preload-session';
  ctx.player.setAutoPlay(false);
  await ctx.player.play({track:createTrack('main')});
  await ctx.player.setCrossfade({enabled:true,mode:'smart'});
@@ -151,7 +151,6 @@ test('disabling while a preload PATCH is in flight reconciles acknowledged reser
 
 test('preload status is detached and unsupported migrated backend does not schedule idle commands',async t=>{
  const {player,node,requests}=await setup(t);
- node.sessionId='preload-session';
  const next=createTrack('state');player.queue.add(next);
  player.setQueuePreload({enabled:true,leadMs:25000});await settle(player);
  assert.deepEqual(player.getQueuePreloadState(),{enabled:true,leadMs:25000,status:'reserved'});
@@ -172,6 +171,9 @@ test('preload status is detached and unsupported migrated backend does not sched
  assert.equal(player.getNextTrack(),undefined);
  node.isNodeLink=true;node.backend=originalBackend;node.sessionId='destination-session';
  player.completeAudioMigration();await settle(player);
+ assert.equal(player.getCrossfadeApplicationStatus(),'unconfirmed');
+ assert.equal(player.getQueuePreloadState().status,'waiting');
+ await player.setCrossfade(player.getCrossfade());await settle(player);
  assert.deepEqual(player.getQueuePreloadState(),{...state,status:'reserved'});
  assert.equal(requests.filter(x=>x.payload.nextTrack?.encoded===next.encoded).length,2);
 });

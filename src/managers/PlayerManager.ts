@@ -90,6 +90,7 @@ export class PlayerManager {
         if (blocking.some(rejection => rejection.reasons.length > 0)) throw new NoEligibleNodeError(blocking);
 
         const player = new (Structure.get("Player"))(this.manager, node, options);
+        if (restoring) player.requireQueuePreloadClear();
         this.players.set(options.guildId, player);
         
         // Update basic config fields individually to avoid overwriting existing data (like queue)
@@ -103,6 +104,7 @@ export class PlayerManager {
         if (options.loop !== undefined) player.updateData("loop", options.loop);
         if (options.nodeSelection !== undefined) player.updateData('nodeSelection', player.nodeSelection);
         if (options.queuePreload !== undefined) player.updateData('queuePreload', player.getQueuePreloadOptions());
+        if (options.crossfade !== undefined) player.updateData('crossfade', player.getCrossfade());
 
         this.manager.emit("playerCreate", player);
         this.manager.emit("debug", `NyxLink > PlayerManager >> Player created. Guild: ${options.guildId}`);
