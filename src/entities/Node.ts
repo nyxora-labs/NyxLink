@@ -48,6 +48,7 @@ import { NodeState, TrackEndReason, VoiceState } from "../typings/types";
 import { Track } from "./Track";
 import { YouTubeLiveChat, YouTubeLiveChatOptions } from "./YouTubeLiveChat";
 import { NodeHealthMonitor } from '../nodes/NodeHealthMonitor';
+import { observeNodeLoad, readNodeLoadTrend, type NodeLoadTrendSnapshot } from '../nodes/NodeLoadTrend';
 
 type LavalinkEventBase = {
   op: "event";
@@ -313,6 +314,11 @@ export class Node {
     return NodeHealthMonitor.inspect(this, this.manager.options.node);
   }
 
+  /** Sustained-load evidence; no autonomous transfer or polling. */
+  public get loadTrend(): NodeLoadTrendSnapshot {
+    return readNodeLoadTrend(this);
+  }
+
   public assertFeature(feature: string): void {
     if (!this.isNodeLink || this.backend?.kind === 'lavalink' || this.backend?.featureStatus(feature) === 'unavailable') {
       throw new FeatureUnavailableError(feature, this.backend?.kind ?? 'unknown');
@@ -566,6 +572,7 @@ export class Node {
       if (this.stats === previousStats && this.statsReceivedAt === previousTimestamp) {
         this.stats = stats;
         this.statsReceivedAt = Date.now();
+        observeNodeLoad(this, 'rest');
       }
       return this.circuit.state === 'closed';
     } catch { return false; }
@@ -1061,6 +1068,7 @@ export class Node {
         delete payload.op;
         this.stats = normalizeBackendStats(this.backend?.kind ?? (this.isNodeLink ? 'nodelink' : undefined), payload as INodeStats);
         this.statsReceivedAt = Date.now();
+        observeNodeLoad(this, 'websocket');
         if (
           !this.lastStats ||
           this.stats.players !== this.lastStats.players ||

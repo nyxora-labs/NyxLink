@@ -65,6 +65,7 @@ export type { CircuitBreakerOptions, CircuitState } from './src/nodes/NodeCircui
 export { CircuitOpenError } from './src/errors/CircuitOpenError';
 export { NodeFailover } from './src/nodes/NodeFailover';
 export type { NodeHealth } from './src/nodes/NodeHealthMonitor';
+export type { NodeLoadTrendSnapshot } from './src/nodes/NodeLoadTrend';
 export type { FailoverOptions, FailoverResult } from './src/nodes/NodeFailover';
 export { FeatureUnavailableError } from './src/errors/FeatureUnavailableError';
 export { NoEligibleNodeError } from './src/errors/NoEligibleNodeError';

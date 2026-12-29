@@ -459,3 +459,7 @@ void invalidNextTrack;
 
 const recoveryNodeOptions: import('../../dist').INodeOptions = {recoveryConcurrency:8,recoveryConcurrencyPerNode:2,recoveryQueueLimit:100};
 void recoveryNodeOptions;
+
+const loadTrend: import('../../dist').NodeLoadTrendSnapshot = node.loadTrend;
+const allLoadTrends: import('../../dist').NodeLoadTrendSnapshot[] = manager.nodes.getLoadTrends();
+void [loadTrend,allLoadTrends];

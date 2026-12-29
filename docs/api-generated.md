@@ -3446,6 +3446,7 @@ export declare class Node {
     constructor(manager: Manager, config: IManagerNodeConfig);
     get latency(): number;
     get health(): import("../nodes/NodeHealthMonitor").NodeHealth;
+    get loadTrend(): NodeLoadTrendSnapshot;
     assertFeature(feature: string): void;
     getPenalties(): number;
     ping(): Promise<number>;
@@ -4706,6 +4707,27 @@ export interface NodeLinkYoutubeConfigUpdate {
 }
 ```
 
+## NodeLoadTrendSnapshot
+
+[Source declaration](../src/nodes/NodeLoadTrend.ts)
+
+```ts
+export interface NodeLoadTrendSnapshot {
+    identifier: string;
+    state: 'unknown' | 'observing' | 'healthy' | 'elevated' | 'degraded' | 'recovering';
+    sampleCount: number;
+    consecutiveElevated: number;
+    consecutiveOverloaded: number;
+    consecutiveHealthy: number;
+    lastSampleAt?: number;
+    source?: 'websocket' | 'rest';
+    cpuPercent?: number;
+    cpuMetric?: 'utilization' | 'load-average-per-core';
+    memoryPercent?: number;
+    rebalanceCandidate: boolean;
+}
+```
+
 ## NodeManager
 
 [Source declaration](../src/managers/NodeManager.ts)
@@ -4725,6 +4747,7 @@ export declare class NodeManager {
     get leastUsedNode(): Node | undefined;
     get stats(): Record<string, INodeStats>;
     getBackendInventory(): BackendInventoryEntry[];
+    getLoadTrends(): NodeLoadTrendSnapshot[];
     findNode(options?: NodeSelectionOptions): Node | undefined;
     setDraining(identifier: string, draining?: boolean): boolean;
     drain(identifier: string): Promise<boolean>;

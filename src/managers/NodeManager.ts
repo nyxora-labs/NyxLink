@@ -2,6 +2,7 @@ import { observeSyncOperation } from '../observability/OpenTelemetry';
 import { NodeFailover } from "../nodes/NodeFailover";
 import { NodeSelector, type NodeSelectionOptions } from "../nodes/NodeSelector";
 import { NodeHealthMonitor } from "../nodes/NodeHealthMonitor";
+import { readNodeLoadTrend, type NodeLoadTrendSnapshot } from "../nodes/NodeLoadTrend";
 import type { Manager } from "../core/Manager";
 import type { Node } from "../entities/Node";
 import type { Player } from "../entities/Player";
@@ -103,6 +104,11 @@ export class NodeManager {
                 plugins: adapter?.plugins.map(plugin => ({ ...plugin })) ?? [],
             };
         });
+    }
+
+    /** Detached recent load evidence for every registered node. */
+    public getLoadTrends(): NodeLoadTrendSnapshot[] {
+        return [...this.nodes.values()].map(node => readNodeLoadTrend(node));
     }
 
     public findNode(options: NodeSelectionOptions = {}): Node | undefined {

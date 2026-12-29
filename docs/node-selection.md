@@ -52,3 +52,8 @@ Example configuration (illustrative, tune to observed deployment capacity):
 ```ts
 const nodeOptions = { recoveryConcurrency: 8, recoveryConcurrencyPerNode: 2, recoveryQueueLimit: 100 };
 ```
+
+
+### Sustained-load indicators (advisory)
+
+NyxLink now observes accepted, fresh WebSocket statistics and installed REST probe snapshots without adding timers, polling or audio traffic. `node.loadTrend` and `manager.nodes.getLoadTrends()` expose detached, credential-free evidence: observing, healthy, elevated, degraded, recovering or unknown. The policy samples at least 30 seconds apart, uses the configured CPU/memory overload thresholds (early warning at 85% of either threshold), and requires three separated elevated/overloaded observations to confirm a warning/overload, plus two below-warning observations to clear a latched degradation. Stale data, changed thresholds, unknown backend identities and replaced sessions reset the evidence. Rapid repeated probes cannot satisfy confirmation; newer below-threshold metrics immediately suppress the advisory rebalanceCandidate flag even before hysteresis clears. NodeLink uses load-average pressure per core rather than CPU utilization. These are deterministic observations, not a statistical prediction or an autonomous migration; no player is moved by reading or recording a trend. Existing autoRebalance behavior is not activated by this change. The actual migration policy must separately account for destination eligibility, capacity, ownership, cooldown and audible interruption.
