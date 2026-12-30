@@ -2,7 +2,18 @@
 
 This changelog documents published releases and unreleased development changes.
 
-## [Unreleased — planned 5.4.0-rc.1]
+## [Unreleased — 5.4.0-dev.2 preparation]
+
+> Development channel only. This entry remains unreleased until the exact package is approved and visible in npm.
+
+### Audio engines and robustness
+
+- Add bounded search admission, request coalescing, cache isolation and a synthetic search resource benchmark under Node.js 22/24.
+- Validate the pinned release APIs, source metadata, streaming, recovery, routing, plugin contracts and resource stability independently from experimental upstream proposals.
+- Add the differential WAV seek harness: official NodeLink retains the fault; experimental fork candidate passed 17 checks, including native PCM/WAV offsets, finite ranges, EOF, active-origin cancellation and recovery. The SDK does not install that candidate and the fix is limited to 30 seconds.
+- Refresh English and Spanish documentation, npm channel indicators, canonical NYXORA LABS URLs, release inventory and the authorized development staging workflow. No stable/RC dist-tag changes are implied.
+
+### Previously accumulated changes
 
 - Add independent, digest-pinned Lavalink 4.3.0 and NodeLink 3.10.0 release protocol/extension checks alongside historical baselines; add official released NodeLink module interoperability checks for lyrics, visualization and collection metadata. The pinned release protocol and extension CI passed at `9b4ea6d`; no live voice acceptance is implied. See [the December refresh](docs/released-backends-2026-12.md).
 - Route Chzzk, Zing MP3 and QQ Music aliases to NodeLink and consistently enforce disabled-source and backend-selection policies.

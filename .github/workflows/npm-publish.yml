@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   validate:
-    if: github.repository == 'SebasLoadJs/NyxLink' && github.ref == 'refs/heads/dev'
+    if: github.repository == 'nyxora-labs/NyxLink' && github.repository_id == '1442377085' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
@@ -72,7 +72,7 @@ jobs:
           retention-days: 30
 
   stage:
-    if: inputs.stage == true && github.repository == 'SebasLoadJs/NyxLink' && github.ref == 'refs/heads/dev'
+    if: inputs.stage == true && github.repository == 'nyxora-labs/NyxLink' && github.repository_id == '1442377085' && github.ref == 'refs/heads/dev'
     needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 10

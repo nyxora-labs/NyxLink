@@ -7,7 +7,7 @@ Original project and upstream source:
 https://github.com/Ecliptia/moonlink.js
 
 NyxLink development source:
-https://github.com/SebasLoadJs/NyxLink
+https://github.com/nyxora-labs/NyxLink
 
 NyxLink retains the **Open Software License (OSL) version 3.0**. The license
 text is provided in the adjacent `LICENSE` file. Notices, acknowledgements,
