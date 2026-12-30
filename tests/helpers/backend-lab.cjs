@@ -86,8 +86,14 @@ async function withBackendLab(run, options = {}) {
   const seekMedia = tone(48000 * 3, 48000 / 2);
   await fs.writeFile(path.join(directory, 'tone.wav'), media);
   await fs.writeFile(path.join(directory, 'seek-tone.wav'), seekMedia);
+  // Optional slow, original fixture for an actual client-cancellation probe.
+  const slowMedia = options.seekRegression ? tone(48000 * 10, 48000 / 2) : null;
+  const slowStats = { started: 0, active: 0, cancelled: 0, finished: 0 };
   const mediaServer = http.createServer((req, res) => {
-    const fixture = req.url === '/tone.wav' ? media : req.url === '/seek-tone.wav' ? seekMedia : undefined;
+    const slow = Boolean(slowMedia && req.url === '/seek-slow.wav');
+    const fixture = req.url === '/tone.wav' ? media :
+      req.url === '/seek-tone.wav' || (options.seekRegression && req.url === '/seek-tone') ? seekMedia :
+      slow ? slowMedia : undefined;
     if (!fixture) { res.writeHead(404); res.end(); return; }
     const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
     const start = range ? Number(range[1]) : 0;
@@ -97,7 +103,30 @@ async function withBackendLab(run, options = {}) {
       'content-type': 'audio/wav', 'content-length': end - start + 1, 'accept-ranges': 'bytes',
       ...(range ? { 'content-range': `bytes ${start}-${end}/${fixture.length}` } : {}),
     });
-    res.end(req.method === 'HEAD' ? undefined : fixture.subarray(start, end + 1));
+    if (req.method === 'HEAD') { res.end(); return; }
+    // Keep small header/range probes fast; throttle only substantive reads.
+    if (!slow || end - start + 1 < 128 * 1024) {
+      res.end(fixture.subarray(start, end + 1)); return;
+    }
+    slowStats.started++;
+    slowStats.active++;
+    let offset = start;
+    let timer;
+    const pump = () => {
+      if (res.destroyed) return;
+      const next = Math.min(offset + 4096, end + 1);
+      const accepted = res.write(fixture.subarray(offset, next));
+      offset = next;
+      if (offset > end) { res.end(); return; }
+      const schedule = () => { if (!res.destroyed) timer = setTimeout(pump, 15); };
+      if (accepted) schedule(); else res.once('drain', schedule);
+    };
+    res.once('close', () => {
+      clearTimeout(timer);
+      slowStats.active--;
+      if (res.writableFinished) slowStats.finished++; else slowStats.cancelled++;
+    });
+    pump();
   });
   const mediaPort = await listen(mediaServer);
   const lavalinkMetricsEndpoint = options.lavalinkMetrics ? '/nyxlink-lab/prometheus' : undefined;
@@ -154,7 +183,11 @@ async function withBackendLab(run, options = {}) {
       }
       backends.push({ kind, host: '127.0.0.1', port, password, secure: false, identifier: `lab-${kind}`, version: info.version.semver, image: images[kind].image, ...(images[kind].commit ? { sourceRevision: images[kind].commit } : {}) });
     }
-    return await run({ backends, lavalinkMetricsEndpoint, mediaUrl: `http://127.0.0.1:${mediaPort}/tone.wav`, seekMediaUrl: `http://127.0.0.1:${mediaPort}/seek-tone.wav`, directory });
+    return await run({ backends, lavalinkMetricsEndpoint, mediaUrl: `http://127.0.0.1:${mediaPort}/tone.wav`, seekMediaUrl: `http://127.0.0.1:${mediaPort}/seek-tone.wav`, ...(options.seekRegression ? {
+      extensionlessSeekUrl: `http://127.0.0.1:${mediaPort}/seek-tone`,
+      slowSeekUrl: `http://127.0.0.1:${mediaPort}/seek-slow.wav`,
+      seekSourceStats: () => ({ ...slowStats })
+    } : {}), directory });
   } finally {
     for (const name of containers.reverse()) {
       await command(['stop', '--time', '3', name]).catch(() => {});

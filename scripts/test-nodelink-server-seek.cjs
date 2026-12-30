@@ -6,6 +6,46 @@ const { event } = require('../tests/helpers/v4-server.cjs');
 const { withBackendLab } = require('../tests/helpers/backend-lab.cjs');
 const { streamAudio } = require('../tests/helpers/pcm-evidence.cjs');
 const { probeLoadStream } = require('../tests/helpers/stream-seek-probe.cjs');
+const { setTimeout: delay } = require('node:timers/promises');
+
+async function cancelSlowSeek(rest, encoded, stats) {
+  const controller = new AbortController();
+  let stream, observed = 0;
+  // The loadtracks probe may have opened a separate source response; wait
+  // for it to close before attributing counters to this cancellation.
+  const idleDeadline = Date.now() + 8000;
+  while (stats().active > 0 && Date.now() < idleDeadline) await delay(50);
+  const before = stats();
+  assert.equal(before.active,0,'Origin must be idle before cancellation test');
+  let activeAtAbort = false;
+  const watchdog = setTimeout(() => controller.abort(), 20000);
+  watchdog.unref?.();
+  try {
+    ({ stream } = await rest.loadStream({encodedTrack:encoded,format:'raw',volume:100,position:500},
+      { signal:controller.signal, timeoutMs:20000 }));
+    try {
+      for await (const chunk of stream) {
+        observed += chunk.length;
+        activeAtAbort = stats().active > 0;
+        controller.abort();
+        break;
+      }
+    } catch (error) {
+      if (!controller.signal.aborted || observed === 0) throw error;
+    }
+    assert.ok(observed > 0 && activeAtAbort, 'Cancellation must occur during an active origin response');
+  } finally {
+    clearTimeout(watchdog);
+    controller.abort();
+    stream?.destroy();
+  }
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline && stats().active > 0) await delay(50);
+  const after = stats();
+  assert.equal(after.active,0,'No slow origin response may remain active');
+  assert.ok(after.cancelled > before.cancelled,'At least one origin response must close before completion');
+  return { kind:'cancelled slow origin', observedBytes:observed, cancelledOrigins:after.cancelled-before.cancelled, activeOrigins:after.active };
+}
 
 function frequency(pcm, durationMs = 250) {
   const frames = Math.min(Math.floor(durationMs * 48), Math.floor(pcm.length / 4));
@@ -114,9 +154,73 @@ function frequency(pcm, durationMs = 250) {
         assert.match(String(ranged.contentRange),/^bytes 96000-575999\/576000$/);
         checks.push({kind:'finite-duration raw HTTP Range',status:206,bytes:ranged.bytes});
 
+        if (profile === 'seek-candidate') {
+          // Only the repaired profile is expected to pass these new gates.
+          stage = 'candidate-position-boundaries';
+          for (const position of [0, 125.5, 499, 501, 1000, 2999]) {
+            const actual = await streamAudio(node.rest,encoded,{format:'raw',position});
+            const removed = Math.floor(position * 48) * 4;
+            assert.equal(actual.evidence.bytes, entire.evidence.bytes-removed);
+            assert.ok(actual.evidence.nonZero > 0,'A nonempty tail must contain audio');
+            checks.push({kind:'raw position',position,bytesRemoved:removed,bytes:actual.evidence.bytes});
+          }
+          stage = 'candidate-extensionless-wav';
+          const extensionless = await node.rest.loadTracks(lab.extensionlessSeekUrl);
+          assert.equal(extensionless.loadType,'track');
+          const extSeek = await streamAudio(node.rest,extensionless.data.encoded,{format:'raw',position:500});
+          assert.equal(extSeek.evidence.bytes,seeked.evidence.bytes);
+          const extHz = frequency(extSeek.pcm);
+          assert.ok(extHz > 820 && extHz < 940);
+          checks.push({kind:'extensionless WAV',bytes:extSeek.evidence.bytes,afterHz:extHz});
+
+          stage = 'candidate-finite-range-boundaries';
+          const oddRange = await probeLoadStream(backend,node.sessionId,encodedKnown[0],{
+            name:'known-raw-unaligned-range',format:'raw',position:123,range:'bytes=96001-96010'
+          });
+          wire.push(oddRange);
+          assert.equal(oddRange.statusCode,206);
+          assert.equal(oddRange.bytes,10);
+          assert.equal(oddRange.contentLength,10);
+          assert.equal(oddRange.contentRange,'bytes 96001-96010/576000');
+          assert.equal(oddRange.complete,true);
+          checks.push({kind:'unaligned raw range',bytes:oddRange.bytes});
+          const finiteEnd = await probeLoadStream(backend,node.sessionId,encodedKnown[0],{
+            name:'known-wav-exact-end',format:'wav',position:3000
+          });
+          wire.push(finiteEnd);
+          assert.equal(finiteEnd.statusCode,200);
+          assert.equal(finiteEnd.bytes,44);
+          assert.equal(finiteEnd.contentLength,44);
+          assert.equal(finiteEnd.complete,true);
+          checks.push({kind:'finite exact end WAV',bytes:finiteEnd.bytes});
+
+          stage = 'candidate-rejected-offsets';
+          for (const position of [3001, 30001]) {
+            const rejected = await probeLoadStream(backend,node.sessionId,encoded,{
+              name:position===3001?'unknown-eof':'unknown-over-limit',format:'raw',position
+            });
+            wire.push(rejected);
+            // Unknown-duration out-of-bounds must not be treated as a successful
+            // empty or partial 2xx stream. EOF may be detected asynchronously.
+            assert.ok((rejected.statusCode !== null && rejected.statusCode >= 400) ||
+              (!rejected.complete && rejected.errorCode !== null),'Invalid offset accepted as complete');
+            assert.notEqual(rejected.errorCode,'PROBE_TIMEOUT','Invalid offset did not finish');
+            checks.push({kind:'invalid offset rejected',position,status:rejected.statusCode,error:rejected.errorCode});
+          }
+
+          stage = 'candidate-cancel-active-origin';
+          const slow = await node.rest.loadTracks(lab.slowSeekUrl);
+          assert.equal(slow.loadType,'track');
+          checks.push(await cancelSlowSeek(node.rest,slow.data.encoded,lab.seekSourceStats));
+          stage = 'candidate-recovery-after-cancel';
+          const recovery = await streamAudio(node.rest,encoded,{format:'raw',position:500});
+          assert.equal(recovery.evidence.bytes,seeked.evidence.bytes);
+          assert.ok(frequency(recovery.pcm)>820 && frequency(recovery.pcm)<940);
+          checks.push({kind:'post-cancellation recovery',bytes:recovery.evidence.bytes});
+        }
         stage = 'cleanup';
       } finally {await manager.shutdown();}
-    },{streaming:true,mix:false});
+    },{streaming:true,mix:false,seekRegression:profile==='seek-candidate'});
     result.passed = true;
     stage = 'complete';
   } catch (error) {
