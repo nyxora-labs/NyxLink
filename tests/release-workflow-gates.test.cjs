@@ -121,8 +121,10 @@ test('long release soak keeps dedicated runner and immutable trusted repository 
  assert.match(data,/startsWith\(github\.ref, 'refs\/tags\/v'\)/);
  assert.match(data,/NYXLINK_NODELINK_PROFILE: release/);
  assert.match(data,/check-endurance-evidence\.cjs --release-profile --soak/);
- // The historical npm trust configuration is intentionally not moved with the soak runner.
- assert.match(manual,/github\.repository == 'SebasLoadJs\/NyxLink'/);
+ // Both validation and OIDC staging must bind the new canonical repository and immutable ID.
+ const trustedDev = /github\.repository == 'nyxora-labs\/NyxLink' && github\.repository_id == '1442377085' && github\.ref == 'refs\/heads\/dev'/g;
+ assert.equal((manual.match(trustedDev)||[]).length,2);
+ assert.doesNotMatch(manual,/github\.repository == 'SebasLoadJs\/NyxLink'/);
 });
 
 test('expanded and primary plugin checks isolate historical and released server profiles without suppressing failure',()=>{
