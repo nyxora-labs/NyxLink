@@ -29,7 +29,7 @@ function frequency(pcm, durationMs = 250) {
   const sdkRevision = process.env.NYXLINK_SEEK_SOURCE_REVISION;
   if (/^[0-9a-f]{40}$/.test(sdkRevision ?? '')) result.sdkRevision = sdkRevision;
   try {
-    if (profile !== 'patched' && profile !== 'seek-dev') {
+    if (profile !== 'patched' && profile !== 'seek-dev' && profile !== 'seek-candidate') {
       throw new Error('This acceptance requires an explicitly source-pinned local NodeLink profile');
     }
     stage = 'backend-lab';

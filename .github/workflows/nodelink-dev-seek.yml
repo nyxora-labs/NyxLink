@@ -16,13 +16,26 @@ permissions:
 
 jobs:
   native-seek:
-    name: Experimental official dev / strict native seek
+    name: Strict native seek (${{ matrix.profile }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: seek-dev
+            repository: PerformanC/NodeLink
+            revision: 7b02e9b0780ea32a6de8b1c081866a9a39387ad4
+            image: nyxlink-nodelink-seek-dev:local
+          - profile: seek-candidate
+            repository: SebasLoadJs/NodeLink
+            revision: 71a7853ae02f9bee06cf6dc03e8576b2b54262cf
+            image: nyxlink-nodelink-seek-candidate:local
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
       NYXLINK_CONTAINER_ENGINE: docker
-      NYXLINK_NODELINK_PROFILE: seek-dev
-      UPSTREAM_SHA: 7b02e9b0780ea32a6de8b1c081866a9a39387ad4
+      NYXLINK_NODELINK_PROFILE: ${{ matrix.profile }}
+      UPSTREAM_SHA: ${{ matrix.revision }}
+      UPSTREAM_IMAGE: ${{ matrix.image }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,16 +49,20 @@ jobs:
       - run: pnpm run build
       - uses: actions/checkout@v4
         with:
-          repository: PerformanC/NodeLink
-          ref: 7b02e9b0780ea32a6de8b1c081866a9a39387ad4
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.revision }}
           path: .runtime/nodelink-seek-dev
           persist-credentials: false
-      - name: Build official source revision in isolated local image
+      - name: Run isolated candidate unit tests
+        if: matrix.profile == 'seek-candidate'
+        working-directory: .runtime/nodelink-seek-dev
+        run: node --test tests/wav-pcm-seek.test.mjs
+      - name: Build pinned source revision in isolated local image
         working-directory: .runtime/nodelink-seek-dev
         run: |
           test "$(git rev-parse HEAD)" = "$UPSTREAM_SHA"
-          docker build --build-arg GIT_COMMIT="$UPSTREAM_SHA" --build-arg GIT_BRANCH=dev -t nyxlink-nodelink-seek-dev:local .
-          docker image inspect --format '{{.Id}}' nyxlink-nodelink-seek-dev:local
+          docker build --build-arg GIT_COMMIT="$UPSTREAM_SHA" --build-arg GIT_BRANCH=dev -t "$UPSTREAM_IMAGE" .
+          docker image inspect --format '{{.Id}}' "$UPSTREAM_IMAGE"
       - name: Strict native seek (failure means not certified)
         run: |
           export NYXLINK_SEEK_SOURCE_REVISION="$(git rev-parse HEAD)"
@@ -53,7 +70,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: nodelink-dev-native-seek-evidence
+          name: nodelink-native-seek-evidence-${{ matrix.profile }}
           path: .runtime/extensions/nodelink-wav-seek-repair-report.json
           include-hidden-files: true
           if-no-files-found: warn

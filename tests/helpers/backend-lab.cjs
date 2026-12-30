@@ -7,7 +7,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { createContainerCommand, ensureContainerImage } = require('./container-command.cjs');
 const pinnedImages = require('../integration/backend-servers.json');
 const profile = process.env.NYXLINK_NODELINK_PROFILE || 'baseline';
-if (!['baseline', 'modern', 'patched', 'release', 'seek-dev'].includes(profile)) throw new Error('Unknown NodeLink test profile');
+if (!['baseline', 'modern', 'patched', 'release', 'seek-dev', 'seek-candidate'].includes(profile)) throw new Error('Unknown NodeLink test profile');
 // The patched profile ONLY targets the explicit locally built CI image; it
 // cannot silently replace an immutable baseline or modern production image.
 const patchedImage = {
@@ -20,9 +20,15 @@ const seekDevImage = {
   commit: '7b02e9b0780ea32a6de8b1c081866a9a39387ad4',
   version: '3.10.0'
 };
+const seekCandidateImage = {
+  image: 'nyxlink-nodelink-seek-candidate:local',
+  commit: '71a7853ae02f9bee06cf6dc03e8576b2b54262cf',
+  version: '3.10.0'
+};
 const images = {
-  lavalink: ['release', 'seek-dev'].includes(profile) ? pinnedImages.lavalinkRelease : pinnedImages.lavalink,
-  nodelink: profile === 'seek-dev' ? seekDevImage :
+  lavalink: ['release', 'seek-dev', 'seek-candidate'].includes(profile) ? pinnedImages.lavalinkRelease : pinnedImages.lavalink,
+  nodelink: profile === 'seek-candidate' ? seekCandidateImage :
+    profile === 'seek-dev' ? seekDevImage :
     profile === 'patched' ? patchedImage :
     profile === 'release' ? pinnedImages.nodelinkRelease :
     profile === 'modern' ? pinnedImages.nodelinkModern : pinnedImages.nodelink
