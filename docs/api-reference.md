@@ -164,3 +164,7 @@ Call `node.rest.collectNodeLinkProfilerSnapshots({ code, scope: 'master', allowS
 ### HTTP stream lifetime
 
 Stream opening timeouts include connection establishment, time waiting for an HTTP agent socket, response headers and bounded non-success response bodies. The opening deadline is cleared when successful headers arrive; ongoing audio is governed by socket inactivity and caller cancellation, not by total playback duration. `ETIMEDOUT` and network error codes are retained. A zero timeout retains the legacy disabled-deadline behavior. Streaming is not automatically retried.
+
+### Shared search cancellation
+
+Opt-in search deduplication retains one backend completion handler per shared operation. A cancelled subscriber is removed synchronously, with its caller abort listener, without cancelling other subscribers. When the last subscriber cancels, the key is released immediately and the backend receives an abort signal; a later response cannot overwrite a replacement operation. Closing the manager rejects remaining shared subscribers even if a backend ignores cancellation. The existing coalescing limit of 128 distinct pending keys and unshared overflow behavior are unchanged; this is not a global request concurrency limit.
