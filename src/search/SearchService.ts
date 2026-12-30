@@ -6,6 +6,7 @@ import type { SearchResult } from '../structures/SearchResult';
 import type { IRESTLoadTracks, ISearchQuery } from '../typings/Interfaces';
 import { Structure, nodeLinkSources } from '../Util';
 import { SharedSearchRequests } from './SharedSearchRequests';
+import { SearchAdmission } from './SearchAdmission';
 
 /** Coordinates backend search policy; cache is opt-in, bounded and local to this manager. */
 export class SearchService {
@@ -16,11 +17,17 @@ export class SearchService {
     private nextCacheNodeId = 0;
     private readonly pending = new Set<AbortController>();
     private readonly shared = new SharedSearchRequests<IRESTLoadTracks>();
-    constructor(private readonly manager: Manager, private readonly native: (query: ISearchQuery) => Promise<IRESTLoadTracks | null>) {}
+    private readonly backendAdmission?: SearchAdmission;
+    constructor(private readonly manager: Manager, private readonly native: (query: ISearchQuery) => Promise<IRESTLoadTracks | null>) {
+        const { backendConcurrency, backendQueueLimit } = manager.options.search ?? {};
+        if (backendConcurrency !== undefined) this.backendAdmission = new SearchAdmission(backendConcurrency, backendQueueLimit);
+        else if (backendQueueLimit !== undefined) throw new TypeError('Search backendQueueLimit requires backendConcurrency');
+    }
 
     public close(): void {
         this.cache.clear();
         this.shared.close();
+        this.backendAdmission?.close();
         for (const operation of this.pending) operation.abort(new Error('Manager is shut down'));
         this.pending.clear();
     }
@@ -96,8 +103,8 @@ export class SearchService {
             const searchSession = node.sessionId;
             const searchBackend = node.backend;
             const searchSocket = node.socket;
-            const assertCurrentNode = (): void => {
-                signal.throwIfAborted();
+            const assertCurrentNode = (activeSignal = signal): void => {
+                activeSignal.throwIfAborted();
                 if (this.manager.destroyed || node.destroyed || !node.connected ||
                     this.manager.nodes.nodes.get(node.identifier) !== node ||
                     node.sessionId !== searchSession || node.backend !== searchBackend || node.socket !== searchSocket) {
@@ -137,7 +144,7 @@ export class SearchService {
             const load = async (activeSignal: AbortSignal): Promise<IRESTLoadTracks> => {
                 let response: IRESTLoadTracks = { loadType: 'empty', data: {} };
                 for (const platform of platforms) {
-                    activeSignal.throwIfAborted();
+                    assertCurrentNode(activeSignal);
                     assertRoute(platform);
                     if (nodeLinkSources.has(platform) || requiresNodeLink(platform) || platform === 'sprec') {
                         // LavaSrc advertises the same prefix for these sources. Keep the native
@@ -150,7 +157,15 @@ export class SearchService {
                         if (!lavaSrc) node.assertFeature(`search:${platform}`);
                     }
                     const identifier = isUrl ? query.query : `${platform}:${query.query}`;
-                    response = await this.wait(node.rest.loadTracks(identifier, { timeoutMs, signal: activeSignal }), activeSignal);
+                    const dispatch = () => {
+                        assertCurrentNode(activeSignal);
+                        return node.rest.loadTracks(identifier, { timeoutMs, signal: activeSignal });
+                    };
+                    const operation = this.backendAdmission ? this.backendAdmission.run(activeSignal, dispatch) : dispatch();
+                    // Caller cancellation returns promptly, but an admitted transport
+                    // retains its slot until it actually settles (even if uncooperative).
+                    response = await this.wait(operation, activeSignal);
+                    assertCurrentNode(activeSignal);
                     validateLoadResponse(response);
                     // An upstream error is not an empty search. Never bypass provider rejection by falling back.
                     if (response.loadType !== 'empty' && !(response.loadType === 'search' && response.data.length === 0)) break;

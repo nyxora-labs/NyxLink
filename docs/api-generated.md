@@ -2619,6 +2619,8 @@ export interface IRoutePlannerStatus {
 ```ts
 export interface ISearchOptions {
     deduplicate?: boolean;
+    backendConcurrency?: number;
+    backendQueueLimit?: number;
     trackResolution?: import('../tracks/MetadataTrackResolver').MetadataResolutionOptions;
     sourceHealth?: boolean;
     timeoutMs?: number;

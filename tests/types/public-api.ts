@@ -46,7 +46,7 @@ const connector = new Connectors.DiscordJs();
 const disposed: void = connector.dispose();
 void [shuttingDown, isClosed, disposed];
 
-const searchConfig = new Manager({ nodes: [configuredNode], options: { search: { timeoutMs: 1000, fallbackPlatforms: ['soundcloud'], cache: { ttlMs: 5000, maxEntries: 10 }, resolver: async (_query, _node) => null } } });
+const searchConfig = new Manager({ nodes: [configuredNode], options: { search: { backendConcurrency: 8, backendQueueLimit: 100, timeoutMs: 1000, fallbackPlatforms: ['soundcloud'], cache: { ttlMs: 5000, maxEntries: 10 }, resolver: async (_query, _node) => null } } });
 const metadataResolutionConfig = new Manager({ nodes: [configuredNode], options: { search: {
   trackResolution: { sources: ['youtube', 'soundcloud'], minimumScore: 0.85, durationToleranceMs: 9000, maxCandidates: 20, timeoutMs: 2500 },
 } } });

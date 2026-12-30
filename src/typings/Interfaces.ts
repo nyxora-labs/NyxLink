@@ -261,6 +261,10 @@ export interface INodeOptions {
 export interface ISearchOptions {
     /** Share simultaneous backend requests; cancellation remains per caller. Default false. */
     deduplicate?: boolean;
+    /** Opt-in manager-local limit for active backend loadTracks calls (1..100). */
+    backendConcurrency?: number;
+    /** Waiting backend calls (0..10000; default 100 when concurrency is configured). */
+    backendQueueLimit?: number;
     /** Explicit opt-in metadata fallback after direct destination resolution fails. */
     trackResolution?: import('../tracks/MetadataTrackResolver').MetadataResolutionOptions;
     /** Prefer nodes with fresh, healthy telemetry for recognized text-search sources. */

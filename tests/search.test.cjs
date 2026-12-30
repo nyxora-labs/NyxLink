@@ -403,3 +403,92 @@ test('JioSaavn uses its shared prefix on an advertised LavaSrc node', async t =>
   await assert.rejects(manager.search({ query: 'Song', source: 'jssearch', node: node.identifier }), /disabled/i);
   assert.equal(calls.length, 1);
 });
+
+test('backend search admission deduplicates before taking a slot and rejects overflow without fallback', async t => {
+  const {manager,node}=fixture(t,{backendConcurrency:1,backendQueueLimit:1,deduplicate:true,fallbackPlatforms:['soundcloud']});
+  const gate=deferred(), calls=[];
+  node.rest.loadTracks=async identifier=>{calls.push(identifier); if(identifier==='ytsearch:one') await gate.promise; return {loadType:'track',data:record()};};
+  const a=manager.search({query:'one',requester:'a'}), b=manager.search({query:'one',requester:'b'});
+  const c=manager.search({query:'two'});
+  t.after(()=>gate.resolve());
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,['ytsearch:one']);
+  await assert.rejects(manager.search({query:'overflow'}),{code:'SEARCH_QUEUE_FULL'});
+  gate.resolve();
+  const [first,second,third]=await Promise.all([a,b,c]);
+  assert.equal(first.tracks[0].requester,'a');
+  assert.equal(second.tracks[0].requester,'b');
+  assert.equal(third.tracks.length,1);
+  assert.deepEqual(calls,['ytsearch:one','ytsearch:two']);
+});
+
+test('cancelled queued searches free capacity, while a cancelled active transport holds its slot',async t=>{
+  const {manager,node}=fixture(t,{backendConcurrency:1,backendQueueLimit:1});
+  const gate=deferred(), calls=[];
+  node.rest.loadTracks=async identifier=>{calls.push(identifier);if(identifier==='ytsearch:active') await gate.promise;return {loadType:'track',data:record()};};
+  const active=new AbortController(), waiting=new AbortController();
+  const a=manager.search({query:'active',signal:active.signal});
+  const b=manager.search({query:'waiting',signal:waiting.signal});
+  const rejects=Promise.all([assert.rejects(a,/abort/i),assert.rejects(b,/abort/i)]);
+  t.after(()=>gate.resolve());
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,['ytsearch:active']);
+  active.abort();waiting.abort();await rejects;
+  const c=manager.search({query:'replacement'});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,['ytsearch:active']);
+  await assert.rejects(manager.search({query:'overflow'}),{code:'SEARCH_QUEUE_FULL'});
+  gate.resolve();assert.equal((await c).tracks.length,1);
+  assert.deepEqual(calls,['ytsearch:active','ytsearch:replacement']);
+});
+
+test('a queued backend search cannot dispatch into a changed node session',async t=>{
+  const {manager,node}=fixture(t,{backendConcurrency:1,backendQueueLimit:1});
+  const gate=deferred(),calls=[];
+  node.rest.loadTracks=async identifier=>{calls.push(identifier);await gate.promise;return {loadType:'track',data:record()};};
+  const first=manager.search({query:'active'}), second=manager.search({query:'queued'});
+  const rejected=Promise.all([assert.rejects(first,/node changed/i),assert.rejects(second,/node changed/i)]);
+  t.after(()=>gate.resolve());
+  await new Promise(resolve=>setImmediate(resolve));
+  node.sessionId='replacement-session';
+  gate.resolve();await rejected;
+  assert.deepEqual(calls,['ytsearch:active']);
+});
+
+test('a cache hit bypasses saturated backend admission',async t=>{
+  const {manager,node}=fixture(t,{backendConcurrency:1,backendQueueLimit:0,cache:{ttlMs:60000}});
+  const gate=deferred(),calls=[];
+  node.rest.loadTracks=async identifier=>{calls.push(identifier);if(identifier==='ytsearch:active')await gate.promise;return {loadType:'track',data:record()};};
+  await manager.search({query:'cached'});
+  const active=manager.search({query:'active'});
+  t.after(()=>gate.resolve());
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal((await manager.search({query:'cached'})).tracks.length,1);
+  await assert.rejects(manager.search({query:'overflow'}),{code:'SEARCH_QUEUE_FULL'});
+  gate.resolve(); await active;
+  assert.deepEqual(calls,['ytsearch:cached','ytsearch:active']);
+});
+
+test('backend search admission validates its configuration at manager creation',t=>{
+  for(const search of [{backendQueueLimit:1},{backendConcurrency:0},{backendConcurrency:101},{backendConcurrency:2,backendQueueLimit:-1}]){
+    assert.throws(()=>new Manager({nodes:[{host:'127.0.0.1',port:2333,password:'fixture'}],options:{search}}),TypeError);
+  }
+});
+
+test('fallback dispatch respects FIFO and does not consume another caller’s waiting slot',async t=>{
+  const {manager,node}=fixture(t,{backendConcurrency:1,backendQueueLimit:2,fallbackPlatforms:['soundcloud']});
+  const gate=deferred(),calls=[];
+  node.rest.loadTracks=async identifier=>{
+    calls.push(identifier);
+    if(identifier==='ytsearch:first'){await gate.promise;return {loadType:'empty',data:{}};}
+    return {loadType:'track',data:record()};
+  };
+  const first=manager.search({query:'first'}), second=manager.search({query:'second'});
+  t.after(()=>gate.resolve());
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,['ytsearch:first']);
+  gate.resolve();
+  const results=await Promise.all([first,second]);
+  assert.ok(results.every(result=>result.tracks.length===1));
+  assert.deepEqual(calls,['ytsearch:first','ytsearch:second','scsearch:first']);
+});
