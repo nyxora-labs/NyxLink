@@ -271,7 +271,7 @@ export interface ISearchOptions {
     sourceHealth?: boolean;
     timeoutMs?: number;
     fallbackPlatforms?: string[];
-    cache?: { ttlMs: number; maxEntries?: number };
+    cache?: { ttlMs: number; maxEntries?: number; /** Serialized UTF-8 key + value budget; defaults to 16 MiB. */ maxBytes?: number };
     resolver?: (query: ISearchQuery, node: Node) => Promise<IRESTLoadTracks | null>;
     defaultPlatform?: "youtube" | "youtubemusic" | "soundcloud" | "local";
     resultLimit?: number;

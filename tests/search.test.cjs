@@ -492,3 +492,31 @@ test('fallback dispatch respects FIFO and does not consume another caller’s wa
   assert.ok(results.every(result=>result.tracks.length===1));
   assert.deepEqual(calls,['ytsearch:first','ytsearch:second','scsearch:first']);
 });
+
+test('oversized search responses still reach callers without displacing smaller cached tracks',async t=>{
+ const {manager,node}=fixture(t,{cache:{ttlMs:60000,maxEntries:10,maxBytes:2048}});
+ const calls=[];
+ node.rest.loadTracks=async id=>{calls.push(id);const value=record();if(id.includes('large'))value.pluginInfo={extra:'x'.repeat(5000)};return {loadType:'track',data:value};};
+ await manager.search({query:'small'});assert.equal((await manager.search({query:'large'})).tracks.length,1);
+ await manager.search({query:'small'});await manager.search({query:'large'});
+ assert.deepEqual(calls,['ytsearch:small','ytsearch:large','ytsearch:large']);
+});
+
+test('changing a selected node session releases previous cache owner and lowering maxBytes prunes existing results',async t=>{
+ const {manager,node}=fixture(t,{cache:{ttlMs:60000,maxEntries:10,maxBytes:10000}});
+ let calls=0;node.rest.loadTracks=async()=>{calls++;return {loadType:'track',data:record()};};
+ await manager.search({query:'old'});const cache=manager.searches.cache;
+ assert.ok(cache.bytes>0);node.sessionId='new-session';await manager.search({query:'new'});
+ assert.equal(cache.entries.size,1);
+ manager.options.search.cache.maxBytes=1;
+ await manager.search({query:'new'});assert.equal(cache.bytes,0);assert.equal(calls,3);
+});
+
+test('disabling and reenabling search caching cannot resurrect prior cached data',async t=>{
+ const {manager,node}=fixture(t,{cache:{ttlMs:60000}});
+ let calls=0;node.rest.loadTracks=async()=>{calls++;return {loadType:'track',data:record()};};
+ await manager.search({query:'one'});
+ manager.options.search.cache=undefined;await manager.search({query:'other'});
+ manager.options.search.cache={ttlMs:60000};await manager.search({query:'one'});
+ assert.equal(calls,3);
+});

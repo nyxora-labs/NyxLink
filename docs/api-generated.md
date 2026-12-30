@@ -2651,6 +2651,7 @@ export interface ISearchOptions {
     cache?: {
         ttlMs: number;
         maxEntries?: number;
+        maxBytes?: number;
     };
     resolver?: (query: ISearchQuery, node: Node) => Promise<IRESTLoadTracks | null>;
     defaultPlatform?: "youtube" | "youtubemusic" | "soundcloud" | "local";
