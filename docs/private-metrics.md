@@ -31,6 +31,7 @@ Clients must include the header Authorization: Bearer **your-secret**. Only exac
 | GET /health | Service health boolean | All application/Discord IDs |
 | GET /nodes | Opaque 16-char SHA-256 node keys; backend family, readiness, draining and counts | Hostnames, ports, passwords, Discord guild IDs, sessions, tracks |
 | GET /players/summary | Aggregate total/playing/paused counts | Guild, user, voice and track information |
+| GET /search | Backend search admission configuration, gauges and lifetime counters | Queries, source, requester, node/session identifiers, credentials |
 | GET /rebalance | Aggregate automatic rebalance attempts, outcomes, in-flight count and last duration | Node/guild IDs, raw errors, tracks, credentials |
 | GET /logging | Logger configuration state and aggregate delivery/drop/failure counters | Log messages, context, timeline and application identifiers |
 | GET /versions | NyxLink version and connected backend versions when safely formatted, keyed by opaque node hash | Raw node identifiers, unvalidated remote metadata or credentials |
@@ -62,3 +63,7 @@ No release or npm publication is implied by this feature. The end-to-end accepta
 ### Automatic rebalance metrics
 
 The authenticated `GET /rebalance` route returns the same detached, manager-local aggregate as `manager.nodes.getRebalanceStats()`. Prometheus exposes `nyxlink_rebalance_attempts_total`, `nyxlink_rebalance_recovered_total`, `nyxlink_rebalance_failed_total` and `nyxlink_rebalance_cancelled_total` as counters; `nyxlink_rebalance_enabled`, `nyxlink_rebalance_in_flight` and, once measured, `nyxlink_rebalance_last_duration_ms` are gauges. No identifiers, per-player labels or histories are exposed. An attempt is admitted policy work, not necessarily a backend request; skips before admission are not counted. Counters reset with the Manager.
+
+### Backend search admission metrics
+
+`GET /search` returns `manager.getBackendSearchStats()`. `nyxlink_backend_search_admission_enabled` is always a gauge; when disabled, no synthetic active/queued counts are exported. When enabled, `nyxlink_backend_search_active`, `nyxlink_backend_search_queued`, `nyxlink_backend_search_concurrency`, `nyxlink_backend_search_queue_limit`, `nyxlink_backend_search_peak_active` and `nyxlink_backend_search_peak_queued` are gauges. The fixed counters are `nyxlink_backend_search_admitted_total`, `nyxlink_backend_search_settled_total`, `nyxlink_backend_search_rejected_full_total` and `nyxlink_backend_search_cancelled_queued_total`. An admitted slot is not proof of HTTP dispatch; settlement includes failures, and queued cancellation includes shutdown. Counters reset with the manager. Native providers, custom resolvers, direct REST and playback are outside this budget. No labels or histories are exported.

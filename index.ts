@@ -18,6 +18,7 @@ export { NodeState, VoiceConnectionState, LoadType } from './src/typings/types';
 export const version: string = require("../package.json").version as string;
 export { createBanner, formatEntry, formatBox, formatSystemStatus, formatFailover } from './src/logging';
 export type { DiagnosticContext } from './src/logging';
+export type { BackendSearchStats } from './src/search/SearchAdmission';
 export { PerformanceMonitor } from './src/observability/PerformanceMonitor';
 export type { PerformanceMetric, PerformanceMonitorOptions, PerformanceSnapshot, DurationSummary } from './src/observability/PerformanceMonitor';
 export { recommendationProviders } from './src/autoplay/RecommendationDiscovery';

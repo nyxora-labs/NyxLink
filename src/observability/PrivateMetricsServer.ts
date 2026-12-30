@@ -182,6 +182,9 @@ export class PrivateMetricsServer {
             case '/players/summary':
                 this.send(response, 200, JSON.stringify(this.snapshot().players));
                 return;
+            case '/search':
+                this.send(response, 200, JSON.stringify(this.manager.getBackendSearchStats()));
+                return;
             case '/rebalance':
                 this.send(response, 200, JSON.stringify(this.manager.nodes.getRebalanceStats()));
                 return;
@@ -229,8 +232,28 @@ export class PrivateMetricsServer {
                 values.nyxlink_rebalance_in_flight = rebalance.inFlight;
                 values.nyxlink_rebalance_enabled = Number(rebalance.enabled);
                 if (rebalance.lastDurationMs !== undefined) values.nyxlink_rebalance_last_duration_ms = rebalance.lastDurationMs;
+                const search = this.manager.getBackendSearchStats();
+                values.nyxlink_backend_search_admission_enabled = Number(search.enabled);
+                const searchCounters: Record<string, number> = {};
+                if (search.enabled) {
+                    Object.assign(values, {
+                        nyxlink_backend_search_active: search.active,
+                        nyxlink_backend_search_queued: search.queued,
+                        nyxlink_backend_search_concurrency: search.concurrency,
+                        nyxlink_backend_search_queue_limit: search.queueLimit,
+                        nyxlink_backend_search_peak_active: search.peakActive,
+                        nyxlink_backend_search_peak_queued: search.peakQueued,
+                    });
+                    Object.assign(searchCounters, {
+                        nyxlink_backend_search_admitted_total: search.admitted,
+                        nyxlink_backend_search_settled_total: search.settled,
+                        nyxlink_backend_search_rejected_full_total: search.rejectedFull,
+                        nyxlink_backend_search_cancelled_queued_total: search.cancelledQueued,
+                    });
+                }
                 const counters = {
                     ...loggingCounters,
+                    ...searchCounters,
                     nyxlink_rebalance_attempts_total: rebalance.attempts,
                     nyxlink_rebalance_recovered_total: rebalance.recovered,
                     nyxlink_rebalance_failed_total: rebalance.failed,

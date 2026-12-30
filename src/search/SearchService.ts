@@ -6,7 +6,7 @@ import type { SearchResult } from '../structures/SearchResult';
 import type { IRESTLoadTracks, ISearchQuery } from '../typings/Interfaces';
 import { Structure, nodeLinkSources } from '../Util';
 import { SharedSearchRequests } from './SharedSearchRequests';
-import { SearchAdmission } from './SearchAdmission';
+import { SearchAdmission, type BackendSearchStats } from './SearchAdmission';
 
 /** Coordinates backend search policy; cache is opt-in, bounded and local to this manager. */
 export class SearchService {
@@ -22,6 +22,10 @@ export class SearchService {
         const { backendConcurrency, backendQueueLimit } = manager.options.search ?? {};
         if (backendConcurrency !== undefined) this.backendAdmission = new SearchAdmission(backendConcurrency, backendQueueLimit);
         else if (backendQueueLimit !== undefined) throw new TypeError('Search backendQueueLimit requires backendConcurrency');
+    }
+
+    public getBackendSearchStats(): BackendSearchStats {
+        return this.backendAdmission?.snapshot() ?? { enabled: false };
     }
 
     public close(): void {

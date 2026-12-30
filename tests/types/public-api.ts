@@ -17,6 +17,8 @@ manager.detachLogger();
 const autoplay: Player = player.setAutoPlay(false);
 const transfer: Promise<boolean> = player.transferNode(node);
 const search = manager.search({ query: 'test' });
+const backendSearchStats: import('../../dist').BackendSearchStats = manager.getBackendSearchStats();
+if (backendSearchStats.enabled) { const activeBackendSearches: number = backendSearchStats.active; void activeBackendSearches; }
 const queue: Queue = player.queue;
 const health = NodeHealthMonitor.inspect(node);
 const selected = NodeSelector.select([node]);

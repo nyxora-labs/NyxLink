@@ -877,6 +877,29 @@ export declare class BackendPluginRouteRegistry {
 }
 ```
 
+## BackendSearchStats
+
+[Source declaration](../src/search/SearchAdmission.ts)
+
+```ts
+export type BackendSearchStats = {
+    enabled: false;
+} | {
+    enabled: true;
+    closed: boolean;
+    concurrency: number;
+    queueLimit: number;
+    active: number;
+    queued: number;
+    peakActive: number;
+    peakQueued: number;
+    admitted: number;
+    settled: number;
+    rejectedFull: number;
+    cancelledQueued: number;
+};
+```
+
 ## BootstrapOptions
 
 [Source declaration](../src/logging/AuroraBootstrap.ts)
@@ -3307,6 +3330,7 @@ export declare class Manager extends EventEmitter<IManagerEvents> {
     useGuildLeases(options: GuildOwnershipOptions): this;
     startPrivateMetricsServer(options: PrivateMetricsOptions): Promise<PrivateMetricsServer>;
     detachLogger(): void;
+    getBackendSearchStats(): BackendSearchStats;
     startPerformanceMonitor(options?: PerformanceMonitorOptions): PerformanceMonitor;
     useExtension(extension: NyxExtension, options?: ExtensionOptions): Promise<() => Promise<void>>;
     removeExtension(name: string): Promise<boolean>;
