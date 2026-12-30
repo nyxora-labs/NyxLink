@@ -7,16 +7,23 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { createContainerCommand, ensureContainerImage } = require('./container-command.cjs');
 const pinnedImages = require('../integration/backend-servers.json');
 const profile = process.env.NYXLINK_NODELINK_PROFILE || 'baseline';
-if (!['baseline', 'modern', 'patched', 'release'].includes(profile)) throw new Error('Unknown NodeLink test profile');
+if (!['baseline', 'modern', 'patched', 'release', 'seek-dev'].includes(profile)) throw new Error('Unknown NodeLink test profile');
 // The patched profile ONLY targets the explicit locally built CI image; it
 // cannot silently replace an immutable baseline or modern production image.
 const patchedImage = {
   image: 'nyxlink-nodelink-seek-patch:local',
   commit: 'a283f2f4e2f16e856a0da315a946fad2bfb9989d'
 };
+// Source-pinned, locally built diagnostic image; never the released backend.
+const seekDevImage = {
+  image: 'nyxlink-nodelink-seek-dev:local',
+  commit: '7b02e9b0780ea32a6de8b1c081866a9a39387ad4',
+  version: '3.10.0'
+};
 const images = {
-  lavalink: profile === 'release' ? pinnedImages.lavalinkRelease : pinnedImages.lavalink,
-  nodelink: profile === 'patched' ? patchedImage :
+  lavalink: ['release', 'seek-dev'].includes(profile) ? pinnedImages.lavalinkRelease : pinnedImages.lavalink,
+  nodelink: profile === 'seek-dev' ? seekDevImage :
+    profile === 'patched' ? patchedImage :
     profile === 'release' ? pinnedImages.nodelinkRelease :
     profile === 'modern' ? pinnedImages.nodelinkModern : pinnedImages.nodelink
 };
@@ -139,7 +146,7 @@ async function withBackendLab(run, options = {}) {
         const revision = await command(['inspect', '--format', '{{ index .Config.Labels "org.opencontainers.image.revision" }}', name]);
         if (revision.stdout.trim() !== images[kind].commit) throw new Error(`${kind} container revision does not match pinned profile`);
       }
-      backends.push({ kind, host: '127.0.0.1', port, password, secure: false, identifier: `lab-${kind}`, version: info.version.semver, image: images[kind].image });
+      backends.push({ kind, host: '127.0.0.1', port, password, secure: false, identifier: `lab-${kind}`, version: info.version.semver, image: images[kind].image, ...(images[kind].commit ? { sourceRevision: images[kind].commit } : {}) });
     }
     return await run({ backends, lavalinkMetricsEndpoint, mediaUrl: `http://127.0.0.1:${mediaPort}/tone.wav`, seekMediaUrl: `http://127.0.0.1:${mediaPort}/seek-tone.wav`, directory });
   } finally {
