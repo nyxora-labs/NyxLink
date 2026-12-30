@@ -33,6 +33,7 @@
     "release:check-voice-evidence": "node scripts/check-live-voice-evidence.cjs",
     "release:check-registry": "node scripts/check-npm-registry.cjs",
     "release:check-endurance-evidence": "node scripts/check-endurance-evidence.cjs",
+    "bench:search": "pnpm run build && node --expose-gc --max-old-space-size=512 scripts/benchmark-search.cjs",
     "bench:logging": "pnpm run build && node --expose-gc scripts/benchmark-logging.cjs",
     "test:live": "node scripts/test-live-suite.cjs",
     "test:soak": "node scripts/test-soak.cjs",
