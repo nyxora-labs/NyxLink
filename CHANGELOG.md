@@ -4,7 +4,13 @@ This changelog documents published releases and unreleased development changes.
 
 ## [Unreleased]
 
-- Add a bounded, default-strategy acoustic autoplay ranker for authorized NodeLink raw PCM or application-supplied PCM, with FFT band/chroma descriptors, approximate tempo, guild-scoped profile cache, cancellation and metadata-only fallback. Autoplay remains disabled unless enabled, but uses adaptive acoustic ranking on capable NodeLink nodes when enabled; configurable traditional/no-fallback and explicit metadata-only mode. No change to published packages.
+## [5.4.0-dev.3] — 2026-12-31
+
+> Development-only build for the npm `dev` channel; registry publication is verified independently. No stable or next channel change.
+
+- Add a bounded, default-strategy acoustic autoplay ranker for authorized NodeLink raw PCM or application-supplied PCM, with FFT band/chroma descriptors, approximate tempo, guild-scoped profile cache, cancellation and metadata-only fallback. Autoplay remains disabled unless enabled, but uses adaptive acoustic ranking on capable NodeLink nodes when enabled; configurable traditional/no-fallback and explicit metadata-only mode.
+- Verify real decoded raw PCM ranking on historical and modern NodeLink builds and official 3.10.0, plus both fallback modes with the endpoint disabled. [CI evidence](https://github.com/nyxora-labs/NyxLink/actions/runs/52910807677); no Discord voice or commercial provider acceptance is implied.
+- Document the default adaptive strategy and configuration in both READMEs. The known native NodeLink seek issue remains an independent upstream limitation.
 
 ## [5.4.0-dev.2] — 2026-12-31
 

@@ -155,7 +155,7 @@ bun add nyxlink
 | Release candidate | `npm install nyxlink@next` |
 | Published development | `npm install nyxlink@dev` |
 
-Bun is listed as a package manager; this does not certify the Bun runtime. The library's runtime requirement is Node.js. **5.4.0-dev.2** is published on the `dev` channel; [public package acceptance](https://github.com/nyxora-labs/NyxLink/actions/runs/52904045060/attempts/2) verified the archive, distribution tags and isolated installation on Node.js 22/24. Registry badges show actual published versions. Keep production deployments on the stable channel unless you explicitly accept prerelease risk.
+Bun is listed as a package manager; this does not certify the Bun runtime. The library's runtime requirement is Node.js. The 5.4.0-dev.3 development build adds adaptive acoustic autoplay. Registry badges show actual published versions; the preceding 5.4.0-dev.2 [public package acceptance](https://github.com/nyxora-labs/NyxLink/actions/runs/52904045060/attempts/2) verified the archive, distribution tags and isolated installation on Node.js 22/24. Keep production deployments on the stable channel unless you explicitly accept prerelease risk.
 
 </details>
 
