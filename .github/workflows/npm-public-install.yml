@@ -17,13 +17,13 @@ jobs:
       matrix:
         node: [22, 24]
     env:
-      EXPECTED_VERSION: '5.4.0-dev.2'
-      EXPECTED_ARCHIVE_SHA256: '695d4c8a6d193eff3919ea9331e84eb94b5f4bd6d4d6fdedb91bafd13055f94b'
-      EXPECTED_REVISION: '608bc2e9beef7ce7b2fd09fc5d13cc020ede1030'
+      EXPECTED_VERSION: '5.4.0-dev.3'
+      EXPECTED_ARCHIVE_SHA256: 'bb17d5a3c0d94bc3226c2494c104d79d1cad785b4e6f23aff1f83f37c50ccf2f'
+      EXPECTED_REVISION: '04861ef49083e6c983eb0870c3c4fe48772c373f'
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '608bc2e9beef7ce7b2fd09fc5d13cc020ede1030'
+          ref: '04861ef49083e6c983eb0870c3c4fe48772c373f'
           persist-credentials: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
