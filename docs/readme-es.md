@@ -222,6 +222,12 @@ Para los contratos nativos de descubrimiento `node.loadSearch()` (LavaSearch) y 
 
 `play()`, `skip()` y `transferNode()` devuelven un booleano de aceptación de la operación. `setVolumeAsync()` espera la confirmación del nodo. La confirmación de protocolo no equivale a una comprobación audible en Discord.
 
+### Autoplay adaptativo (desarrollo 5.4)
+
+La estrategia adaptativa utiliza similitud acústica entre recomendaciones cuando se activa `player.setAutoPlay(true)`. Intenta lecturas PCM independientes y acotadas en NodeLink cuando el endpoint load-stream y la fuente permiten decodificar, y conserva las recomendaciones por metadatos como fallback predeterminado. El autoplay no se activa automáticamente.
+
+Configura `options.acousticRecommendations: { fallback: 'none' }` para terminar el autoplay si no se puede realizar el análisis, o `options.acousticRecommendations: false` para utilizar exclusivamente el autoplay tradicional. Lavalink requiere un cargador PCM autorizado por la aplicación mediante `source: 'custom'`. Consulta la [referencia del autoplay acústico](api-reference.md#adaptive-acoustic-autoplay) para conocer los límites, autorización, cancelación y caché.
+
 ## ⚙️ Configuración
 
 ```js

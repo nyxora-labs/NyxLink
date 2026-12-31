@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { Manager } = require('../dist');
+const { verifyAcousticBackend } = require('../tests/helpers/acoustic-backend.cjs');
 const { event } = require('../tests/helpers/v4-server.cjs');
 const { withBackendLab } = require('../tests/helpers/backend-lab.cjs');
 const results = [];
@@ -46,6 +47,7 @@ async function profile(enabled) {
         await assert.rejects(node.rest.addMixLayer(guild, { track: { encoded } }), { code: 'FEATURE_UNAVAILABLE' });
         checks.push('disabled stream/mix typed errors and capability degradation');
       }
+      await verifyAcousticBackend(manager, node, guild, enabled, checks);
       await node.rest.destroyPlayer(guild); assert.equal((await node.rest.getPlayers()).length, 0); checks.push('server player cleanup');
       results.push({ enabled, backend: backend.kind, version: backend.version, image: backend.image, checks, passed: true, discordAudio: 'not-tested' });
     } catch (error) {
@@ -53,7 +55,7 @@ async function profile(enabled) {
     } finally {
       try { if (node?.connected) await node.rest.destroyPlayer(guild); } finally { await manager.shutdown(); }
     }
-  }, { streaming: enabled, mix: enabled, mixLimit: 2 });
+  }, { streaming: enabled, mix: enabled, mixLimit: 2, acoustic: true });
 }
 
 (async () => {

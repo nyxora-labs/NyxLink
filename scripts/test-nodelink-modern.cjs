@@ -4,6 +4,7 @@ const { Manager } = require('../dist');
 const { event } = require('../tests/helpers/v4-server.cjs');
 const { withBackendLab } = require('../tests/helpers/backend-lab.cjs');
 const { streamAudio } = require('../tests/helpers/pcm-evidence.cjs');
+const { verifyAcousticBackend } = require('../tests/helpers/acoustic-backend.cjs');
 const { probeLoadStream } = require('../tests/helpers/stream-seek-probe.cjs');
 const checks = [];
 function fixtureFrequency(pcm) {
@@ -149,6 +150,7 @@ let seekMetadataProbe = { status: 'not-run' };
         assert.ok(raw.evidence.rms > 10,
           'Raw PCM response must contain decoded sound');
         checks.push('raw PCM stream: verified non-silent decoded samples');
+        await verifyAcousticBackend(manager, node, guild, true, checks);
 
         const muted = await streamAudio(node.rest, encoded, { volume: 0 });
         assert.ok(muted.evidence.bytes >= 96000, 'Muted stream must retain audio frames');
@@ -429,7 +431,7 @@ let seekMetadataProbe = { status: 'not-run' };
           }
         } finally {await manager.shutdown();}
       }
-    },{streaming:true,mix:true,hls:process.env.NYXLINK_NODELINK_PROFILE==='release',metrics:process.env.NYXLINK_NODELINK_PROFILE==='release',profiler:process.env.NYXLINK_NODELINK_PROFILE==='release'});
+    },{streaming:true,mix:true,acoustic:true,hls:process.env.NYXLINK_NODELINK_PROFILE==='release',metrics:process.env.NYXLINK_NODELINK_PROFILE==='release',profiler:process.env.NYXLINK_NODELINK_PROFILE==='release'});
   } catch(error) {failure=error instanceof Error?error.message:String(error);}
   const report={scope:'modern NodeLink isolated API; no Discord audio',version,image,checks,seekEvidence,seekWireProbes,seekMetadataProbe,passed:!failure,...(failure?{error:failure}:{})};
   await fs.mkdir('.runtime/extensions',{recursive:true});
