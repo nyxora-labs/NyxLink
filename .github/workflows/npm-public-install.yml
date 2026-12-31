@@ -30,23 +30,30 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: pnpm
-      - name: Verify published version, protected channels and exact published archive
+      - name: Verify exact published archive
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_REVISION"
           mkdir -p .runtime/npm-install
-          npm view nyxlink dist-tags --json --registry=https://registry.npmjs.org/ --fetch-retries=1 --fetch-timeout=30000 > .runtime/npm-install/tags.json
-          cat .runtime/npm-install/tags.json
-          node -e 'const t=require("./.runtime/npm-install/tags.json");require("node:assert/strict").deepEqual({dev:t.dev,next:t.next,latest:t.latest},{dev:process.env.EXPECTED_VERSION,next:"5.3.0-rc.2",latest:"5.3.0"})'
           npm pack "nyxlink@$EXPECTED_VERSION" --ignore-scripts --registry=https://registry.npmjs.org/ --pack-destination .runtime/npm-install --json > .runtime/npm-install/pack.json
           printf '%s  %s\n' "$EXPECTED_ARCHIVE_SHA256" ".runtime/npm-install/nyxlink-$EXPECTED_VERSION.tgz" | sha256sum -c -
-          node -e 'const fs=require("node:fs");fs.writeFileSync(".runtime/npm-install/receipt.json",JSON.stringify({version:process.env.EXPECTED_VERSION,sourceRevision:process.env.EXPECTED_REVISION,sha256:process.env.EXPECTED_ARCHIVE_SHA256,archiveMatched:true,node:process.version,tags:require("./.runtime/npm-install/tags.json")},null,2)+"\n")'
+          node -e 'const fs=require("node:fs");fs.writeFileSync(".runtime/npm-install/receipt.json",JSON.stringify({version:process.env.EXPECTED_VERSION,sourceRevision:process.env.EXPECTED_REVISION,sha256:process.env.EXPECTED_ARCHIVE_SHA256,archiveMatched:true,node:process.version},null,2)+"\n")'
           rm ".runtime/npm-install/nyxlink-$EXPECTED_VERSION.tgz"
       - run: node scripts/check-known-malicious-dependencies.cjs
       - run: pnpm install --frozen-lockfile
       - name: Test real public package in an isolated consumer (no build or publication)
         run: node scripts/test-package.cjs --registry
+      - name: Verify protected distribution channels independently
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .runtime/npm-install
+          npm view nyxlink dist-tags --json --registry=https://registry.npmjs.org/ --fetch-retries=1 --fetch-timeout=30000 > .runtime/npm-install/tags.json
+          cat .runtime/npm-install/tags.json
+          node -e 'const fs=require("node:fs");const p=".runtime/npm-install/receipt.json";if(fs.existsSync(p)){const record=JSON.parse(fs.readFileSync(p,"utf8"));record.tags=require("./.runtime/npm-install/tags.json");fs.writeFileSync(p,JSON.stringify(record,null,2)+"\n")}'
+          node -e 'const t=require("./.runtime/npm-install/tags.json");require("node:assert/strict").deepEqual({dev:t.dev,next:t.next,latest:t.latest},{dev:process.env.EXPECTED_VERSION,next:"5.3.0-rc.2",latest:"5.3.0"})'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
