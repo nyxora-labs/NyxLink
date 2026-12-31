@@ -1,7 +1,8 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { Manager } = require('../dist');
+const { Manager, Track } = require('../dist');
+const { acousticRecommendations } = require('../dist/src/autoplay/AcousticRecommendation');
 const { event } = require('../tests/helpers/v4-server.cjs');
 const { withBackendLab } = require('../tests/helpers/backend-lab.cjs');
 const results = [];
@@ -46,6 +47,32 @@ async function profile(enabled) {
         await assert.rejects(node.rest.addMixLayer(guild, { track: { encoded } }), { code: 'FEATURE_UNAVAILABLE' });
         checks.push('disabled stream/mix typed errors and capability degradation');
       }
+      // Exercise the SDK ranker against actual decoded local PCM, without
+      // creating a Discord voice connection or starting playback.
+      const loadAcousticTrack = async name => {
+        const result = await node.rest.loadTracks(`local:/fixtures/acoustic-${name}.wav`, { timeoutMs: 10000 });
+        assert.equal(result.loadType, 'track');
+        return new Track(result.data);
+      };
+      const seed = await loadAcousticTrack('seed');
+      const different = await loadAcousticTrack('different');
+      const similar = await loadAcousticTrack('similar');
+      assert.equal(new Set([seed.encoded, different.encoded, similar.encoded]).size, 3);
+      const candidates = [different, similar];
+      const context = { manager, node, guildId: guild };
+      const rank = fallback => acousticRecommendations(node, context, seed, candidates,
+        { fallback, sampleMs: 1000, timeoutMs: 15000 }, AbortSignal.timeout(16000), () => true);
+      if (enabled) {
+        // Strict fallback makes the assertion fail if any required PCM is
+        // unavailable, rather than accidentally accepting metadata order.
+        const ranked = await rank('none');
+        assert.deepEqual(ranked.map(track => track.encoded), [similar.encoded]);
+        checks.push('actual NodeLink raw PCM acoustic ranking of synthetic tracks');
+      } else {
+        assert.deepEqual(await rank('none'), []);
+        assert.deepEqual(await rank('traditional'), candidates);
+        checks.push('disabled real PCM endpoint: strict and traditional fallback');
+      }
       await node.rest.destroyPlayer(guild); assert.equal((await node.rest.getPlayers()).length, 0); checks.push('server player cleanup');
       results.push({ enabled, backend: backend.kind, version: backend.version, image: backend.image, checks, passed: true, discordAudio: 'not-tested' });
     } catch (error) {
@@ -53,7 +80,7 @@ async function profile(enabled) {
     } finally {
       try { if (node?.connected) await node.rest.destroyPlayer(guild); } finally { await manager.shutdown(); }
     }
-  }, { streaming: enabled, mix: enabled, mixLimit: 2 });
+  }, { streaming: enabled, mix: enabled, mixLimit: 2, acoustic: true });
 }
 
 (async () => {

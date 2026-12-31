@@ -46,7 +46,7 @@ async function ensureImage(command, image, localOnly = false) {
   await command(['pull', image], 600000);
 }
 
-function tone(samples = 48000, switchFrequencyAt = Infinity) {
+function tone(samples = 48000, switchFrequencyAt = Infinity, frequency = 440) {
   if (!Number.isSafeInteger(samples) || samples < 1 || samples > 48000 * 10) throw new TypeError('Invalid fixture duration');
   const data = Buffer.alloc(44 + samples * 2);
   data.write('RIFF'); data.writeUInt32LE(data.length - 8, 4); data.write('WAVEfmt ', 8);
@@ -54,7 +54,7 @@ function tone(samples = 48000, switchFrequencyAt = Infinity) {
   data.writeUInt32LE(48000, 24); data.writeUInt32LE(96000, 28);
   data.writeUInt16LE(2, 32); data.writeUInt16LE(16, 34); data.write('data', 36);
   data.writeUInt32LE(samples * 2, 40);
-  for (let i = 0; i < samples; i++) data.writeInt16LE(Math.round(Math.sin(i * 2 * Math.PI * (i >= switchFrequencyAt ? 880 : 440) / 48000) * 2000), 44 + i * 2);
+  for (let i = 0; i < samples; i++) data.writeInt16LE(Math.round(Math.sin(i * 2 * Math.PI * (i >= switchFrequencyAt ? 880 : frequency) / 48000) * 2000), 44 + i * 2);
   return data;
 }
 
@@ -86,6 +86,12 @@ async function withBackendLab(run, options = {}) {
   const seekMedia = tone(48000 * 3, 48000 / 2);
   await fs.writeFile(path.join(directory, 'tone.wav'), media);
   await fs.writeFile(path.join(directory, 'seek-tone.wav'), seekMedia);
+  if (options.acoustic) {
+    // Distinct track identities, original single-frequency test signals only.
+    await fs.writeFile(path.join(directory, 'acoustic-seed.wav'), tone(48000 * 2));
+    await fs.writeFile(path.join(directory, 'acoustic-similar.wav'), tone(48000 * 2));
+    await fs.writeFile(path.join(directory, 'acoustic-different.wav'), tone(48000 * 2, Infinity, 2600));
+  }
   // Optional slow, original fixture for an actual client-cancellation probe.
   const slowMedia = options.seekRegression ? tone(48000 * 10, 48000 / 2) : null;
   const slowStats = { started: 0, active: 0, cancelled: 0, finished: 0 };

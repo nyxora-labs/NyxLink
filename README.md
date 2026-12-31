@@ -311,6 +311,12 @@ The source must be supported by the selected node. International source prefixes
 
 For playlists, enqueue `result.tracks` rather than only the first track. Check operation return values and errors before announcing success to your users.
 
+### Adaptive autoplay (5.4 development)
+
+The upcoming adaptive strategy uses acoustic similarity between provider recommendations when autoplay is enabled with `player.setAutoPlay(true)`. It attempts bounded, independent raw PCM reads on NodeLink when the load-stream endpoint and the source support decoding, and keeps metadata-only recommendations as the default fallback. Autoplay itself is not enabled automatically.
+
+Set `options.acousticRecommendations: { fallback: 'none' }` to end autoplay when acoustic comparison is unavailable, or `options.acousticRecommendations: false` to use traditional autoplay exclusively. Lavalink needs an application-authorized `source: 'custom'` PCM loader for acoustic comparison. See [the acoustic autoplay API guide](docs/api-reference.md#adaptive-acoustic-autoplay) for sample budgets, authorization, cancellation and cache limits.
+
 ## NodeLink beyond playback
 
 NodeLink's native extensions are intentionally exposed as backend-specific operations.
