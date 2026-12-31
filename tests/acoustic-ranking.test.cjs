@@ -22,7 +22,7 @@ function setup() {
   const run = (options, signal = new AbortController().signal) => acousticRecommendations(node,player,seed,candidates,options,signal,()=>true);
   return {node,manager,player,seed,candidates,run};
 }
-test('native PCM is opt-in, never fetched on Lavalink, and ranked on a supported node', async () => {
+test('native PCM is never fetched on Lavalink and ranks on a supported node', async () => {
   const {node,candidates,run} = setup();
   const requests = [], streams = [];
   node.rest.loadStream = async (payload, options) => {
@@ -65,4 +65,28 @@ test('disabled providers and live seed skip PCM acquisition', async () => {
   manager.options.sources.disabledSources=[];
   assert.equal(await acousticRecommendations(node,player,track('live','local',true),candidates,options,new AbortController().signal,()=>true),candidates);
   assert.equal(reads,0);
+});
+
+test('adaptive defaults use native PCM and preserve traditional fallback on Lavalink', async () => {
+  const {node,candidates,run} = setup();
+  let reads = 0;
+  node.rest.loadStream = async payload => {
+    reads++;
+    return {stream:pcm(payload.encodedTrack === 'different' ? 2600 : 440)};
+  };
+  assert.equal(await run(undefined),candidates);
+  assert.equal(reads,0);
+  node.isNodeLink = true;
+  assert.deepEqual(await run(undefined),[candidates[1]]);
+  assert.equal(reads,3);
+});
+test('strict fallback returns no automatic candidate for missing audio, incompatible backend and timeout', async () => {
+  const {node,candidates,run} = setup();
+  assert.deepEqual(await run({fallback:'none'}),[]);
+  assert.equal(await run({fallback:'traditional'}),candidates);
+  node.isNodeLink = true;
+  node.rest.loadStream = async ()=>{throw new Error('unavailable');};
+  assert.deepEqual(await run({fallback:'none'}),[]);
+  const options = {source:'custom',fallback:'none',timeoutMs:100,loadPcm:()=>new Promise(()=>{})};
+  assert.deepEqual(await run(options),[]);
 });

@@ -84,3 +84,28 @@ test('time budget, unavailable audio and metadata preferences preserve ordinary 
   assert.equal(reads, 0);
   assert.equal(requests.filter(r => r.payload.track?.encoded).at(-1).payload.track.encoded, 'encoded-similar');
 });
+
+test('the default adaptive strategy ranks NodeLink PCM and explicit false disables PCM reads', async t => {
+  const {manager,node,player,requests} = createPlayer(t);
+  node.isNodeLink = true;
+  let reads = 0;
+  node.rest.loadStream = async payload => {
+    reads++;
+    return {stream:tone(payload.encodedTrack === 'encoded-different' ? 2600 : 440)};
+  };
+  player.recommendations = candidates();
+  assert.equal(await AutoPlayManager.play(node, player, createTrack('seed')), true);
+  assert.equal(requests.filter(r=>r.payload.track?.encoded).at(-1).payload.track.encoded,'encoded-similar');
+  assert.equal(reads,3);
+  manager.options.acousticRecommendations = false;
+  player.recommendations = candidates();
+  assert.equal(await AutoPlayManager.play(node, player, createTrack('seed')),true);
+  assert.equal(reads,3);
+});
+test('strict acoustic fallback does not select a track on an unsupported node', async t => {
+  const {manager,node,player,requests} = createPlayer(t);
+  manager.options.acousticRecommendations = {fallback:'none'};
+  player.recommendations = candidates();
+  assert.equal(await AutoPlayManager.play(node, player, createTrack('seed')),false);
+  assert.equal(requests.filter(r=>r.payload.track?.encoded).length,0);
+});

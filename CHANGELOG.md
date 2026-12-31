@@ -4,7 +4,7 @@ This changelog documents published releases and unreleased development changes.
 
 ## [Unreleased]
 
-- Add an opt-in bounded acoustic autoplay ranker for authorized NodeLink raw PCM or application-supplied PCM, with FFT band/chroma descriptors, approximate tempo, guild-scoped profile cache, cancellation and metadata-only fallback. No change to default autoplay or published packages.
+- Add a bounded, default-strategy acoustic autoplay ranker for authorized NodeLink raw PCM or application-supplied PCM, with FFT band/chroma descriptors, approximate tempo, guild-scoped profile cache, cancellation and metadata-only fallback. Autoplay remains disabled unless enabled, but uses adaptive acoustic ranking on capable NodeLink nodes when enabled; configurable traditional/no-fallback and explicit metadata-only mode. No change to published packages.
 
 ## [5.4.0-dev.2] — 2026-12-31
 

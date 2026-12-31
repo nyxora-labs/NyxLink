@@ -28,7 +28,8 @@ export interface AcousticProfile {
 
 ```ts
 export interface AcousticRecommendationOptions {
-    source: 'nodelink' | 'custom';
+    source?: 'nodelink' | 'custom';
+    fallback?: 'traditional' | 'none';
     loadPcm?: (track: Readonly<{
         encoded: string;
         identifier: string;
@@ -2123,7 +2124,7 @@ export interface IManagerNodeConfig {
 export interface IManagerOptionsConfig {
     recommendations?: import('../autoplay/RecommendationPreference').RecommendationPreferences;
     recommendationDiscovery?: import('../autoplay/RecommendationDiscovery').RecommendationDiscoveryOptions;
-    acousticRecommendations?: import('../autoplay/AcousticRecommendation').AcousticRecommendationOptions;
+    acousticRecommendations?: import('../autoplay/AcousticRecommendation').AcousticRecommendationOptions | false;
     logging?: AuroraEventOptions;
     telemetry?: OpenTelemetryOptions;
     clientName?: string;

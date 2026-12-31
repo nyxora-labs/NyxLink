@@ -8,8 +8,10 @@ import type { AcousticProfile } from './AcousticProfile';
 import { isDisabledSource } from '../tracks/SourcePolicy';
 
 export interface AcousticRecommendationOptions {
-    /** Opt-in NodeLink decoded stream or an application-authorized PCM source. */
-    source: 'nodelink' | 'custom';
+    /** Native NodeLink PCM by default, or an application-authorized PCM source. */
+    source?: 'nodelink' | 'custom';
+    /** Traditional recommendations (default), or end the queue without autoplay. */
+    fallback?: 'traditional' | 'none';
     loadPcm?: (track: Readonly<{ encoded: string; identifier: string; source: string }>,
         context: Readonly<{ guildId: string; nodeId: string; signal: AbortSignal; maxDurationMs: number }>) => Readable | undefined | Promise<Readable | undefined>;
     sampleMs?: number;
@@ -22,11 +24,13 @@ export interface AcousticRecommendationOptions {
 interface Settings { sampleMs: number; maxCandidates: number; timeoutMs: number; cacheEntries: number; cacheTtlMs: number }
 interface State {
     options: AcousticRecommendationOptions;
+    loader: AcousticRecommendationOptions['loadPcm'];
     settings: string;
     inFlight: number;
     cache: Map<string, { expires: number; profile: AcousticProfile }>;
 }
 const states = new WeakMap<object, State>();
+const DEFAULT_ACOUSTIC_OPTIONS: AcousticRecommendationOptions = Object.freeze({ source: 'nodelink', fallback: 'traditional' });
 
 function parse(options: AcousticRecommendationOptions): Settings {
     const bounded = (value: number | undefined, fallback: number, min: number, max: number) => {
@@ -34,7 +38,8 @@ function parse(options: AcousticRecommendationOptions): Settings {
         if (!Number.isSafeInteger(n) || n < min || n > max) throw new RangeError('Invalid acoustic recommendation limit');
         return n;
     };
-    if (!options || !['nodelink', 'custom'].includes(options.source) ||
+    if (!options || !['nodelink', 'custom'].includes(options.source ?? 'nodelink') ||
+        !['traditional', 'none'].includes(options.fallback ?? 'traditional') ||
         (options.source === 'custom' && typeof options.loadPcm !== 'function')) throw new TypeError('Invalid acoustic recommendation source');
     return {
         sampleMs: bounded(options.sampleMs, 6000, 1000, MAX_ACOUSTIC_SAMPLE_MS),
@@ -64,23 +69,26 @@ async function sample(stream: Readable, sampleMs: number, signal: AbortSignal): 
     } finally { if (!stream.destroyed) stream.destroy(); }
 }
 
-/** Optional ranking, constrained to the metadata-preferred candidates; no playback side effects. */
+/** Adaptive ranking, constrained to the metadata-preferred candidates; no playback side effects. */
 export async function acousticRecommendations(node: Node, player: Player, seed: Track, candidates: Track[],
     options: AcousticRecommendationOptions | undefined, parent: AbortSignal, active: () => boolean): Promise<Track[]> {
-    if (!options || candidates.length < 2 || parent.aborted || !active()) return candidates;
+    const config = options ?? DEFAULT_ACOUSTIC_OPTIONS;
+    const fallback = config.fallback === 'none' ? [] : candidates;
+    if (candidates.length < 2 || parent.aborted || !active()) return fallback;
     let settings: Settings;
-    try { settings = parse(options); } catch { return candidates; }
-    if (options.source === 'nodelink' && !node.isNodeLink) return candidates;
+    try { settings = parse(config); } catch { return fallback; }
+    const source = config.source ?? 'nodelink', loader = config.loadPcm;
+    if (source === 'nodelink' && !node.isNodeLink) return fallback;
     let state = states.get(player.manager);
-    const fingerprint = JSON.stringify(settings);
+    const fingerprint = JSON.stringify({ ...settings, source, fallback: config.fallback ?? 'traditional' });
     if (!state) {
-        state = { options, settings: fingerprint, inFlight: 0, cache: new Map() };
+        state = { options: config, loader, settings: fingerprint, inFlight: 0, cache: new Map() };
         states.set(player.manager, state);
     }
-    if (state.options !== options || state.settings !== fingerprint) {
-        state.options = options; state.settings = fingerprint; state.cache.clear();
+    if (state.options !== config || state.loader !== loader || state.settings !== fingerprint) {
+        state.options = config; state.loader = loader; state.settings = fingerprint; state.cache.clear();
     }
-    if (state.inFlight >= 2) return candidates;
+    if (state.inFlight >= 2) return fallback;
     const current = state;
     current.inFlight++;
     const controller = new AbortController();
@@ -89,7 +97,7 @@ export async function acousticRecommendations(node: Node, player: Player, seed: 
     const session = node.sessionId, socket = node.socket, backend = node.backend;
     const valid = () => !signal.aborted && active() && player.node === node && !node.destroyed && !player.manager.destroyed &&
         node.sessionId === session && node.socket === socket && node.backend === backend &&
-        current.options === options && current.settings === fingerprint;
+        current.options === config && current.loader === loader && current.settings === fingerprint;
     const get = async (track: Track): Promise<AcousticProfile | undefined> => {
         if (!valid()) return undefined;
         const info = track.getInfo();
@@ -103,8 +111,8 @@ export async function acousticRecommendations(node: Node, player: Player, seed: 
         }
         let stream: Readable | undefined;
         try {
-            if (options.source === 'custom') {
-                stream = await options.loadPcm!(Object.freeze({ encoded: track.encoded, identifier: info.identifier, source: info.sourceName }),
+            if (source === 'custom') {
+                stream = await loader!(Object.freeze({ encoded: track.encoded, identifier: info.identifier, source: info.sourceName }),
                     Object.freeze({ guildId: player.guildId, nodeId: node.identifier, signal, maxDurationMs: settings.sampleMs }));
             } else {
                 const response = await node.rest.loadStream({ encodedTrack: track.encoded, format: 'raw', position: 0 }, { signal, timeoutMs: settings.timeoutMs });
@@ -127,14 +135,14 @@ export async function acousticRecommendations(node: Node, player: Player, seed: 
     };
     const ranking = async (): Promise<Track[]> => {
         const previous = await get(seed);
-        if (!previous || !valid()) return candidates;
+        if (!previous || !valid()) return fallback;
         const scores: Array<{ track: Track; score: number }> = [];
         for (const candidate of candidates.slice(0, settings.maxCandidates)) {
-            if (!valid()) return candidates;
+            if (!valid()) return fallback;
             const profile = await get(candidate);
             if (profile) scores.push({ track: candidate, score: compareAcousticProfiles(previous, profile) });
         }
-        if (scores.length < 2 || !valid()) return candidates;
+        if (scores.length < 2 || !valid()) return fallback;
         const best = Math.max(...scores.map(entry => entry.score));
         return scores.filter(entry => Math.abs(entry.score - best) <= 0.015).map(entry => entry.track);
     };
@@ -142,11 +150,11 @@ export async function acousticRecommendations(node: Node, player: Player, seed: 
     // Its slot is retained until that callback actually settles, bounding stuck work.
     let onAbort: (() => void) | undefined;
     const aborted = new Promise<Track[]>(resolve => {
-        onAbort = () => resolve(candidates);
+        onAbort = () => resolve(fallback);
         signal.addEventListener('abort', onAbort, { once: true });
         if (signal.aborted) onAbort();
     });
-    const work = ranking().catch(() => candidates).finally(() => { current.inFlight--; });
+    const work = ranking().catch(() => fallback).finally(() => { current.inFlight--; });
     try { return await Promise.race([work, aborted]); }
     finally { clearTimeout(timer); if (onAbort) signal.removeEventListener('abort', onAbort); }
 }
