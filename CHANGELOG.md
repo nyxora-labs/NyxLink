@@ -2,9 +2,9 @@
 
 This changelog documents published releases and unreleased development changes.
 
-## [Unreleased — 5.4.0-dev.2 preparation]
+## [5.4.0-dev.2] — 2026-12-31
 
-> Development channel only. This entry remains unreleased until the exact package is approved and visible in npm.
+> Development channel only. Published through OIDC and [verified from the public npm registry on Node.js 22/24](https://github.com/nyxora-labs/NyxLink/actions/runs/52904045060/attempts/2). Source: [`608bc2e`](https://github.com/nyxora-labs/NyxLink/commit/608bc2e9beef7ce7b2fd09fc5d13cc020ede1030). No change to stable or next.
 
 ### Audio engines and robustness
 
