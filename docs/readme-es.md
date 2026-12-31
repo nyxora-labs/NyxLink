@@ -86,7 +86,7 @@ Consulta las [versiones publicadas en npm](https://www.npmjs.com/package/nyxlink
 | Release candidate | `npm install nyxlink@next` |
 | Desarrollo | `npm install nyxlink@dev` |
 
-**5.4.0-dev.2** está publicada en el canal `dev`. La [aceptación pública del paquete](https://github.com/nyxora-labs/NyxLink/actions/runs/52904045060/attempts/2) verificó el archivo, los canales e instalación aislada en Node.js 22/24. Consulta los indicadores del registro para conocer las versiones reales.
+La compilación de desarrollo 5.4.0-dev.3 incorpora el autoplay acústico adaptativo. Consulta los indicadores del registro para conocer las versiones realmente publicadas. La [aceptación pública de 5.4.0-dev.2](https://github.com/nyxora-labs/NyxLink/actions/runs/52904045060/attempts/2) verificó el archivo, los canales e instalación aislada en Node.js 22/24.
 
 | Backend | Evidencia |
 | --- | --- |

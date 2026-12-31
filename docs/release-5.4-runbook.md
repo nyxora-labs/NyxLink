@@ -1,12 +1,12 @@
 # NyxLink 5.4 release gates
 
-Current source line: 5.4.0-dev.1 on dev. Historical 5.3 tags and npm channels remain unchanged. Release workflows now accept future numeric stable and RC tags, reject development tags, and validate the exact SemVer with release-policy.cjs.
+Current development release preparation: 5.4.0-dev.3. Historical 5.3 tags and npm channels remain unchanged. Release workflows now accept future numeric stable and RC tags, reject development tags, and validate the exact SemVer with release-policy.cjs.
 
 1. Audit the public API against v5.3.0 and keep additive changes compatible; incompatible changes require a major-version decision.
 2. Verify the actual generated public API, strict types, Node 22/24 regression suites, packaging and production dependency audit.
 3. Verify pinned baseline/modern NodeLink and Lavalink, plugin integration, Redis, CodeQL, Qodana and extended endurance. Include the exact upstream accepted revision or pinned experimental fork when checking new NodeLink functionality.
 4. Real voice/listening, provider and AutoMix acceptance remain separate from protocol and fixture tests. Record untested credentials-dependent cases honestly.
-5. Recheck the public npm registry for each exact version. Keep development packages on dev, release candidates on next, and stable on latest. The existing read-only publication workflow does not publish. Do not add publishing credentials to source or logs.
+5. Recheck the public npm registry for each exact version. Keep development packages on dev, release candidates on next, and stable on latest. The explicit manual OIDC workflow supports development-only publishing; its validation-only mode does not publish. Do not add publishing credentials to source or logs.
 6. Once accepted, freeze the fully tested development revision (with QA tooling present), use a new immutable v5.4.0-rc.N annotated tag matching package.json, and publish to next through authorized npm access. Verify the installed registry package and preserve the previous latest.
 7. Once stable gates pass, use a fresh 5.4.0 commit, immutable v5.4.0 tag, matching GitHub release and npm latest. Never move existing release tags or republish a used npm version.
 
@@ -132,3 +132,10 @@ The maintainer accepted the historical Lavalink 4.2.2 XM limitation and the sepa
 
 
 Public acceptance [attempt 1](https://github.com/nyxora-labs/NyxLink/actions/runs/52904045060/attempts/1) observed the old dev tag during registry processing; the publication was not repeated. [Attempt 2](https://github.com/nyxora-labs/NyxLink/actions/runs/52904045060/attempts/2) passed both Node 22 and 24, observed `dev=5.4.0-dev.2`, `next=5.3.0-rc.2`, `latest=5.3.0`, matched the downloaded archive SHA-256 and passed the isolated public-package 21-check consumer suite. The development publication and OIDC authorization are verified. These post-publication documentation changes are not part of the immutable npm archive, whose source is the merge revision above. The RC and stable releases remain separate.
+
+
+## Adaptive autoplay development candidate — 2026-12-31
+
+The owner requested the next development npm package. [PR #55](https://github.com/nyxora-labs/NyxLink/pull/55) was merged into dev at `465f6db904ddcb8a1c87fb2dfde27e52e6ee0ed2` with identical reviewed tree. [Validation](https://github.com/nyxora-labs/NyxLink/actions/runs/52909721574) passed 1,621 tests on each Node 22 and 24; [both 600-second profiles](https://github.com/nyxora-labs/NyxLink/actions/runs/52909721553) passed. In [PR #56](https://github.com/nyxora-labs/NyxLink/pull/56) at `c430866da14ca0e7ace23b47b27932e90bb369da`, [real backend integration](https://github.com/nyxora-labs/NyxLink/actions/runs/52910807677) passed actual decoded PCM ranking on historical, modern and official NodeLink 3.10.0; the historical disabled-endpoint profile passed both fallback modes. [Node 22/24](https://github.com/nyxora-labs/NyxLink/actions/runs/52910807607) passed 1,621 tests each and checked 422 public exports. [Independent strict native seek investigation](https://github.com/nyxora-labs/NyxLink/actions/runs/52910807757) retains failure on official upstream dev and success on the experimental candidate, under the previously accepted development scope. No official seek repair is asserted. The actual decoder check is not Discord voice or commercial provider acceptance.
+
+This preparation sets `5.4.0-dev.3` and retains `publishConfig.tag=dev`. Before dispatching, require the reviewed changes and development release commit on canonical dev, a fresh successful applicable validation including extended endurance, and the workflow's exact-version public registry preflight, archive identity and SHA-256 checks. Use direct OIDC only; keep latest and next unchanged. Record public install and exact digest separately after the registry accepts the package. No publication, Git tag or RC/stable approval is established by this preparation.
