@@ -1,12 +1,14 @@
 import { observeSyncOperation } from '../observability/OpenTelemetry';
 import { NodeFailover } from "../nodes/NodeFailover";
+import { readRebalanceStats } from "../nodes/RebalanceTelemetry";
 import { NodeSelector, type NodeSelectionOptions } from "../nodes/NodeSelector";
 import { NodeHealthMonitor } from "../nodes/NodeHealthMonitor";
+import { readNodeLoadTrend, type NodeLoadTrendSnapshot } from "../nodes/NodeLoadTrend";
 import type { Manager } from "../core/Manager";
 import type { Node } from "../entities/Node";
 import type { Player } from "../entities/Player";
 import type { BackendInventoryEntry } from "../backends/BackendInventory";
-import type { IManagerNodeConfig, INodeStats } from "../typings/Interfaces";
+import type { IManagerNodeConfig, INodeStats, INodeRebalanceStats } from "../typings/Interfaces";
 import { NodeState } from "../typings/types";
 import { Structure, validate } from "../Util";
 
@@ -103,6 +105,16 @@ export class NodeManager {
                 plugins: adapter?.plugins.map(plugin => ({ ...plugin })) ?? [],
             };
         });
+    }
+
+    /** Detached recent load evidence for every registered node. */
+    public getLoadTrends(): NodeLoadTrendSnapshot[] {
+        return [...this.nodes.values()].map(node => readNodeLoadTrend(node));
+    }
+
+    /** Aggregate outcome counts for this manager's discretionary migrations. */
+    public getRebalanceStats(): INodeRebalanceStats {
+        return readRebalanceStats(this.manager);
     }
 
     public findNode(options: NodeSelectionOptions = {}): Node | undefined {

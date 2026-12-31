@@ -90,6 +90,7 @@ export class PlayerManager {
         if (blocking.some(rejection => rejection.reasons.length > 0)) throw new NoEligibleNodeError(blocking);
 
         const player = new (Structure.get("Player"))(this.manager, node, options);
+        if (restoring) player.requireQueuePreloadClear();
         this.players.set(options.guildId, player);
         
         // Update basic config fields individually to avoid overwriting existing data (like queue)
@@ -102,6 +103,10 @@ export class PlayerManager {
         if (options.autoLeave !== undefined) player.updateData("autoLeave", options.autoLeave);
         if (options.loop !== undefined) player.updateData("loop", options.loop);
         if (options.nodeSelection !== undefined) player.updateData('nodeSelection', player.nodeSelection);
+        const preferences = player.getNativeAudioPreferences();
+        for (const feature of ['queuePreload', 'crossfade', 'fading', 'loudnessNormalizer', 'ducking', 'audioTrackId'] as const) {
+            if (options[feature] !== undefined) player.updateData(feature, preferences[feature]);
+        }
 
         this.manager.emit("playerCreate", player);
         this.manager.emit("debug", `NyxLink > PlayerManager >> Player created. Guild: ${options.guildId}`);

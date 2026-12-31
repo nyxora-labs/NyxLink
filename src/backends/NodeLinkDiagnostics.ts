@@ -52,6 +52,8 @@ export interface NodeLinkWorkerSnapshot {
     eventLoopLagP95?: number;
     eventLoopLagP99?: number;
     stuckRecoveries?: number;
+    voiceConnections?: number;
+    frameStats?: { sent?: number; nulled?: number; deficit?: number; expected?: number };
 }
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const nonnegative = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
@@ -145,13 +147,24 @@ export function readNodeLinkWorkerSnapshots(value: unknown): NodeLinkWorkerSnaps
             if (!nonnegative(row.uptime)) invalid('uptime');
             result.uptime = row.uptime;
         }
-        for (const field of ['players','playingPlayers','commandQueueLength','stuckRecoveries'] as const) if (row.stats[field] !== undefined) {
+        for (const field of ['players','playingPlayers','commandQueueLength','stuckRecoveries','voiceConnections'] as const) if (row.stats[field] !== undefined) {
             if (!integer(row.stats[field])) invalid(field);
             result[field] = row.stats[field];
         }
         for (const field of ['eventLoopLag','eventLoopLagP50','eventLoopLagP95','eventLoopLagP99'] as const) if (row.stats[field] !== undefined) {
             if (!nonnegative(row.stats[field])) invalid(field);
             result[field] = row.stats[field];
+        }
+        if (row.stats.frameStats !== undefined && row.stats.frameStats !== null) {
+            if (!record(row.stats.frameStats)) invalid('frameStats');
+            const frames: NonNullable<NodeLinkWorkerSnapshot['frameStats']> = {};
+            for (const field of ['sent','nulled','deficit','expected'] as const) {
+                const value = row.stats.frameStats[field];
+                if (value === undefined) continue;
+                if (typeof value !== 'number' || !Number.isSafeInteger(value) || (field !== 'deficit' && value < 0)) invalid('frameStats '+field);
+                frames[field] = value;
+            }
+            result.frameStats = frames;
         }
         for (const [field, key, output] of [['cpu','nodelinkLoad','cpuLoad'],['memory','used','memoryUsed'],['memory','allocated','memoryAllocated']] as const) {
             const parent = row.stats[field];
@@ -200,6 +213,7 @@ const actions: readonly NodeLinkProfilerAction[] = ['forceGc','cpuStart','cpuSto
 /** Explicit, bounded commands. No arbitrary inspector binding, filenames or worker selector fallback. */
 export function profilerCommandBody(origin: string, options: NodeLinkProfilerCommandOptions): { action: NodeLinkProfilerAction; scope: NodeLinkProfilerScope; name?: string; samplingInterval?: number } {
     profilerQuery(origin, options);
+    if (Object.keys(options).some(key => !['code','scope','allowLoopbackHttp','timeoutMs','signal','confirm','action','name','samplingInterval'].includes(key))) throw new TypeError('Unsupported profiler command option');
     if (options.confirm !== true || !actions.includes(options.action)) throw new TypeError('Profiler command requires explicit confirmation and a supported action');
     if (options.scope === undefined) throw new TypeError('Profiler command requires explicit scope');
     const body: { action: NodeLinkProfilerAction; scope: NodeLinkProfilerScope; name?: string; samplingInterval?: number } = {action:options.action,scope:options.scope};

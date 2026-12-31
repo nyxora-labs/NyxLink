@@ -47,11 +47,15 @@ export function validateSourceHealth(value: unknown): asserts value is SourceHea
         !obj(value.summary) || !obj(value.sources) || !obj(value.probe)) throw new ProtocolResponseError('source health', 'envelope');
     const summary = value.summary;
     for (const key of ['total', ...statuses]) if (!count(summary[key])) invalid('summary counters');
-    for (const [source, entry] of Object.entries(value.sources)) {
+    const actual = new Map<SourceHealthStatus, number>(statuses.map(status => [status, 0]));
+    const sources = Object.entries(value.sources);
+    for (const [source, entry] of sources) {
         if (!/^[\w.-]+$/.test(source) || !obj(entry)) throw new ProtocolResponseError('source health', 'source entry');
         validateSourceHealthEntry(entry);
-
+        actual.set(entry.status, (actual.get(entry.status) ?? 0) + 1);
     }
+    // The native endpoint provides both representations in the same synchronous snapshot.
+    if (summary.total !== sources.length || statuses.some(status => summary[status] !== actual.get(status))) invalid('summary consistency');
     const p = value.probe;
     if (typeof p.enabled !== 'boolean' || typeof p.running !== 'boolean' || !number(p.intervalMs) ||
         !timestamp(p.nextRunAt) || !timestamp(p.lastRunAt) || !count(p.eligibleSources) ||
@@ -60,22 +64,58 @@ export function validateSourceHealth(value: unknown): asserts value is SourceHea
 }
 
 export function lyricsParameters(encodedTrack: string, options?: string | LyricsRequestOptions): URLSearchParams {
-    if (typeof encodedTrack !== 'string' || !encodedTrack.trim()) throw new TypeError('Lyrics require an encoded track');
+    if (typeof encodedTrack !== 'string' || !encodedTrack.trim() || encodedTrack.length > 65536 || /[\x00-\x1f\x7f]/.test(encodedTrack)) throw new TypeError('Lyrics require an encoded track');
     const params = new URLSearchParams({ encodedTrack });
     const request = typeof options === 'string' ? { lang: options } : options ?? {};
     if (!obj(request)) throw new TypeError('Invalid lyrics options');
     for (const key of ['lang','source'] as const) {
         const value = request[key];
         if (value !== undefined) {
-            if (typeof value !== 'string') throw new TypeError('Invalid lyrics option: ' + key);
+            if (typeof value !== 'string' || value.length > 128 || /[\x00-\x1f\x7f]/.test(value)) throw new TypeError('Invalid lyrics option: ' + key);
             if (value.trim()) params.set(key, value.trim());
         }
     }
-    if (request.type !== undefined) {
-        if (request.type !== 'lyrics' && request.type !== 'onlyCaptions') throw new TypeError('Invalid lyrics request type');
-        params.set('type', request.type);
+    const type: unknown = request.type;
+    if (type !== undefined) {
+        if (type !== 'lyrics' && type !== 'onlyCaptions' && type !== 'captions') throw new TypeError('Invalid lyrics request type');
+        params.set('type', type === 'captions' ? 'onlyCaptions' : type);
     }
     return params;
+}
+
+/** Native lyrics may be synced, unsynced, captions, raw Lyricsfile, empty, or a provider error.
+ * Keep provider extension fields intact; validate their known envelope and line fields.
+ */
+export function validateNodeLinkLyrics(value: unknown): void {
+    const invalid = (field: string): never => { throw new ProtocolResponseError('NodeLink lyrics', field); };
+    if (!obj(value) || !obj(value.data)) throw new ProtocolResponseError('NodeLink lyrics', 'envelope');
+    const data = value.data;
+    if (value.loadType === 'empty') {
+        if (Object.keys(data).length !== 0) invalid('empty result');
+        return;
+    }
+    if (value.loadType === 'error') {
+        if (typeof data.message !== 'string' || !optional(data.severity, v => typeof v === 'string')) invalid('provider error');
+        return;
+    }
+    if (value.loadType !== 'lyrics') invalid('loadType');
+    if (!optional(data.synced, v => typeof v === 'boolean') ||
+        !optional(data.kind, v => v === 'lyrics' || v === 'captions') ||
+        !optional(data.lyricsfile, v => typeof v === 'string') ||
+        !['introEndMs','outroStartMs'].every(k => optional(data[k], number))) invalid('metadata');
+    if (data.lines !== undefined) {
+        if (!Array.isArray(data.lines) || data.lines.length > 50000) throw new ProtocolResponseError('NodeLink lyrics', 'lines');
+        const time = (v: unknown) => v === null || v === -1 || number(v);
+        for (const line of data.lines) {
+            if (!obj(line) || typeof line.text !== 'string' ||
+                !optional(line.time, time) || !optional(line.duration, time) ||
+                !optional(line.kind, v => v === 'lyric' || v === 'instrumental') ||
+                !optional(line.words, v => Array.isArray(v) && v.every(obj)) ||
+                !optional(line.alternatives, v => Array.isArray(v) && v.every(alt =>
+                    obj(alt) && (alt.kind === 'translation' || alt.kind === 'romanization') &&
+                    typeof alt.text === 'string' && optional(alt.language, lang => typeof lang === 'string')))) invalid('line');
+        }
+    }
 }
 
 export interface SourceHealthSnapshotEvent {
@@ -156,6 +196,14 @@ export function normalizeCrossfade(value: unknown): CrossfadeOptions {
 
 /** Opt-in queue preparation, with a lead window measured in milliseconds. */
 export interface QueuePreloadOptions { enabled: boolean; leadMs?: number }
+
+/** Canonical durable preference; never retain an encoded reservation or caller metadata. */
+export function normalizeQueuePreload(value: unknown): Required<QueuePreloadOptions> {
+    if (!obj(value) || typeof value.enabled !== 'boolean' ||
+        value.leadMs !== undefined && (typeof value.leadMs !== 'number' || !Number.isSafeInteger(value.leadMs) ||
+            value.leadMs < 1000 || value.leadMs > 120000)) throw new TypeError('Invalid queue preload options');
+    return { enabled: value.enabled, leadMs: value.leadMs === undefined ? 35000 : value.leadMs };
+}
 
 
 /** NodeLink's 2026-11-22 /v4/loadstream format=formats payload. */

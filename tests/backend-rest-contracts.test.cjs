@@ -67,3 +67,65 @@ test('native connection diagnostics and encoding validate wire shapes',async t=>
  assert.deepEqual(JSON.parse(calls[4][2]),[input,input]);
  batch=['YQ=='];await assert.rejects(node.rest.encodeNodeLinkTracks([input,input]),{code:'INVALID_PROTOCOL_RESPONSE'});
 });
+
+test('native lyrics envelopes preserve provider metadata, distinguish errors and reject malformed responses before capability observation',async t=>{
+ const {node}=createPlayer(t),calls=[];
+ let status=200,body={loadType:'lyrics',data:{synced:true,kind:'lyrics',provider:'fixture',lines:[{text:'test phrase',time:0,duration:100,alternatives:[{kind:'translation',text:'fixture text'}]}],custom:{revision:1}}};
+ const server=http.createServer((req,res)=>{calls.push([req.method,req.url]);res.writeHead(status,{'content-type':'application/json'});res.end(status===204?'':JSON.stringify(body));});
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ t.after(()=>{server.closeAllConnections();return new Promise(resolve=>server.close(resolve));});
+ node.port=server.address().port;node.sessionId='lyrics-fixture';node.backend=BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true});node.isNodeLink=true;
+ const valid=body;
+ body={loadType:'lyrics',data:{lines:[{text:42}]}};
+ await assert.rejects(node.rest.loadLyrics('fixture'),{code:'INVALID_PROTOCOL_RESPONSE'});
+ assert.equal(node.backend.featureStatus('lyrics'),'unknown');
+ body=valid;
+ assert.deepEqual(await node.rest.loadLyrics('a+b',{type:'captions',lang:'es'}),valid);
+ assert.equal(new URL(calls.at(-1)[1],'http://localhost').searchParams.get('type'),'onlyCaptions');
+ body={loadType:'lyrics',data:{lyricsfile:'fixture: true'}};
+ assert.deepEqual(await node.rest.loadLyrics('fixture'),body);
+ body={loadType:'empty',data:{}};assert.deepEqual(await node.rest.loadLyrics('fixture'),body);
+ body={loadType:'error',data:{message:'fixture provider unavailable',severity:'common'}};
+ assert.deepEqual(await node.rest.loadLyrics('fixture'),body);
+ assert.equal(node.backend.featureStatus('lyrics'),'available');
+ for(const invalid of [{loadType:'unexpected',data:{}},{loadType:'empty',data:[]},{loadType:'lyrics',data:{synced:42}},{loadType:'error',data:{message:42}}]){
+  body=invalid;await assert.rejects(node.rest.loadLyrics('fixture'),{code:'INVALID_PROTOCOL_RESPONSE'});
+ }
+ body=[];assert.deepEqual(await node.rest.getNodeLinkChapters('fixture'),[]);
+ body={loadType:'empty',data:{}};assert.deepEqual(await node.rest.getNodeLinkMeaning('fixture','es'),body);
+ body={loadType:'meaning',data:{summary:'fixture explanation'}};assert.deepEqual(await node.rest.getNodeLinkMeaning('fixture'),body);
+ body={loadType:'error',data:{message:'fixture'}};status=500;
+ await assert.rejects(node.rest.getNodeLinkMeaning('fixture'),{statusCode:500});
+ assert.equal(node.backend.featureStatus('meaning'),'available');
+ status=204;
+ const guild='923456789012345678';
+ await node.rest.subscribeLyrics(guild,false);
+ assert.equal(new URL(calls.at(-1)[1],'http://localhost').searchParams.get('skipTrackSource'),'false');
+ await node.rest.unsubscribeLyrics(guild);
+ const count=calls.length;await assert.rejects(node.rest.subscribeLyrics(guild,'invalid'),TypeError);assert.equal(calls.length,count);
+});
+
+test('source health verifies one coherent snapshot and diagnostic failures do not open the playback circuit',async t=>{
+ const {node}=createPlayer(t),calls=[];
+ const {NodeCircuitBreaker}=require('../dist/src/nodes/NodeCircuitBreaker');
+ node.circuit=new NodeCircuitBreaker({failureThreshold:1,cooldownMs:1000});
+ const health={enabled:true,timestamp:100,summary:{total:1,healthy:1,degraded:0,unavailable:0,rate_limited:0,restricted:0,misconfigured:0,idle:0,unknown:0},sources:{http:{status:'healthy'}},probe:{enabled:false,intervalMs:0,nextRunAt:null,lastRunAt:null,running:false,currentSources:[],nextSources:[],eligibleSources:0}};
+ let status=200,body={...health,summary:{...health.summary,total:2}};
+ const server=http.createServer((req,res)=>{calls.push(req.url);res.writeHead(status,{'content-type':'application/json','retry-after':'3'});res.end(JSON.stringify(body));});
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ t.after(()=>{server.closeAllConnections();return new Promise(resolve=>server.close(resolve));});
+ node.port=server.address().port;node.backend=BackendDetector.detect({version:{semver:'3.10.0'},isNodelink:true});node.isNodeLink=true;
+ await assert.rejects(node.rest.getSourceHealth(),{code:'INVALID_PROTOCOL_RESPONSE'});
+ assert.equal(node.backend.featureStatus('source-health'),'unknown');
+ body={...health,summary:{...health.summary,healthy:0,degraded:1}};
+ await assert.rejects(node.rest.getSourceHealth(),{code:'INVALID_PROTOCOL_RESPONSE'});
+ body=health;assert.deepEqual(await node.rest.getSourceHealth(),health);
+ status=503;body={message:'optional service unavailable'};
+ await assert.rejects(node.rest.getSourceHealth(),{statusCode:503});
+ assert.equal(node.circuit.state,'closed');
+ status=429;body={message:'fixture throttle'};
+ await assert.rejects(node.rest.getSourceHealth(),e=>e.statusCode===429&&e.retryAfterMs===3000);
+ assert.equal(node.circuit.state,'closed');
+ assert.equal(node.backend.featureStatus('source-health'),'available');
+ assert.equal(calls.length,5);
+});

@@ -160,3 +160,48 @@ test('version inventory includes backend release only when safely formatted', as
   assert.equal(invalid.nodes[0].version, null);
   assert.doesNotMatch(JSON.stringify(invalid), /not-for-logs/);
 });
+
+test('backend search metrics remain disabled by default and disclose no fictitious gauges',async t=>{
+  const {manager,endpoint,get}=await open(t);
+  assert.deepEqual(manager.getBackendSearchStats(),{enabled:false});
+  assert.deepEqual(await (await get('/search')).json(),{enabled:false});
+  assert.equal((await fetch(endpoint.url+'/search')).status,401);
+  const metrics=await (await get('/metrics')).text();
+  assert.match(metrics,/nyxlink_backend_search_admission_enabled 0/);
+  assert.doesNotMatch(metrics,/nyxlink_backend_search_active /);
+});
+
+test('private backend search snapshot and fixed Prometheus counters reflect admission without leaking inputs',async t=>{
+  const {Manager,Node,NodeState}=require('../dist');
+  const {DatabaseManager}=require('../dist/src/managers/DatabaseManager');
+  const {deferred}=require('./helpers/player.cjs');
+  const config={host:'127.0.0.1',port:2333,password:'secret-search-password',identifier:'secret-search-node'};
+  const manager=new Manager({nodes:[config],options:{database:{type:'memory'},search:{backendConcurrency:1,backendQueueLimit:1}}});
+  manager.database=new DatabaseManager(manager);
+  const node=new Node(manager,config);node.connected=true;node.state=NodeState.READY;node.sessionId='secret-search-session';
+  manager.nodes.nodes.set(node.identifier,node);
+  const gate=deferred();t.after(async()=>{gate.resolve({loadType:'empty',data:{}});await manager.shutdown();});
+  node.rest.loadTracks=()=>gate.promise;
+  const endpoint=await manager.startPrivateMetricsServer({token:TOKEN});
+  const get=path=>fetch(endpoint.url+path,{headers:{Authorization:'Bearer '+TOKEN}});
+  const controller=new AbortController();
+  const first=manager.search({query:'secret-search-query',node:node.identifier,requester:'secret-search-user'});
+  const second=manager.search({query:'secret-queued-query',node:node.identifier,signal:controller.signal});
+  const rejected=assert.rejects(second,/abort/i);
+  await new Promise(resolve=>setImmediate(resolve));
+  await assert.rejects(manager.search({query:'overflow-query',node:node.identifier}),{code:'SEARCH_QUEUE_FULL'});
+  const json=await (await get('/search')).json();
+  assert.deepEqual(json,manager.getBackendSearchStats());
+  assert.equal(json.active,1);assert.equal(json.queued,1);assert.equal(json.rejectedFull,1);
+  const metrics=await (await get('/metrics')).text();
+  assert.match(metrics,/# TYPE nyxlink_backend_search_active gauge\nnyxlink_backend_search_active 1/);
+  assert.match(metrics,/# TYPE nyxlink_backend_search_rejected_full_total counter\nnyxlink_backend_search_rejected_full_total 1/);
+  const combined=JSON.stringify(json)+metrics;
+  for(const secret of ['secret-search-password','secret-search-node','secret-search-session','secret-search-query','secret-search-user','secret-queued-query','overflow-query',TOKEN]) assert.ok(!combined.includes(secret));
+  controller.abort();await rejected;gate.resolve({loadType:'empty',data:{}});await first;
+  const after=await (await get('/search')).json();
+  assert.equal(after.active,0);assert.equal(after.queued,0);assert.equal(after.admitted,1);assert.equal(after.settled,1);assert.equal(after.cancelledQueued,1);
+  assert.equal((await fetch(endpoint.url+'/search')).status,401);
+  await manager.shutdown();
+  assert.equal(manager.getBackendSearchStats().closed,true);
+});

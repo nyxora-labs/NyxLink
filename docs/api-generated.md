@@ -622,6 +622,7 @@ export declare abstract class BackendAdapter {
     listFeatures(): CapabilityDescription[];
     getPlugin(name: string): BackendPlugin | undefined;
     preparePlayerUpdate(payload: PlayerUpdatePayload, channelId?: string): PlayerUpdatePayload;
+    preparePlayerUpdate<T extends NodeLinkExtendedPlayerUpdate>(payload: T, channelId?: string): T;
     resolveExtension(operation: ExtensionOperation, params?: ExtensionRouteParameters): ExtensionRoute;
     recordFeature(feature: string, state: CapabilityState): void;
 }
@@ -696,6 +697,46 @@ export type BackendInventoryEntry = {
 
 ```ts
 export type BackendKind = 'lavalink' | 'nodelink';
+```
+
+## BackendPlayerSnapshot
+
+[Source declaration](../src/backends/BackendPlayerSnapshot.ts)
+
+```ts
+export interface BackendPlayerSnapshot {
+    backend: BackendKind;
+    guildId: string;
+    track: BackendPlayerTrackSnapshot | null;
+    volume: number;
+    paused: boolean;
+    state: {
+        time: number;
+        position: number;
+        connected: boolean;
+        ping: number;
+    };
+    voiceChannelId?: string | null;
+    filters?: Partial<IFilters>;
+    loudnessNormalizer?: boolean;
+}
+```
+
+## BackendPlayerTrackSnapshot
+
+[Source declaration](../src/backends/BackendPlayerSnapshot.ts)
+
+```ts
+export interface BackendPlayerTrackSnapshot {
+    identifier: string;
+    sourceName: string;
+    title: string;
+    author: string;
+    length: number;
+    position: number;
+    isSeekable: boolean;
+    isStream: boolean;
+}
 ```
 
 ## BackendPlugin
@@ -834,6 +875,29 @@ export declare class BackendPluginRouteRegistry {
     list(): Omit<BackendPluginRoute<unknown>, 'decode'>[];
     close(): void;
 }
+```
+
+## BackendSearchStats
+
+[Source declaration](../src/search/SearchAdmission.ts)
+
+```ts
+export type BackendSearchStats = {
+    enabled: false;
+} | {
+    enabled: true;
+    closed: boolean;
+    concurrency: number;
+    queueLimit: number;
+    active: number;
+    queued: number;
+    peakActive: number;
+    peakQueued: number;
+    admitted: number;
+    settled: number;
+    rejectedFull: number;
+    cancelledQueued: number;
+};
 ```
 
 ## BootstrapOptions
@@ -1262,6 +1326,10 @@ export declare class Filters implements IFilters {
     highpass?: IHighPass;
     phaser?: IPhaser;
     spatial?: ISpatial;
+    reverb?: IReverb;
+    flanger?: IFlanger;
+    phonograph?: IPhonograph;
+    tesseract?: ITesseract;
     pluginFilters?: Record<string, any>;
     constructor(player: Player);
     get available(): string[];
@@ -1294,6 +1362,10 @@ export declare class Filters implements IFilters {
     setHighPass(highpass?: IHighPass): this;
     setPhaser(phaser?: IPhaser): this;
     setSpatial(spatial?: ISpatial): this;
+    setReverb(reverb?: IReverb): this;
+    setFlanger(flanger?: IFlanger): this;
+    setPhonograph(phonograph?: IPhonograph): this;
+    setTesseract(tesseract?: ITesseract): this;
     setSpeed(speed: number): this;
     setPitch(pitch: number): this;
     remove(filterName: string): this;
@@ -1305,8 +1377,14 @@ export declare class Filters implements IFilters {
         compatibleOnly?: boolean;
         suspended?: string[];
     }): IFilters;
+    getCrossBackendPortability(target: Node): {
+        portable: boolean;
+        transferable: string[];
+        blocked: string[];
+    };
     apply(options?: {
         compatibleOnly?: boolean;
+        transitions?: NodeLinkFilterTransitions;
     }): Promise<Player>;
 }
 ```
@@ -1576,6 +1654,7 @@ export interface IChorus {
 
 ```ts
 export interface ICompressor {
+    makeupGain?: number;
     threshold?: number;
     ratio?: number;
     attack?: number;
@@ -1714,7 +1793,25 @@ export interface IFilters {
     highpass?: IHighPass;
     phaser?: IPhaser;
     spatial?: ISpatial;
+    reverb?: IReverb;
+    flanger?: IFlanger;
+    phonograph?: IPhonograph;
+    tesseract?: ITesseract;
     pluginFilters?: Record<string, any>;
+}
+```
+
+## IFlanger
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export interface IFlanger {
+    rate?: number;
+    depth?: number;
+    feedback?: number;
+    delay?: number;
+    mix?: number;
 }
 ```
 
@@ -1896,6 +1993,7 @@ export interface IManagerEvents {
     playersMoved: (players: Player[], oldNode: Node, newNode: Node) => void;
     playersOrphaned: (players: Player[], deadNode: Node) => void;
     playerNodeFailover: (player: Player, report: INodeFailoverReport) => void;
+    playerNodeRebalance: (player: Player, report: INodeRebalanceReport) => void;
     playerTriggeredPlay: (player: Player, track: Track) => void;
     playerTriggeredPause: (player: Player) => void;
     playerTriggeredResume: (player: Player) => void;
@@ -1932,6 +2030,8 @@ export interface IManagerEvents {
     streamMetadata: (player: Player, payload?: any) => void;
     eternalBoxInfo: (player: Player, payload?: any) => void;
     eternalBoxJump: (player: Player, payload?: any) => void;
+    nodeLinkStreamEvent: (player: Player, observation: import('../backends/NodeLinkStreamEvents').NodeLinkStreamObservation) => void;
+    nodeLinkControlEvent: (player: Player, observation: import('../backends/NodeLinkControlEvents').NodeLinkControlObservation) => void;
 }
 ```
 
@@ -2115,6 +2215,10 @@ export interface INodeFailoverReport {
     suspendedFeatures?: readonly string[];
     manualPreloadDiscarded?: boolean;
     mixRecovery?: import('../players/MixRecovery').MixRecoveryReport;
+    targetVerification?: {
+        status: 'verified' | 'partial' | 'mismatch' | 'unavailable' | 'unsupported' | 'cancelled';
+        observation?: import('../players/PlaybackStateReconciliation').PlaybackStateReconciliation;
+    };
 }
 ```
 
@@ -2126,10 +2230,12 @@ export interface INodeFailoverReport {
 export interface INodeOptions {
     retryJitter?: number;
     recoveryConcurrency?: number;
+    recoveryConcurrencyPerNode?: number;
     recoveryQueueLimit?: number;
     circuitBreaker?: CircuitBreakerOptions | false;
     failover?: FailoverOptions;
     mixRecovery?: import('../players/MixRecovery').MixRecoveryOptions;
+    verifyMigrationTarget?: boolean;
     maxStatsAgeMs?: number;
     selectionStrategy?: NodeSortStrategy;
     retryDelay?: number;
@@ -2139,6 +2245,43 @@ export interface INodeOptions {
     maxMemoryUsage?: number;
     autoMovePlayers?: boolean;
     autoRebalance?: boolean;
+    autoRebalancePlaying?: boolean;
+    autoRebalancePlayingNodeLink?: boolean;
+    autoRebalanceCrossBackend?: boolean;
+    autoRebalanceCrossBackendQueue?: boolean;
+    autoRebalanceCrossBackendFilters?: boolean;
+    autoRebalanceCrossBackendModulation?: boolean;
+}
+```
+
+## INodeRebalanceReport
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export interface INodeRebalanceReport {
+    source: string;
+    target: string;
+    backend: BackendKind | 'unknown';
+    status: 'recovered' | 'failed' | 'cancelled';
+    reason: 'migrated' | 'transfer-rejected' | 'transfer-error' | 'intent-cancelled' | 'destination-unavailable' | 'native-state-unsafe' | 'native-state-unavailable';
+    durationMs: number;
+}
+```
+
+## INodeRebalanceStats
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export interface INodeRebalanceStats {
+    enabled: boolean;
+    attempts: number;
+    inFlight: number;
+    recovered: number;
+    failed: number;
+    cancelled: number;
+    lastDurationMs?: number;
 }
 ```
 
@@ -2161,6 +2304,26 @@ export interface INodeStats {
         cores: number;
         systemLoad: number;
         lavalinkLoad: number;
+        nodelinkLoad?: number;
+    };
+    frameStats?: {
+        sent: number;
+        nulled: number;
+        deficit: number;
+        expected?: number;
+    } | null;
+    detailedStats?: {
+        api: {
+            requests: Record<string, number | undefined>;
+            errors: Record<string, number | undefined>;
+        };
+        sources: Record<string, {
+            success: number;
+            failure: number;
+        }>;
+        playback: {
+            events: Record<string, number>;
+        };
     };
 }
 ```
@@ -2239,6 +2402,7 @@ export type IpBlockType = "Inet4Address" | "Inet6Address";
 
 ```ts
 export interface IPhaser {
+    delay?: number;
     stages?: number;
     rate?: number;
     depth?: number;
@@ -2246,6 +2410,22 @@ export interface IPhaser {
     mix?: number;
     minFrequency?: number;
     maxFrequency?: number;
+}
+```
+
+## IPhonograph
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export interface IPhonograph {
+    frequency?: number;
+    depth?: number;
+    crackle?: number;
+    flutter?: number;
+    room?: number;
+    micAgc?: number;
+    drive?: number;
 }
 ```
 
@@ -2267,6 +2447,12 @@ export interface IPlayerConfig {
     autoLeave?: boolean;
     loop?: "off" | "track" | "queue";
     loopCount?: number;
+    queuePreload?: QueuePreloadOptions;
+    crossfade?: CrossfadeOptions;
+    fading?: NodeLinkFadingOptions;
+    loudnessNormalizer?: boolean;
+    ducking?: boolean;
+    audioTrackId?: string;
     current?: TrackSnapshot | {
         encoded: string;
         requester: any;
@@ -2397,6 +2583,21 @@ export interface IRESTOptions {
 }
 ```
 
+## IReverb
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export interface IReverb {
+    roomSize?: number;
+    damping?: number;
+    wetLevel?: number;
+    dryLevel?: number;
+    width?: number;
+    mix?: number;
+}
+```
+
 ## IRotation
 
 [Source declaration](../src/typings/Interfaces.ts)
@@ -2441,6 +2642,8 @@ export interface IRoutePlannerStatus {
 ```ts
 export interface ISearchOptions {
     deduplicate?: boolean;
+    backendConcurrency?: number;
+    backendQueueLimit?: number;
     trackResolution?: import('../tracks/MetadataTrackResolver').MetadataResolutionOptions;
     sourceHealth?: boolean;
     timeoutMs?: number;
@@ -2448,6 +2651,7 @@ export interface ISearchOptions {
     cache?: {
         ttlMs: number;
         maxEntries?: number;
+        maxBytes?: number;
     };
     resolver?: (query: ISearchQuery, node: Node) => Promise<IRESTLoadTracks | null>;
     defaultPlatform?: "youtube" | "youtubemusic" | "soundcloud" | "local";
@@ -2486,6 +2690,9 @@ export interface ISourceOptions {
 
 ```ts
 export interface ISpatial {
+    x?: number;
+    y?: number;
+    z?: number;
     depth?: number;
     rate?: number;
 }
@@ -2510,6 +2717,16 @@ export interface ISpotifyOptions {
     limitLoadPlaylistPage?: number;
     limitLoadAlbumPage?: number;
     limitLoadRecommendations?: number;
+}
+```
+
+## ITesseract
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export interface ITesseract {
+    rotationHz?: number;
 }
 ```
 
@@ -2673,6 +2890,32 @@ export declare class LavalinkAdapter extends BackendAdapter {
     readonly kind: "lavalink";
     constructor(version: string, capabilities: Set<string>, plugins?: readonly BackendPlugin[]);
 }
+```
+
+## LavalinkMetricsOptions
+
+[Source declaration](../src/backends/BackendRestContracts.ts)
+
+```ts
+export interface LavalinkMetricsOptions extends BackendInfoOptions {
+    endpoint?: string;
+}
+```
+
+## LavalinkRoutePlannerSnapshot
+
+[Source declaration](../src/backends/RoutePlannerContracts.ts)
+
+```ts
+export type LavalinkRoutePlannerSnapshot = {
+    backend: 'lavalink';
+    enabled: false;
+} | {
+    backend: 'lavalink';
+    enabled: true;
+    class: RoutePlannerType;
+    details: IRoutePlannerDetails;
+};
 ```
 
 ## lavalinkSponsorBlockCategories
@@ -3088,6 +3331,7 @@ export declare class Manager extends EventEmitter<IManagerEvents> {
     useGuildLeases(options: GuildOwnershipOptions): this;
     startPrivateMetricsServer(options: PrivateMetricsOptions): Promise<PrivateMetricsServer>;
     detachLogger(): void;
+    getBackendSearchStats(): BackendSearchStats;
     startPerformanceMonitor(options?: PerformanceMonitorOptions): PerformanceMonitor;
     useExtension(extension: NyxExtension, options?: ExtensionOptions): Promise<() => Promise<void>>;
     removeExtension(name: string): Promise<boolean>;
@@ -3250,6 +3494,33 @@ export interface MusicSnapshot {
 }
 ```
 
+## NativeAudioReadbackStatus
+
+[Source declaration](../src/players/NativeAudioReconciliation.ts)
+
+```ts
+export type NativeAudioReadbackStatus = 'unconfigured' | 'unsupported' | 'unobservable' | 'unknown' | 'match' | 'mismatch';
+```
+
+## NativeAudioReconciliation
+
+[Source declaration](../src/players/NativeAudioReconciliation.ts)
+
+```ts
+export interface NativeAudioReconciliation {
+    backend: 'lavalink' | 'nodelink' | 'unknown';
+    version?: string;
+    result: 'read' | 'unsupported' | 'unverified' | 'unavailable' | 'invalid-response' | 'busy';
+    controls: {
+        fading: NativeAudioReadbackStatus;
+        crossfade: NativeAudioReadbackStatus;
+        loudnessNormalizer: NativeAudioReadbackStatus;
+        ducking: NativeAudioReadbackStatus;
+        nextTrack: NativeAudioReadbackStatus;
+    };
+}
+```
+
 ## Node
 
 [Source declaration](../src/entities/Node.ts)
@@ -3293,7 +3564,9 @@ export declare class Node {
     draining: boolean;
     constructor(manager: Manager, config: IManagerNodeConfig);
     get latency(): number;
+    get latencyMeasuredAt(): number | undefined;
     get health(): import("../nodes/NodeHealthMonitor").NodeHealth;
+    get loadTrend(): NodeLoadTrendSnapshot;
     assertFeature(feature: string): void;
     getPenalties(): number;
     ping(): Promise<number>;
@@ -3379,7 +3652,9 @@ export declare class NodeCircuitBreaker {
     constructor(options?: CircuitBreakerOptions | false);
     get state(): CircuitState;
     get retryAt(): number;
+    invalidateContext(): void;
     run<T>(operation: () => Promise<T>): Promise<T>;
+    run<T>(operation: () => Promise<T>, isCurrent: () => boolean): Promise<T>;
 }
 ```
 
@@ -3402,6 +3677,7 @@ export type NodeHealth = {
     state: 'healthy' | 'unhealthy' | 'unknown' | 'unavailable' | 'draining';
     reason: string;
     cpuPercent?: number;
+    cpuMetric?: 'utilization' | 'load-average-per-core';
     memoryPercent?: number;
 };
 ```
@@ -3439,6 +3715,14 @@ export interface NodeLinkAdminOptions {
     timeoutMs?: number;
     signal?: AbortSignal;
 }
+```
+
+## NodeLinkAnimatedFilter
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export type NodeLinkAnimatedFilter = 'equalizer' | 'karaoke' | 'timescale' | 'tremolo' | 'vibrato' | 'rotation' | 'distortion' | 'channelMix' | 'lowPass' | 'echo' | 'chorus' | 'compressor' | 'highpass' | 'phaser' | 'spatial' | 'reverb' | 'flanger' | 'phonograph' | 'tesseract';
 ```
 
 ## NodeLinkAudioProcessingSnapshot
@@ -3505,6 +3789,68 @@ export type NodeLinkConnectionSnapshot = {
 };
 ```
 
+## NodeLinkControlObservation
+
+[Source declaration](../src/backends/NodeLinkControlEvents.ts)
+
+```ts
+export type NodeLinkControlObservation = {
+    kind: 'volume';
+    guildId: string;
+    volume: number;
+} | {
+    kind: 'seek';
+    guildId: string;
+    positionMs: number;
+    deltaMs: number;
+} | {
+    kind: 'pause';
+    guildId: string;
+    paused: boolean;
+} | {
+    kind: 'created';
+    guildId: string;
+    volume: number;
+    paused: boolean;
+    connected: boolean;
+} | {
+    kind: 'destroyed' | 'reconnecting' | 'connected';
+    guildId: string;
+};
+```
+
+## NodeLinkDecodedStreamInfo
+
+[Source declaration](../src/backends/NodeLinkDecodedStream.ts)
+
+```ts
+export interface NodeLinkDecodedStreamInfo {
+    format: 'raw' | 'wav';
+    statusCode: 200 | 206;
+    acceptRanges: 'bytes' | 'none';
+    contentLength?: number;
+    contentRange?: {
+        start: number;
+        end: number;
+        total: number;
+    };
+}
+```
+
+## NodeLinkDecodedStreamOptions
+
+[Source declaration](../src/backends/NodeLinkDecodedStream.ts)
+
+```ts
+export interface NodeLinkDecodedStreamOptions {
+    format?: 'raw' | 'pcm' | 'wav';
+    position?: number;
+    range?: string;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+}
+```
+
 ## NodeLinkDiscoveryOptions
 
 [Source declaration](../src/backends/NodeLinkSearchContracts.ts)
@@ -3541,6 +3887,163 @@ export declare const nodeLinkDiscoveryTypes: readonly [
 ];
 ```
 
+## NodeLinkDuckingOptions
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export interface NodeLinkDuckingOptions {
+    enabled?: boolean;
+    duration?: number;
+    targetVolume?: number;
+    curve?: NodeLinkFadingCurve;
+}
+```
+
+## NodeLinkEternalBoxMetadata
+
+[Source declaration](../src/backends/NodeLinkStreamEvents.ts)
+
+```ts
+export interface NodeLinkEternalBoxMetadata {
+    id: string;
+    service?: string | null;
+    analysisSummary?: Partial<Record<'durationMs' | 'beats' | 'bars' | 'sections' | 'tatums' | 'segments', number | null>> | null;
+    spotify?: (Partial<Record<'id' | 'url' | 'isrc' | 'artworkUrl' | 'previewUrl', string | null>> & {
+        durationMs?: number | null;
+    }) | null;
+    links?: Partial<Record<'jukeboxPage' | 'analysisUrl' | 'streamUrl' | 'ogAudioSource' | 'spotifyUrl', string | null>>;
+}
+```
+
+## NodeLinkExtendedPlayerUpdate
+
+[Source declaration](../src/backends/ProtocolContracts.ts)
+
+```ts
+export type NodeLinkExtendedPlayerUpdate = Omit<NodeLinkPlayerUpdate, 'filters' | 'fading' | 'nextTrack'> & {
+    filters?: NodeLinkFilterPayload;
+    fading?: NodeLinkFadingOptions;
+    startTime?: number;
+    nextTrack?: NodeLinkNextTrackUpdate | null;
+} & Record<string, unknown>;
+```
+
+## NodeLinkFadingCurve
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export type NodeLinkFadingCurve = FadingCurve | 'sine' | 'sinusoidal';
+```
+
+## NodeLinkFadingOptions
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export interface NodeLinkFadingOptions {
+    enabled?: boolean;
+    trackStart?: NodeLinkFadingSection;
+    trackEnd?: NodeLinkFadingSection;
+    trackStop?: NodeLinkFadingSection;
+    seek?: NodeLinkFadingSection;
+    pause?: NodeLinkFadingSection;
+    resume?: NodeLinkFadingSection;
+    ducking?: NodeLinkDuckingOptions;
+}
+```
+
+## NodeLinkFadingSection
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export interface NodeLinkFadingSection {
+    duration?: number;
+    curve?: NodeLinkFadingCurve | NodeLinkScratchStyle;
+    type?: NodeLinkFadingType;
+}
+```
+
+## NodeLinkFadingType
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export type NodeLinkFadingType = 'volume' | 'tape' | 'scratch' | 'both';
+```
+
+## NodeLinkFilterPayload
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export type NodeLinkFilterPayload = Omit<IFilters, NodeLinkAnimatedFilter> & {
+    [K in NodeLinkAnimatedFilter]?: K extends 'equalizer' ? IEqualizerBand[] | {
+        bands: IEqualizerBand[];
+        transition?: NodeLinkFilterTransition;
+    } : NonNullable<IFilters[K]> & {
+        transition?: NodeLinkFilterTransition;
+    };
+};
+```
+
+## NodeLinkFilterTransition
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export interface NodeLinkFilterTransition {
+    durationMs: number;
+    curve?: 'linear' | 'exponential' | 'sinusoidal';
+}
+```
+
+## NodeLinkFilterTransitionObservation
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export type NodeLinkFilterTransitionObservation = {
+    state: 'stored';
+    transition: NodeLinkFilterTransition;
+} | {
+    state: 'removal-marker';
+    transition?: NodeLinkFilterTransition;
+} | {
+    state: 'none' | 'unknown' | 'not-applicable';
+};
+```
+
+## NodeLinkFilterTransitions
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export type NodeLinkFilterTransitions = Partial<Record<NodeLinkAnimatedFilter, NodeLinkFilterTransition>>;
+```
+
+## NodeLinkHlsCreatedResourceInfo
+
+[Source declaration](../src/backends/NodeLinkHlsContracts.ts)
+
+```ts
+export interface NodeLinkHlsCreatedResourceInfo extends NodeLinkHlsResourceInfo {
+    sessionId: string;
+}
+```
+
+## NodeLinkHlsHeadCreateOptions
+
+[Source declaration](../src/backends/NodeLinkHlsContracts.ts)
+
+```ts
+export interface NodeLinkHlsHeadCreateOptions extends NodeLinkHlsOptions {
+    allowSessionCreation: true;
+}
+```
+
 ## NodeLinkHlsManifest
 
 [Source declaration](../src/backends/NodeLinkHlsContracts.ts)
@@ -3549,6 +4052,9 @@ export declare const nodeLinkDiscoveryTypes: readonly [
 export interface NodeLinkHlsManifest {
     sessionId: string;
     playlist: string;
+    complete?: boolean;
+    segmentCount?: number;
+    durationMs?: number;
 }
 ```
 
@@ -3574,6 +4080,59 @@ export interface NodeLinkHlsOptions {
 export interface NodeLinkHlsReadOptions {
     signal?: AbortSignal;
     timeoutMs?: number;
+}
+```
+
+## NodeLinkHlsResource
+
+[Source declaration](../src/backends/NodeLinkHlsContracts.ts)
+
+```ts
+export type NodeLinkHlsResource = {
+    kind: 'playlist';
+} | {
+    kind: 'init';
+} | {
+    kind: 'segment';
+    index: number;
+    allowPreparation: true;
+};
+```
+
+## NodeLinkHlsResourceInfo
+
+[Source declaration](../src/backends/NodeLinkHlsContracts.ts)
+
+```ts
+export interface NodeLinkHlsResourceInfo {
+    kind: 'playlist' | 'init' | 'segment';
+    contentType: 'application/vnd.apple.mpegurl' | 'video/mp4' | 'video/iso.segment';
+    contentLength: number;
+    statusCode: 200;
+    segmentIndex?: number;
+}
+```
+
+## NodeLinkIcyMetadata
+
+[Source declaration](../src/backends/NodeLinkStreamEvents.ts)
+
+```ts
+export interface NodeLinkIcyMetadata {
+    receivedAt: number;
+    icy: {
+        name: string | null;
+        description: string | null;
+        genre: string | null;
+        url: string | null;
+        bitrate: string | null;
+    };
+    metadata: {
+        raw: string;
+        streamTitle: string | null;
+        streamUrl: string | null;
+        fields: Record<string, string>;
+    };
 }
 ```
 
@@ -3900,6 +4459,24 @@ export interface NodeLinkMusicAnalysisSnapshot {
 }
 ```
 
+## NodeLinkNextTrackUpdate
+
+[Source declaration](../src/backends/ProtocolContracts.ts)
+
+```ts
+export type NodeLinkNextTrackUpdate = ({
+    encoded: string | null;
+    identifier?: never;
+} | {
+    identifier: string;
+    encoded?: never;
+}) & {
+    userData?: Record<string, unknown>;
+    audioTrackId?: string | null;
+    language?: string | null;
+};
+```
+
 ## NodeLinkOAuthTokens
 
 [Source declaration](../src/backends/BackendRestContracts.ts)
@@ -3948,14 +4525,18 @@ export interface NodeLinkPlayerTelemetry {
 export interface NodeLinkPlayerUpdate extends CommonPlayerUpdate {
     track?: PlayerTrackUpdate & {
         audioTrackId?: string;
+        language?: string | null;
     };
     nextTrack?: {
         encoded: string;
         userData?: Record<string, unknown>;
+        audioTrackId?: string | null;
+        language?: string | null;
     } | null;
     fading?: IFadingOptions;
     crossfade?: CrossfadeOptions;
     loudnessNormalizer?: boolean;
+    ducking?: boolean;
 }
 ```
 
@@ -4065,6 +4646,52 @@ export interface NodeLinkProfilerProcess {
 export type NodeLinkProfilerScope = 'all' | 'master' | 'workers' | 'sourceWorkers';
 ```
 
+## NodeLinkProfilerSequenceOptions
+
+[Source declaration](../src/backends/NodeLinkProfilerSequence.ts)
+
+```ts
+export interface NodeLinkProfilerSequenceOptions extends NodeLinkProfilerOptions {
+    action: 'all' | 'allocTop';
+    scope: NodeLinkProfilerScope;
+    confirm: true;
+    allowResourceImpact: true;
+    name?: string;
+    durationMs?: number;
+    samplingInterval?: number;
+    allowExistingSamplingStop?: true;
+}
+```
+
+## NodeLinkProfilerSequenceResult
+
+[Source declaration](../src/backends/NodeLinkProfilerSequence.ts)
+
+```ts
+export type NodeLinkProfilerSequenceResult = {
+    action: 'all';
+    scope: NodeLinkProfilerScope;
+    startedAt: number;
+    finishedAt: number;
+    steps: {
+        before: NodeLinkProfilerSnapshot;
+        gc: NodeLinkProfilerCommandResult;
+        afterGc: NodeLinkProfilerSnapshot;
+        heapSnapshot: NodeLinkProfilerCommandResult;
+    };
+} | {
+    action: 'allocTop';
+    scope: NodeLinkProfilerScope;
+    startedAt: number;
+    finishedAt: number;
+    durationMs: number;
+    steps: {
+        started: NodeLinkProfilerCommandResult;
+        stopped: NodeLinkProfilerCommandResult;
+    };
+};
+```
+
 ## NodeLinkProfilerSnapshot
 
 [Source declaration](../src/backends/NodeLinkDiagnostics.ts)
@@ -4080,6 +4707,124 @@ export interface NodeLinkProfilerSnapshot {
     workersUnavailable?: boolean;
     sourceWorkersUnavailable?: boolean;
 }
+```
+
+## NodeLinkProfilerStreamOptions
+
+[Source declaration](../src/backends/NodeLinkProfilerStream.ts)
+
+```ts
+export interface NodeLinkProfilerStreamOptions extends NodeLinkProfilerOptions {
+    allowStreaming: true;
+    intervalMs?: number;
+    sampleCount?: number;
+}
+```
+
+## NodeLinkProfilerStreamSample
+
+[Source declaration](../src/backends/NodeLinkProfilerStream.ts)
+
+```ts
+export interface NodeLinkProfilerStreamSample {
+    timestamp: number;
+    snapshot: NodeLinkProfilerSnapshot;
+    warnings: NodeLinkProfilerWarning[];
+}
+```
+
+## NodeLinkProfilerWarning
+
+[Source declaration](../src/backends/NodeLinkProfilerStream.ts)
+
+```ts
+export interface NodeLinkProfilerWarning {
+    level: 'warn';
+    type: 'heap_pressure' | 'heap_growth_spike' | 'rss_growth_spike' | 'old_space_growth_suspect';
+    pid: number | null;
+    kind: 'master' | 'worker' | 'sourceWorker';
+}
+```
+
+## NodeLinkRoutePlannerSnapshot
+
+[Source declaration](../src/backends/RoutePlannerContracts.ts)
+
+```ts
+export interface NodeLinkRoutePlannerSnapshot {
+    backend: 'nodelink';
+    class: 'BalancingIpRoutePlanner';
+    details: {
+        ipBlock: {
+            type: IpBlockType;
+            size: number;
+        };
+        failingAddresses: IFailingAddress[];
+        strategy: string;
+        currentAddress: null;
+        blockIndex: null;
+        ipIndex: null;
+    };
+}
+```
+
+## NodeLinkScratchStyle
+
+[Source declaration](../src/typings/Interfaces.ts)
+
+```ts
+export type NodeLinkScratchStyle = 'wash' | 'backspin' | 'baby' | 'start' | 'stop' | 'random';
+```
+
+## NodeLinkSourceStreamHeadInfo
+
+[Source declaration](../src/backends/NodeLinkSourceStreamHead.ts)
+
+```ts
+export type NodeLinkSourceStreamHeadInfo = {
+    format: 'formats';
+    statusCode: 200;
+    contentType: 'application/json';
+    contentLength: number;
+} | {
+    format: 'passthrough';
+    statusCode: 200 | 206;
+    contentType: string;
+    source: string;
+    sourceFormat: string;
+    protocol: string;
+    advertisedSeekable: boolean;
+    acceptRanges: 'bytes' | 'none';
+    rangeApplied: boolean;
+    contentLength?: number;
+    contentRange?: {
+        start: number;
+        end: number;
+        total?: number;
+    };
+};
+```
+
+## NodeLinkSourceStreamHeadOptions
+
+[Source declaration](../src/backends/NodeLinkSourceStreamHead.ts)
+
+```ts
+export type NodeLinkSourceStreamHeadOptions = {
+    format: 'formats';
+    allowSourceResolution: true;
+    itag?: number;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+} | {
+    format: 'passthrough';
+    allowSourceResolution: true;
+    itag?: number;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    position?: number;
+    range?: string;
+};
 ```
 
 ## NodeLinkStreamFormat
@@ -4116,6 +4861,46 @@ export interface NodeLinkStreamFormats {
     seekable: boolean;
     byteRangeSupported: boolean;
     formats: NodeLinkStreamFormat[];
+}
+```
+
+## NodeLinkStreamObservation
+
+[Source declaration](../src/backends/NodeLinkStreamEvents.ts)
+
+```ts
+export type NodeLinkStreamObservation = {
+    guildId: string;
+    track: NodeLinkStreamTrackReference;
+    kind: 'icy';
+    stream: NodeLinkIcyMetadata;
+} | {
+    guildId: string;
+    track: NodeLinkStreamTrackReference;
+    kind: 'eternalBoxInfo';
+    eternalbox: NodeLinkEternalBoxMetadata;
+} | {
+    guildId: string;
+    track: NodeLinkStreamTrackReference;
+    kind: 'eternalBoxJump';
+    eternalbox: {
+        id: string;
+        fromBeat: number;
+        toBeat: number;
+        type: 'jump' | 'loop';
+    };
+};
+```
+
+## NodeLinkStreamTrackReference
+
+[Source declaration](../src/backends/NodeLinkStreamEvents.ts)
+
+```ts
+export interface NodeLinkStreamTrackReference {
+    encoded: string;
+    identifier?: string;
+    sourceName?: string;
 }
 ```
 
@@ -4215,6 +5000,13 @@ export interface NodeLinkWorkerSnapshot {
     eventLoopLagP95?: number;
     eventLoopLagP99?: number;
     stuckRecoveries?: number;
+    voiceConnections?: number;
+    frameStats?: {
+        sent?: number;
+        nulled?: number;
+        deficit?: number;
+        expected?: number;
+    };
 }
 ```
 
@@ -4297,6 +5089,27 @@ export interface NodeLinkYoutubeConfigUpdate {
 }
 ```
 
+## NodeLoadTrendSnapshot
+
+[Source declaration](../src/nodes/NodeLoadTrend.ts)
+
+```ts
+export interface NodeLoadTrendSnapshot {
+    identifier: string;
+    state: 'unknown' | 'observing' | 'healthy' | 'elevated' | 'degraded' | 'recovering';
+    sampleCount: number;
+    consecutiveElevated: number;
+    consecutiveOverloaded: number;
+    consecutiveHealthy: number;
+    lastSampleAt?: number;
+    source?: 'websocket' | 'rest';
+    cpuPercent?: number;
+    cpuMetric?: 'utilization' | 'load-average-per-core';
+    memoryPercent?: number;
+    rebalanceCandidate: boolean;
+}
+```
+
 ## NodeManager
 
 [Source declaration](../src/managers/NodeManager.ts)
@@ -4316,6 +5129,8 @@ export declare class NodeManager {
     get leastUsedNode(): Node | undefined;
     get stats(): Record<string, INodeStats>;
     getBackendInventory(): BackendInventoryEntry[];
+    getLoadTrends(): NodeLoadTrendSnapshot[];
+    getRebalanceStats(): INodeRebalanceStats;
     findNode(options?: NodeSelectionOptions): Node | undefined;
     setDraining(identifier: string, draining?: boolean): boolean;
     drain(identifier: string): Promise<boolean>;
@@ -4371,6 +5186,7 @@ export type NodeScoreWeights = Partial<Record<'players' | 'cpu' | 'memory' | 'la
 ```ts
 export type NodeSelectionOptions = NodeRequirements & {
     scoreWeights?: NodeScoreWeights;
+    maxLatencyAgeMs?: number;
     preferredNode?: string;
     minimumScoreImprovement?: number;
     exclude?: readonly string[];
@@ -4536,6 +5352,100 @@ export interface PerformanceSnapshot {
 }
 ```
 
+## PlaybackReadbackStatus
+
+[Source declaration](../src/players/PlaybackStateReconciliation.ts)
+
+```ts
+export type PlaybackReadbackStatus = 'match' | 'mismatch' | 'unknown' | 'not-applicable';
+```
+
+## PlaybackRepairField
+
+[Source declaration](../src/players/PlaybackRepair.ts)
+
+```ts
+export type PlaybackRepairField = 'volume' | 'paused' | 'filters' | 'loudnessNormalizer' | 'fading';
+```
+
+## PlaybackRepairFieldStatus
+
+[Source declaration](../src/players/PlaybackRepair.ts)
+
+```ts
+export type PlaybackRepairFieldStatus = 'not-requested' | 'matched' | 'unsupported' | 'unsafe' | 'unknown' | 'confirmed' | 'not-confirmed' | 'cancelled';
+```
+
+## PlaybackRepairOptions
+
+[Source declaration](../src/players/PlaybackRepair.ts)
+
+```ts
+export interface PlaybackRepairOptions {
+    volume?: boolean;
+    paused?: boolean;
+    filters?: boolean;
+    loudnessNormalizer?: boolean;
+    fading?: boolean;
+}
+```
+
+## PlaybackRepairPatch
+
+[Source declaration](../src/players/PlaybackRepair.ts)
+
+```ts
+export type PlaybackRepairPatch = {
+    volume?: number;
+    paused?: boolean;
+    filters?: IFilters;
+    loudnessNormalizer?: boolean;
+    fading?: NodeLinkFadingOptions;
+};
+```
+
+## PlaybackRepairReport
+
+[Source declaration](../src/players/PlaybackRepair.ts)
+
+```ts
+export interface PlaybackRepairReport {
+    status: 'no-op' | 'blocked' | 'busy' | 'unavailable' | 'unverified' | 'cancelled' | 'confirmed' | 'partial' | 'indeterminate';
+    fields: Record<PlaybackRepairField, PlaybackRepairFieldStatus>;
+    before?: PlaybackStateReconciliation;
+    after?: PlaybackStateReconciliation;
+}
+```
+
+## PlaybackStateReconciliation
+
+[Source declaration](../src/players/PlaybackStateReconciliation.ts)
+
+```ts
+export interface PlaybackStateReconciliation {
+    backend: 'lavalink' | 'nodelink' | 'unknown';
+    version?: string;
+    result: 'read' | 'unverified' | 'unavailable' | 'invalid-response' | 'busy';
+    playback: {
+        track: PlaybackReadbackStatus;
+        volume: PlaybackReadbackStatus;
+        paused: PlaybackReadbackStatus;
+        position: PlaybackReadbackStatus;
+        voiceConnection: PlaybackReadbackStatus;
+        voiceChannel: PlaybackReadbackStatus;
+    };
+    filters: {
+        status: PlaybackReadbackStatus;
+        controls: Record<SharedFilterReadbackKey, PlaybackReadbackStatus>;
+        nativeControls: Record<'echo' | 'chorus' | 'compressor' | 'highpass' | 'phaser' | 'spatial' | 'reverb' | 'flanger' | 'phonograph' | 'tesseract', PlaybackReadbackStatus>;
+        transitions: Record<NodeLinkAnimatedFilter, NodeLinkFilterTransitionObservation>;
+        unverified: boolean;
+        suspended: boolean;
+    };
+    nativeAudio: NativeAudioReconciliation;
+}
+```
+
 ## Player
 
 [Source declaration](../src/entities/Player.ts)
@@ -4583,6 +5493,7 @@ export declare class Player {
     updateData<T>(path?: string, data?: T): Promise<void>;
     exportSnapshot(): Promise<PlayerSnapshot>;
     updatePlayer(payload: PlayerUpdatePayload, noReplace?: boolean): Promise<any>;
+    updatePlayer(payload: NodeLinkExtendedPlayerUpdate, noReplace?: boolean): Promise<any>;
     updateVoice(voice: PlayerVoiceUpdate): Promise<any>;
     connect({ selfDeaf, selfMute }?: {
         selfDeaf?: boolean;
@@ -4618,18 +5529,39 @@ export declare class Player {
     }>;
     getDirectStream(itag?: number | null): Promise<any | null>;
     setFading(fading: IFadingOptions): Promise<this>;
+    setFading(fading: NodeLinkFadingOptions): Promise<this>;
     clearFading(): Promise<this>;
+    canRebalanceNodeLinkAudio(): boolean;
+    canRebalancePortableAudio(): boolean;
+    canRebalancePortableAudio(allowPortableFilters: boolean): boolean;
     getCrossfade(): CrossfadeOptions | undefined;
     getCrossfadeStatus(): 'unavailable' | 'suspended' | 'unknown' | 'disabled' | 'configured';
+    getCrossfadeApplicationStatus(): 'unconfigured' | 'suspended' | 'unconfirmed' | 'acknowledged';
+    getNativeAudioPreferences(): Pick<IPlayerConfig, 'fading' | 'crossfade' | 'loudnessNormalizer' | 'ducking' | 'audioTrackId' | 'queuePreload'>;
+    getNativeAudioApplicationStatus(feature: 'fading' | 'crossfade' | 'loudnessNormalizer' | 'ducking'): 'unconfigured' | 'suspended' | 'unconfirmed' | 'acknowledged';
+    inspectNativeAudioState(): Promise<NativeAudioReconciliation>;
+    inspectPlaybackState(): Promise<PlaybackStateReconciliation>;
+    repairPlaybackState(options: PlaybackRepairOptions): Promise<PlaybackRepairReport>;
+    requireQueuePreloadClear(): void;
+    getAudioTelemetry(): Promise<NodeLinkPlayerTelemetry | undefined>;
     setCrossfade(options: CrossfadeOptions): Promise<this>;
     clearCrossfade(): Promise<this>;
     setNextTrack(track: Track | string, userData?: Record<string, any>): Promise<this>;
+    setNextTrack(track: Track | string, userData: Record<string, any> | undefined, audioTrackId: string | null | undefined): Promise<this>;
     clearNextTrack(): Promise<this>;
     getNextTrack(): {
         encoded: string;
         userData?: Record<string, unknown>;
+        audioTrackId?: string | null;
+        language?: string | null;
     } | undefined;
     setQueuePreload(options: QueuePreloadOptions): this;
+    getQueuePreloadOptions(): Required<QueuePreloadOptions> | undefined;
+    getQueuePreloadState(): {
+        enabled: boolean;
+        leadMs: number;
+        status: 'disabled' | 'suspended' | 'unknown' | 'needs-clear' | 'waiting' | 'pending' | 'reserved';
+    };
     requestQueuePreload(): void;
     completeAudioMigration(): boolean;
     consumePreloadedTrack(): void;
@@ -4662,6 +5594,7 @@ export declare class Player {
     destroy(reason?: string): Promise<void>;
     restart(options?: RestartOptions): Promise<boolean>;
     transferNode(node: Node | string): Promise<boolean>;
+    transferNode(node: Node | string, requireExactTrack: boolean): Promise<boolean>;
     setVoiceChannelId(voiceChannelId: string): this;
     setTextChannelId(textChannelId: string): this;
     replay(): Promise<boolean>;
@@ -4976,6 +5909,14 @@ export declare function readLavaSrcPlaylistMetadata(value: unknown): LavaSrcPlay
 export declare function readLavaSrcTrackMetadata(value: unknown): LavaSrcTrackMetadata | undefined;
 ```
 
+## readNodeLinkControlEvent
+
+[Source declaration](../src/backends/NodeLinkControlEvents.ts)
+
+```ts
+export declare function readNodeLinkControlEvent(value: unknown): NodeLinkControlObservation | undefined;
+```
+
 ## readNodeLinkLyricsEvent
 
 [Source declaration](../src/backends/NodeLinkLyricsEvents.ts)
@@ -4998,6 +5939,14 @@ export declare function readNodeLinkMediaMetadata(pluginInfo: unknown): NodeLink
 
 ```ts
 export declare function readNodeLinkPlayerTelemetry(player: unknown): NodeLinkPlayerTelemetry | undefined;
+```
+
+## readNodeLinkStreamEvent
+
+[Source declaration](../src/backends/NodeLinkStreamEvents.ts)
+
+```ts
+export declare function readNodeLinkStreamEvent(value: unknown): NodeLinkStreamObservation | undefined;
 ```
 
 ## readSponsorBlockEvent
@@ -5194,7 +6143,18 @@ export declare class Rest {
     clearSponsorBlock(guildId: string): Promise<void>;
     getPlayers(): Promise<IRESTGetPlayers[] | null>;
     getPlayer(guildId: string): Promise<IRESTGetPlayers | null>;
+    getPlayer(guildId: string, options: BackendInfoOptions): Promise<IRESTGetPlayers | null>;
+    getPlayerSnapshot(guildId: string, options?: BackendInfoOptions): Promise<BackendPlayerSnapshot>;
+    getPlayerSnapshots(options?: BackendInfoOptions): Promise<BackendPlayerSnapshot[]>;
+    patchSession(patch: SessionPatchOptions, options?: BackendInfoOptions): Promise<SessionUpdateResponse>;
+    getPlayerTelemetry(guildId: string): Promise<NodeLinkPlayerTelemetry | undefined>;
     updatePlayer(guildId: string, data: PlayerUpdatePayload, noReplace?: boolean): Promise<PlayerUpdateAcknowledgement | null>;
+    updatePlayer(guildId: string, data: NodeLinkExtendedPlayerUpdate, noReplace?: boolean): Promise<PlayerUpdateAcknowledgement | null>;
+    repairPlaybackSettings(guildId: string, patch: PlaybackRepairPatch, options: {
+        signal: AbortSignal;
+        authorize: () => boolean;
+        onDispatch: () => void;
+    }): Promise<PlayerUpdateAcknowledgement>;
     destroyPlayer(guildId: string, options?: {
         timeoutMs?: number;
         signal?: AbortSignal;
@@ -5211,6 +6171,9 @@ export declare class Rest {
     getInfoWithHeaders(): Promise<ResponseWithHeaders<any> | null>;
     getVersion(timeout?: number, retries?: number): Promise<string | null>;
     getStats(): Promise<INodeStats | null>;
+    getRoutePlannerSnapshot(options?: BackendInfoOptions): Promise<RoutePlannerSnapshot>;
+    freeRoutePlannerAddress(address: string, options?: BackendInfoOptions): Promise<void>;
+    freeAllRoutePlannerAddresses(options?: BackendInfoOptions): Promise<void>;
     getRoutePlannerStatus(): Promise<IRoutePlannerStatus | null>;
     freeFailedAddress(address: string): Promise<void>;
     freeAllFailedAddresses(): Promise<void>;
@@ -5223,6 +6186,7 @@ export declare class Rest {
         volume?: number;
     }): Promise<MixLayerCreated | null>;
     getMixLayers(guildId: string): Promise<MixLayersResponse | null>;
+    getMixLayers(guildId: string, options: BackendInfoOptions): Promise<MixLayersResponse | null>;
     updateMixLayerVolume(guildId: string, mixId: string, volume: number): Promise<void>;
     removeMixLayer(guildId: string, mixId: string): Promise<void>;
     loadSearch(query: string, options?: LavaSearchOptions): Promise<LavaSearchResult | null>;
@@ -5248,11 +6212,13 @@ export declare class Rest {
     loadMeaning(encodedTrack: string, lang?: string): Promise<NodeLinkResponse<IMeaningResponse | Record<string, any>> | null>;
     getNodeLinkConnectionSnapshot(options?: BackendInfoOptions): Promise<NodeLinkConnectionSnapshot>;
     getConnectionStatus(): Promise<NodeLinkResponse<INodeConnectionStatus> | null>;
-    getLavalinkMetrics(names?: readonly string[], options?: BackendInfoOptions): Promise<string | null>;
+    getLavalinkMetrics(names?: readonly string[], options?: LavalinkMetricsOptions): Promise<string | null>;
     getNodeLinkMetrics(options?: NodeLinkMetricsOptions): Promise<string>;
     getMetrics(): Promise<string | null>;
     getNodeLinkProfilerStatus(options: NodeLinkProfilerOptions): Promise<NodeLinkProfilerSnapshot>;
+    collectNodeLinkProfilerSnapshots(options: NodeLinkProfilerStreamOptions): Promise<NodeLinkProfilerStreamSample[]>;
     runNodeLinkProfilerCommand(options: NodeLinkProfilerCommandOptions): Promise<NodeLinkProfilerCommandResult>;
+    runNodeLinkProfilerSequence(options: NodeLinkProfilerSequenceOptions): Promise<NodeLinkProfilerSequenceResult>;
     getNodeLinkWorkerSnapshots(): Promise<NodeLinkWorkerSnapshot[]>;
     getWorkers(): Promise<NodeLinkResponse<any[]> | null>;
     patchWorker(payload: Record<string, any>): Promise<any | null>;
@@ -5283,6 +6249,10 @@ export declare class Rest {
     getHlsPlaylist(sessionId: string, options?: NodeLinkHlsReadOptions): Promise<NodeLinkHlsManifest>;
     getHlsInitSegment(sessionId: string, options?: NodeLinkHlsReadOptions): Promise<Buffer>;
     getHlsSegment(sessionId: string, index: number, options?: NodeLinkHlsReadOptions): Promise<Buffer>;
+    getHlsResourceInfo(sessionId: string, resource: NodeLinkHlsResource, options?: NodeLinkHlsReadOptions): Promise<NodeLinkHlsResourceInfo>;
+    createHlsSessionResourceInfo(encodedTrack: string, resource: NodeLinkHlsResource, options: NodeLinkHlsHeadCreateOptions): Promise<NodeLinkHlsCreatedResourceInfo>;
+    getNodeLinkDecodedStreamInfo(encodedTrack: string, options?: NodeLinkDecodedStreamOptions): Promise<NodeLinkDecodedStreamInfo>;
+    getNodeLinkSourceStreamInfo(encodedTrack: string, options: NodeLinkSourceStreamHeadOptions): Promise<NodeLinkSourceStreamHeadInfo>;
     getStreamFormats(encodedTrack: string, options?: {
         itag?: number;
         signal?: AbortSignal;
@@ -5308,6 +6278,14 @@ export declare class Rest {
     subscribeLyrics(guildId: string, skipTrackSource?: boolean): Promise<void>;
     unsubscribeLyrics(guildId: string): Promise<void>;
 }
+```
+
+## RoutePlannerSnapshot
+
+[Source declaration](../src/backends/RoutePlannerContracts.ts)
+
+```ts
+export type RoutePlannerSnapshot = LavalinkRoutePlannerSnapshot | NodeLinkRoutePlannerSnapshot;
 ```
 
 ## RoutePlannerType
@@ -5363,6 +6341,17 @@ export declare class SearchResult {
 }
 ```
 
+## SessionPatchOptions
+
+[Source declaration](../src/backends/ReleasedApiContracts.ts)
+
+```ts
+export interface SessionPatchOptions {
+    resuming?: boolean;
+    timeout?: number;
+}
+```
+
 ## SessionUpdateResponse
 
 [Source declaration](../src/backends/ProtocolContracts.ts)
@@ -5372,6 +6361,14 @@ export type SessionUpdateResponse = {
     resuming: boolean;
     timeout: number;
 };
+```
+
+## SharedFilterReadbackKey
+
+[Source declaration](../src/players/PlaybackStateReconciliation.ts)
+
+```ts
+export type SharedFilterReadbackKey = 'volume' | 'equalizer' | 'karaoke' | 'timescale' | 'tremolo' | 'vibrato' | 'rotation' | 'distortion' | 'channelMix' | 'lowPass';
 ```
 
 ## SnapshotConflictError
@@ -5899,6 +6896,7 @@ export declare class Track {
     getHoloMetadata(): HoloTrackMetadata | undefined;
     getLavaSrcMetadata(): LavaSrcTrackMetadata | undefined;
     getNodeLinkMediaMetadata(): NodeLinkMediaMetadata | undefined;
+    getMediaMetadata(): TrackMediaMetadata;
     isPartialTrack(): boolean;
     get thumbnail(): string | null;
     setRequester(requester: any): this;
@@ -5925,6 +6923,43 @@ export declare class TrackCodec {
 }
 ```
 
+## TrackMediaMetadata
+
+[Source declaration](../src/backends/TrackMediaMetadata.ts)
+
+```ts
+export interface TrackMediaMetadata {
+    sourceName?: string;
+    title: string;
+    author: string;
+    durationMs?: number;
+    isrc?: string;
+    isrcConflict?: boolean;
+    artworkUrl?: string;
+    album?: {
+        name?: string;
+        url?: string;
+        artworkUrl?: string;
+    };
+    artists?: Array<{
+        name: string;
+        url?: string;
+        artworkUrl?: string;
+    }>;
+    canvas?: {
+        url: string;
+        id?: string;
+        uri?: string;
+    };
+    motionArtwork?: {
+        url: string;
+        scope?: 'track' | 'album';
+    };
+    previewUrl?: string;
+    isPreview?: boolean;
+}
+```
+
 ## TrackResolutionError
 
 [Source declaration](../src/tracks/TrackResolver.ts)
@@ -5943,6 +6978,7 @@ export declare class TrackResolutionError extends Error {
 ```ts
 export declare class TrackResolver {
     static resolve(track: Track, target: Node, source?: Node, signal?: AbortSignal): Promise<Track>;
+    static resolve(track: Track, target: Node, source: Node | undefined, signal: AbortSignal | undefined, requireExactTrack: boolean): Promise<Track>;
 }
 ```
 
@@ -5955,6 +6991,9 @@ export type TrackSnapshot = ITrack & {
     requester?: any;
     origin?: string;
     backend?: BackendKind;
+    audioTrackSelection?: {
+        id?: string;
+    };
 };
 ```
 
@@ -6008,6 +7047,7 @@ export declare class VoiceReceiver extends EventEmitter<VoiceReceiverEvents> {
 ```ts
 export declare class WebSocket extends EventEmitter {
     latency: number;
+    get latencyMeasuredAt(): number | undefined;
     constructor(url: string, options?: {
         headers?: Record<string, string>;
     });

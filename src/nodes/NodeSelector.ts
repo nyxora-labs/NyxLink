@@ -2,6 +2,8 @@ import type { Node } from '../entities/Node';
 import type { INodeOptions } from '../typings/Interfaces';
 import { NodeState } from '../typings/types';
 import { NodeHealthMonitor } from './NodeHealthMonitor';
+import { systemLoadPressure } from './NodeLoadMetrics';
+import { recoveryPressure } from './RecoveryPressure';
 import type { BackendKind } from '../backends/BackendAdapter';
 import { weightedNodeScore, validateScoreWeights, type NodeScoreWeights } from './NodeScoring';
 
@@ -15,6 +17,8 @@ export type NodeRequirements = {
 export type NodeSelectionOptions = NodeRequirements & {
     /** Opt-in weighted cost; lower is better. Missing/stale selected metrics cost Infinity. */
     scoreWeights?: NodeScoreWeights;
+    /** Freshness window for measured WebSocket round trips (default 65 seconds). */
+    maxLatencyAgeMs?: number;
     /** Retain this eligible node unless another improves cost by more than this absolute margin. */
     preferredNode?: string;
     minimumScoreImprovement?: number;
@@ -35,6 +39,7 @@ export class NodeSelector {
         const strings = (value: unknown): value is readonly string[] => Array.isArray(value) &&
             Array.from(value).every(item => typeof item === 'string' && item.trim().length > 0);
         if (!selection || typeof selection !== 'object' || Array.isArray(selection) ||
+            selection.maxLatencyAgeMs !== undefined && (!Number.isSafeInteger(selection.maxLatencyAgeMs) || selection.maxLatencyAgeMs < 1 || selection.maxLatencyAgeMs > 3600000) ||
             selection.preferredNode !== undefined && (typeof selection.preferredNode !== 'string' || !selection.preferredNode.trim()) ||
             selection.minimumScoreImprovement !== undefined && (!Number.isFinite(selection.minimumScoreImprovement) || selection.minimumScoreImprovement < 0 || !selection.preferredNode) ||
             selection.backend !== undefined && !['lavalink', 'nodelink'].includes(selection.backend) ||
@@ -130,23 +135,38 @@ export class NodeSelector {
         const strategy = options.selectionStrategy ?? 'leastLoad';
         if (strategy === 'random' && !selection.scoreWeights) return candidates[Math.floor(Math.random() * candidates.length)];
         const now = Date.now();
+        const maxAge = options.maxStatsAgeMs ?? 120000;
+        const arrivals = new Map(candidates.map(node => [node, recoveryPressure(node, now)]));
         const score = (node: Node): number => {
-            if (selection.scoreWeights) return weightedNodeScore(node, selection.scoreWeights, options.maxStatsAgeMs ?? 120000, now);
-            const stats = node.stats;
+            if (selection.scoreWeights) return weightedNodeScore(node, selection.scoreWeights, maxAge, now, selection.maxLatencyAgeMs);
+            // Keep compatibility with caller-supplied untimestamped stats, but
+            // never rank known stale or future samples as fresh measurements.
+            const received = node.statsReceivedAt;
+            const fresh = received === undefined || Number.isFinite(received) && received <= now && now - received <= maxAge;
+            const stats = fresh ? node.stats : undefined;
+            const players = measured(stats?.players) + arrivals.get(node)!;
+            const cpu = measured(fresh ? systemLoadPressure(node) : undefined);
             switch (strategy) {
-                case 'players': case 'leastPlayers': return measured(stats?.players);
+                case 'players': case 'leastPlayers': return players;
                 case 'playingPlayers': return measured(stats?.playingPlayers);
                 case 'memory': return measured(stats?.memory?.used);
                 case 'cpuLavalink': return measured(stats?.cpu?.lavalinkLoad);
-                case 'cpuSystem': return measured(stats?.cpu?.systemLoad);
+                case 'cpuSystem': return cpu;
                 case 'uptime': return -measured(stats?.uptime, -Infinity);
                 case 'priority': return typeof node.priority === 'number' && Number.isFinite(node.priority) ? node.priority : 0;
-                default: return measured(stats?.players) + measured(stats?.cpu?.systemLoad) * 100;
+                default: return players + cpu * 100;
             }
         };
-        // Strict comparison preserves insertion order for equal/unknown scores.
+        // When a player-count cost is tied or unknown, the local reservations
+        // still spread simultaneous recoveries; explicit non-player strategies
+        // retain their original ordering and configured priority.
+        const balance = selection.scoreWeights ? (selection.scoreWeights.players ?? 0) > 0 :
+            ['players', 'leastPlayers', 'leastLoad', 'playingPlayers'].includes(strategy);
         const costs = new Map(candidates.map(node => [node, score(node)]));
-        const best = candidates.reduce((best, node) => costs.get(node)! < costs.get(best)! ? node : best);
+        const best = candidates.reduce((best, node) => {
+            const a = costs.get(node)!, b = costs.get(best)!;
+            return a < b || balance && a === b && arrivals.get(node)! < arrivals.get(best)! ? node : best;
+        });
         const preferred = candidates.find(node => node.identifier === selection.preferredNode);
         if (preferred && Number.isFinite(costs.get(preferred)) &&
             costs.get(preferred)! - costs.get(best)! <= (selection.minimumScoreImprovement ?? 0)) return preferred;

@@ -10,8 +10,23 @@ on:
       - 'src/**'
       - 'index.ts'
       - 'tests/helpers/*plugin*.cjs'
+      - 'tests/helpers/container-command.cjs'
       - 'tests/integration/lavalink-plugin-matrix.json'
+      - 'tests/integration/backend-servers.json'
       - 'scripts/test-lavalink-plugin-matrix.cjs'
+      - 'scripts/check-plugin-matrix-evidence.cjs'
+      - 'tests/plugin-matrix-evidence.test.cjs'
+      - '.github/workflows/lavalink-plugin-matrix.yml'
+  pull_request:
+    branches: [dev]
+    paths:
+      - 'tests/helpers/*plugin*.cjs'
+      - 'tests/helpers/container-command.cjs'
+      - 'tests/integration/lavalink-plugin-matrix.json'
+      - 'tests/integration/backend-servers.json'
+      - 'scripts/test-lavalink-plugin-matrix.cjs'
+      - 'scripts/check-plugin-matrix-evidence.cjs'
+      - 'tests/plugin-matrix-evidence.test.cjs'
       - '.github/workflows/lavalink-plugin-matrix.yml'
   workflow_dispatch:
 permissions:
@@ -23,9 +38,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        server: [baseline, release]
         profile: [youtube, lavasrc, dunctebot, xm-mod-http, xm-mod-local, xm-native, java-lyrics, java-lavalyrics, lavasearch, lyrics-kt, google-tts, lavadspx]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -33,11 +51,56 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
-      - run: node scripts/test-lavalink-plugin-matrix.cjs ${{ matrix.profile }}
+      - name: Run isolated pinned plugin profile
+        env:
+          PLUGIN_PROFILE: ${{ matrix.profile }}
+          SERVER_PROFILE: ${{ matrix.server }}
+        run: node scripts/test-lavalink-plugin-matrix.cjs "$PLUGIN_PROFILE" "$SERVER_PROFILE"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: plugin-matrix-${{ matrix.profile }}
-          path: .runtime/plugin-matrix/
+          name: plugin-matrix-${{ matrix.profile }}${{ matrix.server == 'release' && '-release' || '' }}
+          path: .runtime/plugin-matrix/${{ matrix.profile }}${{ matrix.server == 'release' && '-release' || '' }}.json
+          include-hidden-files: true
           if-no-files-found: warn
+          retention-days: 14
+
+  verify-evidence:
+    name: Verify plugin evidence (${{ matrix.server }})
+    # Do not let a historical XM crash hide released-runtime results or turn the
+    # historical check green. Both summaries independently fail closed.
+    needs: plugin
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        server: [baseline, release]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: plugin-matrix-*
+          path: .runtime/plugin-matrix-receipts/
+          merge-multiple: true
+      - name: Verify exact source and all pinned profile reports
+        if: always()
+        env:
+          SERVER_PROFILE: ${{ matrix.server }}
+        run: |
+          mkdir -p .runtime/plugin-matrix-verification
+          node scripts/check-plugin-matrix-evidence.cjs "$SERVER_PROFILE" .runtime/plugin-matrix-receipts > .runtime/plugin-matrix-verification/result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verified-lavalink-plugin-matrix-${{ matrix.server }}
+          path: .runtime/plugin-matrix-verification/result.json
+          include-hidden-files: true
+          if-no-files-found: error
           retention-days: 14

@@ -393,3 +393,220 @@ test('destination track decoding respects explicitly disabled source policy', as
   assert.equal(song.backend, 'lavalink');
   assert.equal(song.encoded, 'encoded-blocked-on-destination');
 });
+
+const { resolveMetadata } = require('../dist/src/tracks/MetadataTrackResolver');
+function metadataFixture(sourceName, title, isrc, pluginInfo = {}) {
+  return { encoded: 'fixture-' + title, info: {
+    title, author:'Fixture artist', identifier:'fixture', sourceName, length:120000,
+    position:0, isSeekable:true, isStream:false, uri:null, isrc
+  }, pluginInfo, userData:{} };
+}
+function metadataNode(loadTracks, disabledSources = []) {
+  return { manager:{options:{sources:{disabledSources}}}, rest:{loadTracks} };
+}
+test('metadata fallback prefers nested source ISRC and rejects inconsistent candidates', async () => {
+  const mediaId = (provider, isrc) => ({media:{provider,artists:[],identifiers:{isrc}}});
+  const seed = new Track(metadataFixture('spotify','Fixture song',null,mediaId('spotify','USABC1234567')),undefined,undefined,[]);
+  const wrong = metadataFixture('youtube','Fixture song','USABC1234567',mediaId('youtube','GBABC1234567'));
+  const right = metadataFixture('youtube','Fixture song',null,mediaId('youtube','USABC1234567'));
+  const calls = [];
+  const node = metadataNode(async query => {calls.push(query); return {loadType:'search',data:[wrong,right]};});
+  assert.equal(await resolveMetadata(seed,node,{sources:['youtube']}),right);
+  assert.deepEqual(calls,['ytsearch:USABC1234567']);
+  const conflict = new Track(metadataFixture('spotify','Fixture song','GBABC1234567',mediaId('spotify','USABC1234567')),undefined,undefined,[]);
+  assert.equal(await resolveMetadata(conflict,node,{sources:['youtube']}),undefined);
+  assert.equal(calls.length,1);
+});
+test('metadata fallback excludes mismatched recording versions even at permissive scores', async () => {
+  const seed = new Track(metadataFixture('spotify','Fixture song',null),undefined,undefined,[]);
+  const variants = ['Fixture song (Live)','Fixture song - Remix','Fixture song acoustic'].map(title=>metadataFixture('youtube',title,null));
+  const node = metadataNode(async () => ({loadType:'search',data:variants}));
+  assert.equal(await resolveMetadata(seed,node,{sources:['youtube'],minimumScore:0.5}),undefined);
+  const correct = metadataFixture('youtube','Fixture song',null);
+  node.rest.loadTracks = async () => ({loadType:'search',data:[...variants,correct]});
+  assert.equal(await resolveMetadata(seed,node,{sources:['youtube']}),correct);
+});
+test('metadata fallback respects the ytmusic disabled-source alias', async () => {
+  const seed = new Track(metadataFixture('spotify','Fixture song',null),undefined,undefined,[]);
+  const node = metadataNode(async () => {throw new Error('disabled source must not be queried');},['ytmusic']);
+  assert.equal(await resolveMetadata(seed,node,{sources:['youtubemusic']}),undefined);
+});
+
+test('acknowledged backward seek persists the new position and invalidates stale recovery telemetry', async t => {
+  const { manager, player, node, requests } = createPlayer(t);
+  player.current = createTrack('seek-backwards');
+  player.current.position = 90000;
+  player.playing = true;
+  node.resumed = true;
+  player.set('lastKnownPosition', 95000);
+  player.set('lastState', {position:90000,connected:true,time:100,ping:10});
+  await player.seek(15000);
+  assert.equal(player.current.position, 15000);
+  assert.equal(player.get('lastKnownPosition'), null);
+  assert.equal(player.get('lastState'), undefined);
+  assert.equal(player.lastPosition, 15000);
+  // Memory adapter writes are serialized; wait behind the position write.
+  await player.updateData('playing', true);
+  assert.equal(await manager.database.get('players.' + player.guildId + '.current.position'),15000);
+  player.connect = async () => player;
+  assert.equal(await player.restart(), true);
+  assert.equal(requests.findLast(r => r.payload.track?.encoded)?.payload.position,15000);
+});
+
+test('restart uses the latest track position rather than the highest historical position', async t => {
+  const { player, requests } = createPlayer(t);
+  player.current = createTrack('stale-recovery-checkpoint');
+  player.current.position = 12000;
+  player.playing = true;
+  player.set('lastKnownPosition', 90000);
+  player.set('lastState', {position:85000,connected:false,time:100,ping:10});
+  player.connect = async () => player;
+  assert.equal(await player.restart(),true);
+  assert.equal(requests.findLast(r => r.payload.track?.encoded)?.payload.position,12000);
+});
+
+test('a native seek event to zero invalidates an earlier connected position', async t => {
+  const { player, node, requests } = createPlayer(t);
+  player.current = createTrack('native-zero-seek');
+  player.current.position = 90000;
+  player.playing = true;
+  node.resumed = true;
+  player.set('lastKnownPosition', 90000);
+  player.set('lastState', {position:90000,connected:true,time:100,ping:10});
+  node.handleEvent(player,{op:'event',type:'SeekEvent',position:0,guildId:player.guildId});
+  assert.equal(player.current.position,0);
+  assert.equal(player.get('lastState'),undefined);
+  assert.equal(player.get('lastKnownPosition'),null);
+  player.connect = async () => player;
+  assert.equal(await player.restart(),true);
+  const restore = requests.findLast(r => r.payload.track?.encoded);
+  assert.ok(restore, 'must restore the track instead of trusting old telemetry');
+  assert.equal(restore.payload.position ?? 0,0);
+});
+
+test('a seek acknowledgement from a replaced node session cannot update the current track', async t => {
+  const { player, node } = createPlayer(t);
+  player.current = createTrack('seek-session-replacement');
+  player.current.position = 90000;
+  const entered = deferred(), pending = deferred();
+  node.rest.updatePlayer = async () => {entered.resolve();return pending.promise;};
+  const seeking = player.seek(1000);
+  await entered.promise;
+  node.sessionId = 'new-session';
+  pending.resolve({guildId:player.guildId});
+  await seeking;
+  assert.equal(player.current.position,90000);
+});
+
+test('a rejected seek does not invalidate the previous recovery checkpoint', async t => {
+  const { player, node } = createPlayer(t);
+  player.current = createTrack('seek-rejected');
+  player.current.position = 90000;
+  const state = {position:90000,connected:true,time:100,ping:10};
+  player.set('lastState',state);
+  player.set('lastKnownPosition',90000);
+  node.rest.updatePlayer = async () => {throw new Error('fixture seek rejected');};
+  await assert.rejects(player.seek(0),/fixture seek rejected/);
+  assert.equal(player.current.position,90000);
+  assert.equal(player.get('lastState'),state);
+  assert.equal(player.get('lastKnownPosition'),90000);
+});
+
+
+test('a stale REST seek failure after backend replacement is a cancellation, not a new-session error',async t=>{
+  const {player,node}=createPlayer(t);
+  player.current=createTrack('seek-backend-replacement');
+  player.current.position=90000;
+  const entered=deferred(),gate=deferred();
+  node.backend=BackendDetector.detect({version:{semver:'4.3.0'}});
+  node.rest.updatePlayer=async()=>{entered.resolve();return gate.promise;};
+  const seeking=player.seek(1000);
+  await entered.promise;
+  node.backend=BackendDetector.detect({isNodelink:true,version:{semver:'3.10.0'}});
+  gate.reject(new Error('Player update session changed'));
+  assert.equal(await seeking,player);
+  assert.equal(player.current.position,90000);
+});
+
+test('exact cross-backend transfer accepts identical provider identity with a new encoding', async t => {
+  const {manager,node:source,player}=createPlayer(t);
+  source.backend=BackendDetector.detect({version:{semver:'4.3.0'}});
+  const destination=target(manager);
+  const current=createTrack('exact'); current.backend='lavalink'; current.position=12000;
+  player.current=current; player.paused=true; player.playing=true;
+  player.voice.connect=async()=>{};
+  let deleted=0, loads=0;
+  source.rest.destroyPlayer=async()=>{deleted++;};
+  destination.rest.loadTracks=async uri=>{
+    assert.equal(uri,current.getInfo().uri); loads++;
+    return {loadType:'track',data:migrated(current)};
+  };
+  assert.equal(await player.transferNode(destination,true),true);
+  assert.equal(loads,1); assert.equal(deleted,1);
+  assert.equal(player.current.encoded,'destination-encoding');
+  assert.equal(player.current.position,12000); assert.equal(player.paused,true);
+});
+
+test('exact resolution rejects substituted recordings, streams, bad duration and internal placeholders', async t => {
+  const {TrackResolver}=require('../dist');
+  const {manager,node:source}=createPlayer(t);
+  source.backend=BackendDetector.detect({version:{semver:'4.3.0'}});
+  const destination=target(manager);
+  const current=createTrack('strict'); current.backend='lavalink'; current.position=12000;
+  for(const mutate of [
+    d=>{d.info.identifier='different';},
+    d=>{d.info.sourceName='spotify';},
+    d=>{d.info.length+=1001;},
+    d=>{d.info.isStream=true;},
+    d=>{d.info.isSeekable=false;},
+    d=>{d.pluginInfo={needsStream:true};},
+  ]){
+    const data=migrated(current); mutate(data);
+    destination.rest.loadTracks=async()=>({loadType:'track',data});
+    await assert.rejects(TrackResolver.resolve(current,destination,source,undefined,true),/not compatible/);
+  }
+});
+
+test('strict transfer refuses empty URI results without metadata fallback or source deletion', async t=>{
+  const {manager,node:source,player}=createPlayer(t);
+  source.backend=BackendDetector.detect({version:{semver:'4.3.0'}});
+  const destination=target(manager);
+  const current=createTrack('strict-empty'); current.backend='lavalink'; player.current=current;
+  manager.options.search={...manager.options.search,trackResolution:{sources:['youtube']}};
+  let loads=0,deletes=0;
+  destination.rest.loadTracks=async()=>{loads++;return {loadType:'empty',data:{}};};
+  source.rest.destroyPlayer=async()=>{deletes++;};
+  assert.equal(await player.transferNode(destination,true),false);
+  assert.equal(loads,1); assert.equal(deletes,0); assert.equal(player.node,source); assert.equal(player.current,current);
+});
+
+test('strict transfer cancels if the source reconnects during destination resolution',async t=>{
+  const {manager,node:source,player}=createPlayer(t);
+  source.backend=BackendDetector.detect({version:{semver:'4.3.0'}});
+  const destination=target(manager);
+  const current=createTrack('strict-session'); current.backend='lavalink'; player.current=current;
+  let deletes=0,updates=0;
+  source.rest.destroyPlayer=async()=>{deletes++;};
+  destination.rest.updatePlayer=async()=>{updates++;};
+  destination.rest.loadTracks=async()=>{
+    source.sessionId='replaced-source-session';
+    return {loadType:'track',data:migrated(current)};
+  };
+  assert.equal(await player.transferNode(destination,true),false);
+  assert.equal(deletes,0);assert.equal(updates,0);assert.equal(player.node,source);assert.equal(player.current,current);
+});
+
+test('strict resolution also supports NodeLink to Lavalink without sharing encodings',async t=>{
+  const {TrackResolver}=require('../dist');
+  const {manager,node:destination}=createPlayer(t);
+  destination.backend=BackendDetector.detect({version:{semver:'4.3.0'}});
+  const source=target(manager);
+  const current=createTrack('strict-reverse'); current.backend='nodelink';current.position=25000;
+  destination.rest.loadTracks=async uri=>{
+    assert.equal(uri,current.getInfo().uri);
+    return {loadType:'track',data:migrated(current)};
+  };
+  const result=await TrackResolver.resolve(current,destination,source,undefined,true);
+  assert.equal(result.backend,'lavalink');assert.equal(result.encoded,'destination-encoding');
+  assert.equal(result.position,25000);
+});

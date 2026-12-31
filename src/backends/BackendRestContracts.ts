@@ -23,6 +23,23 @@ export interface BackendInfoOptions {
     signal?: AbortSignal;
 }
 
+/** Explicit operator-configured same-origin Prometheus path. */
+export interface LavalinkMetricsOptions extends BackendInfoOptions {
+    endpoint?: string;
+}
+
+/** Literal absolute path only: never an origin, redirect, query or traversal. */
+export function lavalinkMetricsEndpoint(value?: string): string {
+    if (value === undefined) return '/metrics';
+    if (typeof value !== 'string' || value.length > 512 ||
+        value.trim() !== value ||
+        !/^\/(?:(?:[A-Za-z0-9._~-]+\/)*[A-Za-z0-9._~-]+\/?)?$/.test(value) ||
+        value.split('/').some(segment => segment === '.' || segment === '..')) {
+        throw new TypeError('Invalid Lavalink Prometheus endpoint');
+    }
+    return value;
+}
+
 export interface NodeLinkTrackStreamOptions {
     itag?: number;
     timeoutMs?: number;

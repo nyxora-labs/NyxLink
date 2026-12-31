@@ -1,4 +1,4 @@
-import type { SourceHealthSnapshotEvent, SourceHealthChangeEvent } from '../backends/NodeLinkContracts';
+import type { CrossfadeOptions, QueuePreloadOptions, SourceHealthSnapshotEvent, SourceHealthChangeEvent } from '../backends/NodeLinkContracts';
 import { Node } from "../entities/Node";
 import { Player } from "../entities/Player";
 import { Track } from "../entities/Track";
@@ -72,6 +72,7 @@ export interface IManagerEvents {
     playersMoved: (players: Player[], oldNode: Node, newNode: Node) => void;
     playersOrphaned: (players: Player[], deadNode: Node) => void;
     playerNodeFailover: (player: Player, report: INodeFailoverReport) => void;
+    playerNodeRebalance: (player: Player, report: INodeRebalanceReport) => void;
     
     // Player Triggered Events
     playerTriggeredPlay: (player: Player, track: Track) => void;
@@ -114,6 +115,8 @@ export interface IManagerEvents {
     streamMetadata: (player: Player, payload?: any) => void;
     eternalBoxInfo: (player: Player, payload?: any) => void;
     eternalBoxJump: (player: Player, payload?: any) => void;
+    nodeLinkStreamEvent: (player: Player, observation: import('../backends/NodeLinkStreamEvents').NodeLinkStreamObservation) => void;
+    nodeLinkControlEvent: (player: Player, observation: import('../backends/NodeLinkControlEvents').NodeLinkControlObservation) => void;
 }
 
 export type FailoverReasonCode = 'source-cleanup-failed' | 'intent-cancelled' | 'restart-rejected' | 'migration-error';
@@ -130,6 +133,32 @@ export interface INodeFailoverReport {
     manualPreloadDiscarded?: boolean;
     /** Optional explicit mixer reconstruction; never claims seamless layer resume. */
     mixRecovery?: import('../players/MixRecovery').MixRecoveryReport;
+    /** Optional detached observation before destination ownership is committed. */
+    targetVerification?: {
+        status: 'verified' | 'partial' | 'mismatch' | 'unavailable' | 'unsupported' | 'cancelled';
+        observation?: import('../players/PlaybackStateReconciliation').PlaybackStateReconciliation;
+    };
+}
+
+/** Terminal result of one attempted discretionary rebalance, not an emergency failover. */
+export interface INodeRebalanceReport {
+    source: string;
+    target: string;
+    backend: BackendKind | 'unknown';
+    status: 'recovered' | 'failed' | 'cancelled';
+    reason: 'migrated' | 'transfer-rejected' | 'transfer-error' | 'intent-cancelled' | 'destination-unavailable' | 'native-state-unsafe' | 'native-state-unavailable';
+    durationMs: number;
+}
+
+/** Detached process-local aggregate; skipped evaluations are not attempts. */
+export interface INodeRebalanceStats {
+    enabled: boolean;
+    attempts: number;
+    inFlight: number;
+    recovered: number;
+    failed: number;
+    cancelled: number;
+    lastDurationMs?: number;
 }
 
 export interface IManagerNodeConfig {
@@ -198,10 +227,14 @@ export interface IVoiceConnectionOptions {
 export interface INodeOptions {
     retryJitter?: number;
     recoveryConcurrency?: number;
+    /** Optional concurrent automatic transfers per destination, 1–100; no cap by default. */
+    recoveryConcurrencyPerNode?: number;
     recoveryQueueLimit?: number;
     circuitBreaker?: CircuitBreakerOptions | false;
     failover?: FailoverOptions;
     mixRecovery?: import('../players/MixRecovery').MixRecoveryOptions;
+    /** Require bounded readback of migrated playback on verified releases. Default false. */
+    verifyMigrationTarget?: boolean;
     maxStatsAgeMs?: number;
     selectionStrategy?: NodeSortStrategy;
     retryDelay?: number;
@@ -211,18 +244,34 @@ export interface INodeOptions {
     maxMemoryUsage?: number;
     autoMovePlayers?: boolean;
     autoRebalance?: boolean;
+    /** Additional opt-in for guarded active same-backend transfers; NodeLink also requires its own opt-in. */
+    autoRebalancePlaying?: boolean;
+    /** Separate opt-in: simple released NodeLink 3.10.0 playback with bounded native-state preflight. */
+    autoRebalancePlayingNodeLink?: boolean;
+    /** Separate opt-in: idle/paused, simple cross-backend maintenance on verified releases. */
+    autoRebalanceCrossBackend?: boolean;
+    /** Allow at most eight portable queue/history entries to be resolved before a cross-backend move. */
+    autoRebalanceCrossBackendQueue?: boolean;
+    /** Allow verified equalizer/channel-mix and static effect settings during paused or idle cross-backend moves. */
+    autoRebalanceCrossBackendFilters?: boolean;
+    /** Additionally allow explicit modulation settings; phase and DSP runtime state are reset. */
+    autoRebalanceCrossBackendModulation?: boolean;
 }
 
 export interface ISearchOptions {
     /** Share simultaneous backend requests; cancellation remains per caller. Default false. */
     deduplicate?: boolean;
+    /** Opt-in manager-local limit for active backend loadTracks calls (1..100). */
+    backendConcurrency?: number;
+    /** Waiting backend calls (0..10000; default 100 when concurrency is configured). */
+    backendQueueLimit?: number;
     /** Explicit opt-in metadata fallback after direct destination resolution fails. */
     trackResolution?: import('../tracks/MetadataTrackResolver').MetadataResolutionOptions;
     /** Prefer nodes with fresh, healthy telemetry for recognized text-search sources. */
     sourceHealth?: boolean;
     timeoutMs?: number;
     fallbackPlatforms?: string[];
-    cache?: { ttlMs: number; maxEntries?: number };
+    cache?: { ttlMs: number; maxEntries?: number; /** Serialized UTF-8 key + value budget; defaults to 16 MiB. */ maxBytes?: number };
     resolver?: (query: ISearchQuery, node: Node) => Promise<IRESTLoadTracks | null>;
     defaultPlatform?: "youtube" | "youtubemusic" | "soundcloud" | "local";
     resultLimit?: number;
@@ -312,7 +361,25 @@ export interface INodeStats {
   cpu: {
     cores: number;
     systemLoad: number;
+    /** Compatibility alias for NodeLink's native nodelinkLoad. */
     lavalinkLoad: number;
+    nodelinkLoad?: number;
+  };
+  /** Lavalink REST may omit this field; WebSocket and NodeLink may return null. */
+  frameStats?: {
+    sent: number;
+    nulled: number;
+    deficit: number;
+    expected?: number;
+  } | null;
+  /** Native NodeLink REST counters, absent from Lavalink and most WS snapshots. */
+  detailedStats?: {
+    api: {
+      requests: Record<string, number | undefined>;
+      errors: Record<string, number | undefined>;
+    };
+    sources: Record<string, { success: number; failure: number }>;
+    playback: { events: Record<string, number> };
   };
 }
 
@@ -418,6 +485,15 @@ export interface IPlayerConfig {
     autoLeave?: boolean;
     loop?: "off" | "track" | "queue";
     loopCount?: number;
+    /** Remembered automatic queue preparation preference, not a native reservation. */
+    queuePreload?: QueuePreloadOptions;
+    /** Remembered crossfade intent; restoring does not imply a native acknowledgement. */
+    crossfade?: CrossfadeOptions;
+    fading?: NodeLinkFadingOptions;
+    loudnessNormalizer?: boolean;
+    ducking?: boolean;
+    /** Default selection for future tracks, separate from the active track's selection. */
+    audioTrackId?: string;
     current?: TrackSnapshot | { encoded: string; requester: any; position?: number };
     queue?: Array<TrackSnapshot | { encoded: string; requester: any }>;
     previous?: Array<TrackSnapshot | { encoded: string; requester: any }>;
@@ -506,6 +582,7 @@ export interface IChorus {
 }
 
 export interface ICompressor {
+    makeupGain?: number;
     threshold?: number;
     ratio?: number;
     attack?: number;
@@ -518,6 +595,7 @@ export interface IHighPass {
 }
 
 export interface IPhaser {
+    delay?: number;
     stages?: number;
     rate?: number;
     depth?: number;
@@ -528,6 +606,9 @@ export interface IPhaser {
 }
 
 export interface ISpatial {
+    x?: number;
+    y?: number;
+    z?: number;
     depth?: number;
     rate?: number;
 }
@@ -554,6 +635,37 @@ export interface ILowPass {
     smoothing?: number;
 }
 
+export interface IReverb {
+    roomSize?: number;
+    damping?: number;
+    wetLevel?: number;
+    dryLevel?: number;
+    width?: number;
+    mix?: number;
+}
+
+export interface IFlanger {
+    rate?: number;
+    depth?: number;
+    feedback?: number;
+    delay?: number;
+    mix?: number;
+}
+
+export interface IPhonograph {
+    frequency?: number;
+    depth?: number;
+    crackle?: number;
+    flutter?: number;
+    room?: number;
+    micAgc?: number;
+    drive?: number;
+}
+
+export interface ITesseract {
+    rotationHz?: number;
+}
+
 export interface IFilters {
     volume?: number;
     equalizer?: IEqualizerBand[];
@@ -571,8 +683,35 @@ export interface IFilters {
     highpass?: IHighPass;
     phaser?: IPhaser;
     spatial?: ISpatial;
+    reverb?: IReverb;
+    flanger?: IFlanger;
+    phonograph?: IPhonograph;
+    tesseract?: ITesseract;
     pluginFilters?: Record<string, any>;
 }
+
+export type NodeLinkAnimatedFilter = 'equalizer' | 'karaoke' | 'timescale' | 'tremolo' | 'vibrato' | 'rotation' | 'distortion' | 'channelMix' | 'lowPass' | 'echo' | 'chorus' | 'compressor' | 'highpass' | 'phaser' | 'spatial' | 'reverb' | 'flanger' | 'phonograph' | 'tesseract';
+
+export interface NodeLinkFilterTransition {
+    durationMs: number;
+    curve?: 'linear' | 'exponential' | 'sinusoidal';
+}
+
+export type NodeLinkFilterTransitionObservation = {
+    state: 'stored';
+    transition: NodeLinkFilterTransition;
+} | {
+    state: 'removal-marker';
+    transition?: NodeLinkFilterTransition;
+} | {
+    state: 'none' | 'unknown' | 'not-applicable';
+};
+
+export type NodeLinkFilterTransitions = Partial<Record<NodeLinkAnimatedFilter, NodeLinkFilterTransition>>;
+
+export type NodeLinkFilterPayload = Omit<IFilters, NodeLinkAnimatedFilter> & {
+    [K in NodeLinkAnimatedFilter]?: K extends 'equalizer' ? IEqualizerBand[] | { bands: IEqualizerBand[]; transition?: NodeLinkFilterTransition } : NonNullable<IFilters[K]> & { transition?: NodeLinkFilterTransition };
+};
 
 export type FadingCurve = "linear" | "exponential" | "logarithmic" | "s-curve";
 
@@ -588,6 +727,36 @@ export interface IFadingOptions {
     trackStop?: IFadingSection;
     seek?: IFadingSection;
     ducking?: IFadingSection;
+}
+
+export type NodeLinkFadingType = 'volume' | 'tape' | 'scratch' | 'both';
+
+export type NodeLinkScratchStyle = 'wash' | 'backspin' | 'baby' | 'start' | 'stop' | 'random';
+
+export type NodeLinkFadingCurve = FadingCurve | 'sine' | 'sinusoidal';
+
+export interface NodeLinkFadingSection {
+    duration?: number;
+    curve?: NodeLinkFadingCurve | NodeLinkScratchStyle;
+    type?: NodeLinkFadingType;
+}
+
+export interface NodeLinkDuckingOptions {
+    enabled?: boolean;
+    duration?: number;
+    targetVolume?: number;
+    curve?: NodeLinkFadingCurve;
+}
+
+export interface NodeLinkFadingOptions {
+    enabled?: boolean;
+    trackStart?: NodeLinkFadingSection;
+    trackEnd?: NodeLinkFadingSection;
+    trackStop?: NodeLinkFadingSection;
+    seek?: NodeLinkFadingSection;
+    pause?: NodeLinkFadingSection;
+    resume?: NodeLinkFadingSection;
+    ducking?: NodeLinkDuckingOptions;
 }
 
 export interface ILyricsLine {

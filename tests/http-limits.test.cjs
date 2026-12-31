@@ -76,3 +76,66 @@ test('streaming URL policy rejects credentials and leaves caller headers untouch
   assert.deepEqual(headers,{HOST:'incorrect.invalid','X-Test':'value'});
   await assert.rejects(makeStreamRequest(origin.replace('://','://user:secret@'), {}, 1000), {code:'HTTP_POLICY_REJECTED'});
 });
+
+test('stream opening deadline bounds trickled non-success response bodies', {timeout:5000}, async t => {
+  let closed;
+  const ended = new Promise(resolve => { closed = resolve; });
+  const origin = await server(t, (_req, res) => {
+    res.writeHead(503, {'content-type':'text/plain'});
+    res.write('e');
+    const timer = setInterval(() => res.write('e'), 10);
+    res.once('close', () => { clearInterval(timer); closed(); });
+  });
+  await assert.rejects(makeStreamRequest(origin, {}, 150), { code:'ETIMEDOUT' });
+  await ended;
+});
+
+test('the stream opening deadline also bounds time waiting for an HTTP agent socket', {timeout:5000}, async t => {
+  let requests = 0;
+  const origin = await server(t, (_req,res) => { requests++; res.writeHead(200); res.write('active'); });
+  const agent = new http.Agent({keepAlive:true,maxSockets:1});
+  t.after(() => agent.destroy());
+  const first = await makeStreamRequest(origin, {agent}, 1000);
+  first.stream.on('error',()=>{});
+  try {
+    await assert.rejects(makeStreamRequest(origin, {agent}, 120), {code:'ETIMEDOUT'});
+    assert.equal(requests,1);
+  } finally { first.stream.destroy(); }
+});
+
+test('a successful stream may outlive its opening deadline while data remains active', {timeout:5000}, async t => {
+  const origin = await server(t, (_req, res) => {
+    res.writeHead(200); res.write('start');
+    let remaining = 12;
+    const timer = setInterval(() => {
+      if (--remaining === 0) { clearInterval(timer); res.end('end'); }
+      else res.write('.');
+    }, 35);
+    res.once('close', () => clearInterval(timer));
+  });
+  const {stream} = await makeStreamRequest(origin, {}, 200);
+  let body = '';
+  for await (const chunk of stream) body += chunk.toString();
+  assert.equal(body,'start...........end');
+});
+
+test('invalid stream timeout, pre-aborted requests and unserializable bodies never dispatch', async t => {
+  let requests=0;
+  const origin=await server(t, (_req,res)=>{requests++;res.end('unexpected');});
+  for(const timeout of [-1,NaN,Infinity,1.5,2147483648]) await assert.rejects(makeStreamRequest(origin,{},timeout),RangeError);
+  const controller=new AbortController();controller.abort();
+  await assert.rejects(makeStreamRequest(origin,{signal:controller.signal},1000),{name:'AbortError'});
+  const circular={};circular.self=circular;
+  await assert.rejects(makeStreamRequest(origin,{method:'POST',body:circular},1000),TypeError);
+  assert.equal(requests,0);
+});
+
+test('stream failures retain HTTP status, Retry-After and typed network error codes', async t => {
+  const origin=await server(t, (_req,res)=>{res.writeHead(429,{'retry-after':'2','content-type':'application/json'});res.end('{"message":"wait"}');});
+  await assert.rejects(makeStreamRequest(origin,{},1000),{statusCode:429,retryAfterMs:2000});
+  const controller=new AbortController();
+  const stalled=await server(t,()=>{});
+  const pending=makeStreamRequest(stalled,{signal:controller.signal},1000);
+  controller.abort();
+  await assert.rejects(pending,{code:'ABORT_ERR'});
+});

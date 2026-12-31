@@ -107,3 +107,42 @@ test('an unsupported optional endpoint does not open the node circuit', async t 
   assert.equal(node.circuit.state, 'closed');
   assert.equal(node.backend.featureStatus('mix:list'), 'unavailable');
 });
+
+
+test('a stale real stats probe cannot close the circuit after session replacement',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:1000});
+  const started=deferred(),release=deferred();
+  const stats={players:0,cpu:{systemLoad:0.1},memory:{used:10,allocated:100}};
+  const {node,rest}=await fixture(t,(req,res)=>{
+    res.setHeader('content-type','application/json');
+    if(req.url==='/v4/stats'){
+      started.resolve();
+      void release.promise.then(()=>res.end(JSON.stringify(stats)));
+    }else{res.writeHead(503);res.end('{}');}
+  },{failureThreshold:1});
+  t.after(()=>release.resolve());
+  await assert.rejects(rest.updatePlayer('323456789012345678',{}),{statusCode:503});
+  t.mock.timers.tick(100);
+  const probe=rest.getStats();await started.promise;
+  node.sessionId='replacement-session';release.resolve();
+  await assert.rejects(probe,{code:'NODE_REQUEST_CANCELLED'});
+  assert.equal(node.circuit.state,'open');
+  assert.equal(node.circuit.retryAt,1100);
+  assert.deepEqual(await rest.getStats(),stats);
+  assert.equal(node.circuit.state,'closed');
+});
+
+test('malformed player acknowledgement cannot count as a healthy half-open probe',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:1000});
+  let outage=true;
+  const {node,rest}=await fixture(t,(_req,res)=>{
+    res.setHeader('content-type','application/json');
+    if(outage){res.writeHead(503);res.end('{}');}
+    else res.end(JSON.stringify({guildId:'999999999999999999'}));
+  },{failureThreshold:1});
+  await assert.rejects(rest.updatePlayer('323456789012345678',{}),{statusCode:503});
+  outage=false;t.mock.timers.tick(100);
+  await assert.rejects(rest.updatePlayer('323456789012345678',{}),{code:'INVALID_PROTOCOL_RESPONSE'});
+  assert.equal(node.circuit.state,'open');
+  assert.equal(node.circuit.retryAt,1200);
+});

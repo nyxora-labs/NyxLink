@@ -308,3 +308,28 @@ test('a new source session is not deleted after destination ownership commits', 
   assert.equal(reports.at(-1).reasonCode, 'source-cleanup-failed');
   assert.match(reports.at(-1).reason, /identity changed/);
 });
+
+
+test('audio selection survives a NodeLink to Lavalink to NodeLink migration', async t => {
+  const {manager,node:source,player,requests}=createPlayer(t);
+  const {NodeLinkAdapter,BackendDetector}=require('../dist');
+  source.isNodeLink=true;source.backend=new NodeLinkAdapter('3.10.0',new Set(['audioTrackId']));
+  const target=attachDestination(t,manager);
+  target.backend=BackendDetector.detect({version:{semver:'4.3.0'},isNodelink:false});
+  const destRequests=[];
+  target.rest.updatePlayer=async(_guild,payload)=>{destRequests.push(payload);return payload;};
+  target.rest.destroyPlayer=async()=>null;
+  player.voice.connect=async()=>{};
+  const current=createTrack('original-selection');current.backend='nodelink';
+  assert.equal(await player.play({track:current,audioTrackId:'es.4'}),true);
+  player.setAudioTrackId('future.2');
+  const fixture=(encoded)=>({...current.toJSON(),encoded});
+  target.rest.loadTracks=async()=>({loadType:'track',data:fixture('destination-encoding')});
+  source.rest.loadTracks=async()=>({loadType:'track',data:fixture('restored-encoding')});
+  assert.equal(await player.transferNode(target),true);
+  assert.equal(destRequests.findLast(p=>p.track?.encoded==='destination-encoding').track.audioTrackId,undefined);
+  assert.deepEqual((await manager.database.get(`players.${player.guildId}.current`)).audioTrackSelection,{id:'es.4'});
+  assert.equal(await player.transferNode(source),true);
+  assert.equal(requests.findLast(r=>r.payload.track?.encoded==='restored-encoding').payload.track.audioTrackId,'es.4');
+  assert.deepEqual((await manager.database.get(`players.${player.guildId}.current`)).audioTrackSelection,{id:'es.4'});
+});

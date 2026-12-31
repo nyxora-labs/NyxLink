@@ -1,4 +1,4 @@
-name: Validate and stage npm development package (OIDC)
+name: Validate and publish npm development package
 
 on:
   workflow_dispatch:
@@ -12,8 +12,21 @@ on:
         required: true
         type: boolean
         default: false
+      publish_direct:
+        description: 'Publish validated dev archive immediately via OIDC (not staging)'
+        required: true
+        type: boolean
+        default: false
+      authentication:
+        description: 'Staging authentication (OIDC preferred; token is temporary)'
+        required: true
+        type: choice
+        default: oidc
+        options:
+          - oidc
+          - token
       confirm_version:
-        description: 'Exact dev version; required when staging'
+        description: 'Exact dev version; required when staging or publishing'
         required: false
         type: string
 
@@ -25,7 +38,7 @@ concurrency:
 
 jobs:
   validate:
-    if: github.repository == 'SebasLoadJs/NyxLink' && github.ref == 'refs/heads/dev'
+    if: github.repository == 'nyxora-labs/NyxLink' && github.repository_id == '1442377085' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
@@ -35,9 +48,15 @@ jobs:
       - name: Require exact selected development revision
         env:
           REVISION: ${{ inputs.revision }}
+          STAGE_REQUESTED: ${{ inputs.stage }}
+          DIRECT_REQUESTED: ${{ inputs.publish_direct }}
+          AUTHENTICATION: ${{ inputs.authentication }}
         run: |
           [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
           test "$REVISION" = "$GITHUB_SHA"
+          if [[ "$DIRECT_REQUESTED" == true ]]; then
+            [[ "$STAGE_REQUESTED" == false && "$AUTHENTICATION" == oidc ]]
+          fi
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -46,6 +65,7 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - run: node scripts/check-known-malicious-dependencies.cjs
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck:strict
       - run: pnpm run test:coverage
@@ -56,11 +76,11 @@ jobs:
       - run: pnpm audit --prod --audit-level=high
       - name: Check exact package version is unused in public npm registry (read-only)
         run: pnpm run release:check-registry
-      - name: Verify archive identity and explicit staging confirmation
+      - name: Verify archive identity and explicit release confirmation
         id: identity
         env:
           CONFIRM_VERSION: ${{ inputs.confirm_version }}
-          STAGE_REQUESTED: ${{ inputs.stage }}
+          STAGE_REQUESTED: ${{ inputs.stage || inputs.publish_direct }}
         run: |
           node scripts/verify-stage-artifact.cjs .runtime/validated-distribution "$GITHUB_SHA" "$STAGE_REQUESTED" "$CONFIRM_VERSION" >> "$GITHUB_OUTPUT"
       - name: Upload the exact validated npm archive (not published)
@@ -72,7 +92,7 @@ jobs:
           retention-days: 30
 
   stage:
-    if: inputs.stage == true && github.repository == 'SebasLoadJs/NyxLink' && github.ref == 'refs/heads/dev'
+    if: inputs.stage == true && inputs.publish_direct == false && inputs.authentication == 'oidc' && github.repository == 'nyxora-labs/NyxLink' && github.repository_id == '1442377085' && github.ref == 'refs/heads/dev'
     needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -108,3 +128,91 @@ jobs:
           printf '%s  %s\n' "$EXPECTED_SHA256" "$archive" | sha256sum -c -
           tar -xOf "$archive" package/package.json | node -e 'const p=JSON.parse(require("fs").readFileSync(0,"utf8"));if(p.name!=="nyxlink"||p.version!==process.env.VERSION||p.private!==false||p.publishConfig?.tag!=="dev"||p.publishConfig?.registry!=="https://registry.npmjs.org/")process.exit(1)'
           npm stage publish "./$archive" --tag dev --access public --ignore-scripts --registry=https://registry.npmjs.org/
+
+  stage_token:
+    if: inputs.stage == true && inputs.publish_direct == false && inputs.authentication == 'token' && github.repository == 'nyxora-labs/NyxLink' && github.repository_id == '1442377085' && github.ref == 'refs/heads/dev'
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+      - name: Install pinned staging-capable npm CLI
+        run: npm install --global npm@11.21.0 --ignore-scripts --registry=https://registry.npmjs.org/
+      - uses: actions/download-artifact@v4
+        with:
+          name: validated-manual-distribution
+          path: .runtime/validated-distribution
+      - name: Verify exact tested archive before exposing the staging credential
+        working-directory: .runtime/validated-distribution
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          EXPECTED_SHA256: ${{ needs.validate.outputs.sha256 }}
+          CONFIRM_VERSION: ${{ inputs.confirm_version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$ ]]
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test "$VERSION" = "$CONFIRM_VERSION"
+          archive="nyxlink-$VERSION.tgz"
+          test -f "$archive"
+          printf '%s  %s\n' "$EXPECTED_SHA256" "$archive" | sha256sum -c -
+          tar -xOf "$archive" package/package.json | node -e 'const p=JSON.parse(require("fs").readFileSync(0,"utf8"));if(p.name!=="nyxlink"||p.version!==process.env.VERSION||p.private!==false||p.publishConfig?.tag!=="dev"||p.publishConfig?.registry!=="https://registry.npmjs.org/")process.exit(1)'
+      - name: Stage exact development archive with scoped npm token
+        working-directory: .runtime/validated-distribution
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          NODE_AUTH_TOKEN: ${{ secrets.NYXLINK_NPM_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${NODE_AUTH_TOKEN:-}" ]]; then
+            echo "NYXLINK_NPM_TOKEN is missing; use OIDC or configure a scoped staging token."
+            exit 1
+          fi
+          archive="nyxlink-$VERSION.tgz"
+          npm stage publish "./$archive" --tag dev --access public --ignore-scripts --registry=https://registry.npmjs.org/
+
+  publish_direct:
+    if: inputs.publish_direct == true && inputs.stage == false && inputs.authentication == 'oidc' && github.repository == 'nyxora-labs/NyxLink' && github.repository_id == '1442377085' && github.ref == 'refs/heads/dev'
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+      - name: Install pinned OIDC-capable npm CLI
+        run: npm install --global npm@11.21.0 --ignore-scripts --registry=https://registry.npmjs.org/
+      - uses: actions/download-artifact@v4
+        with:
+          name: validated-manual-distribution
+          path: .runtime/validated-distribution
+      - name: Verify exact tested archive and publish only the development channel
+        working-directory: .runtime/validated-distribution
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          EXPECTED_SHA256: ${{ needs.validate.outputs.sha256 }}
+          CONFIRM_VERSION: ${{ inputs.confirm_version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$ ]]
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test "$VERSION" = "$CONFIRM_VERSION"
+          archive="nyxlink-$VERSION.tgz"
+          test -f "$archive"
+          printf '%s  %s\n' "$EXPECTED_SHA256" "$archive" | sha256sum -c -
+          tar -xOf "$archive" package/package.json | node -e 'const p=JSON.parse(require("fs").readFileSync(0,"utf8"));if(p.name!=="nyxlink"||p.version!==process.env.VERSION||p.private!==false||p.publishConfig?.tag!=="dev"||p.publishConfig?.registry!=="https://registry.npmjs.org/")process.exit(1)'
+          npm publish "./$archive" --tag dev --access public --ignore-scripts --registry=https://registry.npmjs.org/

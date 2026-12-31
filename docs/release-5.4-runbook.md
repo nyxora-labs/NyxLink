@@ -45,3 +45,82 @@ The maintainer configured npm Trusted Publishers for `SebasLoadJs/NyxLink`, `npm
 All six general workflows passed at `41a54f7`. [Manual OIDC staging run 46227448131](https://github.com/SebasLoadJs/NyxLink/actions/runs/46227448131) completed validation (21 installed-package checks) and staging of `nyxlink@5.4.0-dev.1` with `dev` tag. The staging job verified the exact tarball SHA-256 `c36d9ac09ba63f1694c29223df0244e69a60649498cebc1ff98fac6f5d465bc6`. The maintainer reported approving the stage. `npm-public-install.yml` is a historical acceptance check for this specific immutable package and tag snapshot: it checks the three public tags, downloads the public tarball and matches the verified digest, then uses the published revision's actual consumer suite on Node 22 and 24. No publication permission or OIDC is granted. A later legitimate tag move will make the tag-snapshot check fail; do not reuse this historical gate as an ongoing latest-version test. Public installation and tag state remain unverified until the new run reports success. RC/stable publication and real voice/long soak acceptance remain blocked.
 
 Public acceptance [46235477614](https://github.com/SebasLoadJs/NyxLink/actions/runs/46235477614) passed on Node 22 and 24: each verified the staged tarball digest and 21 isolated consumer checks, with dev=5.4.0-dev.1, next=5.3.0-rc.2, latest=5.3.0. OIDC staging plus maintainer approval and actual registry installation are confirmed for development. No new manifest version, tag or publication is made by preparing the next RC. Upstream PRs #266 and #267 were merged to official dev; the refreshed matrix adds two official-checkout cases at `e7a7b1644cfa5f97e08c48494a88d8ac544f0453` alongside the six original proposal cases. Await results before asserting integrated compatibility. Remaining external gates and the native XM incident are unchanged.
+
+
+## Released-backend acceptance — 2026-12-29
+
+Exact source `9b4ea6dab25c2961de090093c217a5338757528a` in [PR #54](https://github.com/nyxora-labs/NyxLink/pull/54):
+
+| Gate | Observed evidence |
+| --- | --- |
+| [Node 22/24 validation, package checks](https://github.com/nyxora-labs/NyxLink/actions/runs/52581869618) | Passed; Node 22 had 1,516 tests, zero failures (line/branch/function coverage 90.08% / 85.76% / 88.26%). |
+| [Released and historical protocol/extension/plugin checks](https://github.com/nyxora-labs/NyxLink/actions/runs/52581869632) | All four jobs passed; released protocol suite 26/26, including both migration rollback directions with actual destination drift and voice stubbed. |
+| [Local endurance](https://github.com/nyxora-labs/NyxLink/actions/runs/52581869627), [extended endurance](https://github.com/nyxora-labs/NyxLink/actions/runs/52581869615) | Passed at that SHA, using the historical default profile; no 24–72 h or released-profile endurance is inferred. |
+| [Redis](https://github.com/nyxora-labs/NyxLink/actions/runs/52581869771), [TypeScript](https://github.com/nyxora-labs/NyxLink/actions/runs/52581869666), [CodeQL](https://github.com/nyxora-labs/NyxLink/actions/runs/52581869575), [Aurora PTY](https://github.com/nyxora-labs/NyxLink/actions/runs/52581869657), [NodeLink proposals](https://github.com/nyxora-labs/NyxLink/actions/runs/52581869757) | Passed at that SHA. |
+| [Qodana](https://github.com/nyxora-labs/NyxLink/actions/runs/52581869932) | Failed; independent scan gate remains open. The exact run explicitly rejected the Qodana Cloud license token. |
+| Full expanded plugin matrix, live Discord, providers, continuous soak | Not certified by these PR runs. Keep the historical XM incident visible. |
+
+The new endurance workflow runs separate historical and released profiles, with distinct artifacts. The released 600 s evidence checker requires the exact server version and image digest for both pinned releases; generic historical evidence remains independently readable but cannot stand in for released evidence. Dedicated continuous soak now explicitly requires the release profile, digest/version-bound evidence, the current NYXORA LABS repository name and immutable repository ID. It remains manual-only on the dedicated runner, with no PR or push execution. Runner availability and successful 24–72 h operation are not established. The previous npm Trusted Publisher repository identity is intentionally unchanged; its authorization must be reverified by the maintainer after the transfer. No privileged stage, tag, npm publication or merge was requested or performed.
+
+The workflow changes require fresh CI; historical results above apply only to the stated source revision.
+
+
+## Released-profile endurance and expanded plugin follow-up — 2026-12-29
+
+At `fcdf80c94d060474f3e822a492d6f12bab1f6a73`, [Node 22/24 validation](https://github.com/nyxora-labs/NyxLink/actions/runs/52584891233) passed, with 1,521/1,521 tests on Node 22. The new [short endurance](https://github.com/nyxora-labs/NyxLink/actions/runs/52584891283) and [extended endurance](https://github.com/nyxora-labs/NyxLink/actions/runs/52584891327) both passed for baseline and released profiles. The exact [released extended job](https://github.com/nyxora-labs/NyxLink/actions/runs/52584891327/job/162711087697) measured 600.7 seconds and passed the released-backend version/image evidence check; no continuous 24–72 h operation is inferred. The [released protocol workflow](https://github.com/nyxora-labs/NyxLink/actions/runs/52584891274), Redis, CodeQL, proposal, Aurora and TypeScript checks passed. Qodana still failed.
+
+The expanded plugin workflow previously exercised only Lavalink 4.2.2; it now schedules separate 4.2.2 and 4.3.0 lanes across all twelve profiles, plus the primary plugin integration for both servers. See the [release metadata inventory](released-backends-2026-12.md). The new matrix results are pending and the three historical XM cases remain real failure gates, not permitted failures. Do not claim broad plugin or provider playback acceptance before observing these results. No release authority, tag, npm publication or merge is granted by this work.
+
+
+## Expanded plugin matrix outcome — 2026-12-29
+
+At `79f841bb08e182bd7a55ac95eef36f79e622f443`, the released Lavalink 4.3.0 matrix achieved **12/12**; historical 4.2.2 achieved **9/12**. The three historical XM jobs reproduced a server-side native crash; all three released counterparts pass both real REST and SDK track recognition. The [full workflow is failed](https://github.com/nyxora-labs/NyxLink/actions/runs/52594522312) because historical failures are retained, not because a released profile failed. The [primary plugin integration](https://github.com/nyxora-labs/NyxLink/actions/runs/52594522243) passed on both runtimes. See [the detailed incident](xm-native-compatibility.md) and [release matrix inventory](released-backends-2026-12.md).
+
+The new CI verifier requires a complete set of current-revision artifact reports and produces separate strict baseline/release receipts. It never changes historical failure into a pass or implies approval. The release scope decision regarding the known historical incompatibility remains with the maintainer. Continuous soak, real Discord voice, provider acceptance, Qodana and publication authorization remain separate. No merge, tag, public stage or release was performed.
+
+### Native inventory and independent plugin receipts
+
+At `1f341b0f9bf4e8360816170f0640f00d690be17f`, the [independent released receipt job](https://github.com/nyxora-labs/NyxLink/actions/runs/52595734964/job/162750440385) passed (12/12), while the [historical receipt job](https://github.com/nyxora-labs/NyxLink/actions/runs/52595734964/job/162750440353) failed (9/12). These are explicit distinct scopes, not a green historical matrix. The checked native route inventory is now part of the ordinary unit test suite; see [coverage](backend-api-coverage.md#pinned-release-inventory-enforcement--2026-12-29). Its new CI result is pending. Do not interpret inventory completeness as release approval or audible provider acceptance.
+
+### Synthetic backend search resource gate
+
+The Node 22/24 validation workflow now runs `node --expose-gc --max-old-space-size=512 scripts/benchmark-search.cjs` after the build, or locally `pnpm run bench:search`. It retains `search-benchmark-node-22` and `search-benchmark-node-24` JSON artifacts. The fixed workload verifies 512 cold callers / 64 backend operations, 512 cache hits / zero backend loads, oversized-result bypass, 80 unique callers under 8 active + 64 queued limits (56 completed, 16 cancelled, 8 rejected), requester isolation, quota/counter consistency and zero retained cache/admission work after shutdown. Duration, CPU and memory observations are recorded, but no machine-dependent latency or RSS threshold is asserted. It uses synthetic metadata and no audio, network or provider credentials; it is not a production SLA or replacement for real backend integration, long protocol soak or Discord listening acceptance.
+
+
+## Development publication preparation — 2026-12-30
+
+The public npm registry was inspected: `latest=5.3.0`, `next=5.3.0-rc.2`, `dev=5.4.0-dev.1`; `5.4.0-dev.2` was not listed. The owner requested publishing and confirmed rights or permission to redistribute the banner and included graphics. This is the owner's attestation, not independent legal certification. Prepare 5.4.0-dev.2 as a development-only package; keep `latest` and `next` unchanged. Source, README and changelog must not claim a registry release until it is observed. The OIDC workflow now matches the transferred repository name plus immutable repository ID; npm Trusted Publisher must be configured for `nyxora-labs/NyxLink`, `npm-publish.yml`, no environment, before authenticated staging can work. Staging remains manual on trusted dev and subject to the exact-archive checks and maintainer 2FA approval. No RC/stable tag should be created until the outstanding release gates pass. A development GitHub release tag is not enabled by release-policy; do not weaken tag integrity to imitate a stable release.
+
+
+## Temporary npm credential fallback — 2026-12-30
+
+The maintainer created the repository Actions secret `NYXLINK_NPM_TOKEN`. Its value, validity and actual npm scopes have not been inspected or verified. Prefer OIDC. For a temporary fallback, use a granular token scoped only to `nyxlink`, Read and write (stage only), no organization access, short expiry and no 2FA bypass. Select `authentication=token` only with explicit manual staging on trusted `dev`; choose the exact source SHA and version and set `stage=true`. The separate token job has no OIDC permission, does not check out source, verifies the tested archive before exposing the secret to the final staging command, and never directly publishes or changes dist-tags. The same maintainer 2FA approval is required. A repository secret being present does not prove npm permissions or registry connectivity. Revoke the fallback credential and remove its repository secret when OIDC is verified. Do not use this path for RC/stable or weaken compatibility gates.
+
+
+## Optional direct OIDC development publishing — 2026-12-31
+
+The owner requested automated direct publishing through Trusted Publishing. This workflow adds an explicit `publish_direct=true` option, off by default and mutually exclusive with staging. It is permitted only for `authentication=oidc` on the canonical `dev` branch and exact confirmed SemVer prerelease. It needs a successful fresh validation, the exact tested archive, matching SHA-256 and manifest, and a public registry preflight. The separate direct job does not consume the granular token, rejects other channels, has no source checkout and cannot mutate distribution tags separately. Configure npm Trusted Publisher `nyxora-labs/NyxLink`, `npm-publish.yml`, with direct publish allowed, no dist-tag permission; this permission requires maintainer authorization on npm. Direct publishing has not been verified or performed. Do not enable a direct token route: npm announced direct granular-token publishing removal in January 2027. Preserve RC and stable gates, and verify public installation and tags after any approved dev publication.
+
+
+## Qodana dependency triage and exact-version regression guard — 2026-12-31
+
+On source `60e1ef805ae9574813d91668d8a1a6bb00e37870`, [Qodana attempt 2](https://github.com/nyxora-labs/NyxLink/actions/runs/52890672682/attempts/2) completed after license authorization (182 findings: 5 critical, 124 high, 53 moderate). [GitHub check annotations](https://github.com/nyxora-labs/NyxLink/runs/163762673161) identify five malicious dependency reports with generic version scope. The affected versions in OSV and the actual frozen pnpm lockfile are distinct:
+
+| Package | OSV affected version | Locked versions | Advisory |
+| --- | --- | --- | --- |
+| chalk | 5.6.1 | 5.6.2 | [MAL-2025-46969](https://osv.dev/vulnerability/MAL-2025-46969) |
+| slice-ansi | 7.1.1 | 5.0.0, 7.1.0 | [MAL-2025-46979](https://osv.dev/vulnerability/MAL-2025-46979) |
+| strip-ansi | 7.1.1 | 6.0.1, 7.1.2 | [MAL-2025-46980](https://osv.dev/vulnerability/MAL-2025-46980) |
+| supports-hyperlinks | 4.1.1 | 2.3.0 | [MAL-2025-46982](https://osv.dev/vulnerability/MAL-2025-46982) |
+| wrap-ansi | 9.0.1 | 7.0.0, 9.0.0 | [MAL-2025-46983](https://osv.dev/vulnerability/MAL-2025-46983) |
+
+None of the five specified versions is resolved in this lockfile. The five generic annotations do not by themselves establish an installed malicious version; the remaining 177 findings require separate triage. No Qodana rules or findings are suppressed. A zero-dependency regression guard now checks both package and snapshot entries before frozen dependency installation in primary validation, release tag and manual npm workflows. It also runs in the ordinary unit suite and fails on unknown lockfile versions. This is a focused regression test for these five advisories, not a comprehensive vulnerability audit, artifact integrity proof or trust boundary against untrusted source changes. Retain the production audit and Qodana, and review new advisories independently. No lockfile dependency versions were changed.
+
+At the same source revision, [primary validation](https://github.com/nyxora-labs/NyxLink/actions/runs/52890672671) passed on Node 22/24; [Lavalink matrix](https://github.com/nyxora-labs/NyxLink/actions/runs/52890672733) retained 12/12 released 4.3.0 and 9/12 historical 4.2.2 profiles. [Native seek](https://github.com/nyxora-labs/NyxLink/actions/runs/52890672750) passed on the experimental repair candidate but failed on official NodeLink dev. Do not conflate experimental and upstream acceptance. Real Discord/provider playback and continuous 24–72 hour soak remain unverified. No merge or publication is authorized by this evidence, and the maintainer's reported npm Trusted Publisher configuration remains unverified until an eligible dispatch.
+
+
+## Maintainer scope and CI follow-up — 2026-12-31
+
+At `affb886e92b8680e622c9b8247eefacd24fa62d5`, [Node 22/24 validation](https://github.com/nyxora-labs/NyxLink/actions/runs/52898755237) passed with the new five-advisory guard; Redis, CodeQL, TypeScript, Aurora, protocol, proposal and both endurance suites also passed. The [released plugin receipt](https://github.com/nyxora-labs/NyxLink/actions/runs/52898755165/job/163769251355) passed 12/12 while the historical receipt failed on the three XM profiles. The [experimental seek candidate](https://github.com/nyxora-labs/NyxLink/actions/runs/52898755265/job/163768108782) passed while the official upstream dev seek job failed. The maintainer clarified that the native server seek defect is a separate NodeLink upstream issue, not a requirement to implement an upstream repair in NyxLink. Preserve the known limitation and independent evidence; no official server repair is claimed. This is not a blanket waiver of NyxLink's RC/stable acceptance gates, historical XM scope, or real-world acceptance.
+
+The maintainer updated the base branch Qodana action to v2026.3 and canonical secret name. [The subsequent scan](https://github.com/nyxora-labs/NyxLink/actions/runs/52898755170) received an empty token, whereas the earlier successful scan used the previously configured secret name. Incorporate the maintainer's base change and use the canonical secret if present, otherwise the previous secret name, without displaying or inspecting either token. Keep Qodana enabled. Fresh results remain necessary.

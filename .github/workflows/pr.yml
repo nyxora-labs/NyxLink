@@ -29,12 +29,22 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: pnpm
+      - run: node scripts/check-known-malicious-dependencies.cjs
       - run: pnpm install --frozen-lockfile
       - name: Strict TypeScript validation
         run: pnpm run typecheck
       - run: node --check scripts/test-live-voice.cjs
       - run: pnpm run test:coverage
       - run: pnpm run test:types
+      - name: Synthetic search resource benchmark
+        run: node --expose-gc --max-old-space-size=512 scripts/benchmark-search.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: search-benchmark-node-${{ matrix.node }}
+          path: .runtime/benchmark/search.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Generate candidate API reference for inspection
         run: |
           mkdir -p .runtime/generated-api
@@ -78,6 +88,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      - run: node scripts/check-known-malicious-dependencies.cjs
       - run: pnpm install --frozen-lockfile
       - name: Test Lavalink and pinned baseline NodeLink
         run: pnpm run test:backends
@@ -103,6 +114,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      - run: node scripts/check-known-malicious-dependencies.cjs
       - run: pnpm install --frozen-lockfile
       - name: Test pinned Lavalink plugins and runtime contracts
         run: pnpm run test:lavalink-plugins

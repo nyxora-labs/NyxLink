@@ -1,6 +1,15 @@
 import type { NodeLinkMediaLookup, NodeLinkMediaLookupResult } from '../backends/NodeLinkMediaLookup';
 import { isSessionId } from '../backends/SessionPath';
+import { captureFilterEventFence, filterEventAllowed } from '../players/FilterEventFence';
+import { projectFilterEvent } from '../backends/FilterEventProjection';
+import { requireMixId, requireMixVolume } from '../backends/NodeLinkMixContracts';
+import { validateTrackResponse, validateStatsResponse } from '../backends/ProtocolValidation';
+import { systemLoadPressure } from '../nodes/NodeLoadMetrics';
+import { validTrackStuck, validTrackException, validVoiceClose } from '../backends/GatewayFailureContracts';
+import { normalizeBackendStats } from '../backends/ReleasedApiContracts';
 import { readNodeLinkLyricsEvent } from '../backends/NodeLinkLyricsEvents';
+import { nodeLinkStateEventTypes, readNodeLinkControlEvent } from '../backends/NodeLinkControlEvents';
+import { readNodeLinkStreamEvent } from '../backends/NodeLinkStreamEvents';
 import { readLavaLyricsEvent, hasLavaLyricsPlugin } from '../backends/LavaLyricsContracts';
 import { readSponsorBlockEvent } from '../backends/SponsorBlockEvents';
 import type { NodeLinkDiscoveryOptions } from '../backends/NodeLinkSearchContracts';
@@ -11,16 +20,17 @@ import type { LyricsRequestOptions, SourceHealthResponse, NodeLinkStreamFormats 
 import type { LavaLyricsData, LavaLyricsOptions } from '../backends/LavaLyricsContracts';
 import type { LavalinkSponsorBlockCategory } from '../backends/LavalinkSponsorBlockContracts';
 import { SourceHealthMonitor } from '../nodes/SourceHealthMonitor';
-import { NodeFailover } from "../nodes/NodeFailover";
+import { NodeFailover, considerAutoRebalance } from "../nodes/NodeFailover";
 import { BackendDetector } from "../backends/BackendDetector";
 import type { BackendAdapter } from "../backends/BackendAdapter";
 import { FeatureUnavailableError } from '../errors/FeatureUnavailableError';
 import { RecommendationResolver } from "../autoplay/RecommendationResolver";
 import { AutoPlayManager } from "../autoplay/AutoPlayManager";
 import { playbackGuard } from "../players/PlaybackGuard";
+import { clearActiveRebalanceProgress, observeActiveRebalanceProgress } from '../nodes/ActiveRebalance';
 import { playbackAttempt } from "../players/PlaybackAttempt";
 import { recoverVoicePlayer } from '../players/VoiceRecovery';
-import { TrackCodec } from "../tracks/TrackCodec";
+import { serializeActiveTrack } from '../players/ActiveTrackSnapshot';
 import { NodeCircuitBreaker } from '../nodes/NodeCircuitBreaker';
 import { resumeSessionPlayers } from '../nodes/SessionRecovery';
 import { retryDelay, retryJitter } from '../nodes/RetryDelay';
@@ -41,6 +51,7 @@ import { NodeState, TrackEndReason, VoiceState } from "../typings/types";
 import { Track } from "./Track";
 import { YouTubeLiveChat, YouTubeLiveChatOptions } from "./YouTubeLiveChat";
 import { NodeHealthMonitor } from '../nodes/NodeHealthMonitor';
+import { observeNodeLoad, readNodeLoadTrend, type NodeLoadTrendSnapshot } from '../nodes/NodeLoadTrend';
 
 type LavalinkEventBase = {
   op: "event";
@@ -68,14 +79,15 @@ type TrackEndEvent = LavalinkEventBase & {
 
 type TrackStuckEvent = LavalinkEventBase & {
   type: "TrackStuckEvent";
-  track?: ITrack;
+  track?: ITrack | null;
   thresholdMs: number;
+  reason?: string | null;
 };
 
 type TrackExceptionEvent = LavalinkEventBase & {
   type: "TrackExceptionEvent";
-  track?: ITrack;
-  exception: { severity: string; message?: string } & Record<string, any>;
+  track?: ITrack | null;
+  exception: { severity: string; message?: string | null } & Record<string, any>;
 };
 
 type MixStartedEvent = LavalinkEventBase & {
@@ -154,16 +166,21 @@ type PlayerConnectedEvent = LavalinkEventBase & {
 
 type EternalBoxInfoEvent = LavalinkEventBase & {
   type: "EternalBoxInfoEvent";
+  track?: ITrack;
+  eternalbox?: unknown;
   info?: Record<string, any>;
 };
 
 type EternalBoxJumpEvent = LavalinkEventBase & {
   type: "EternalBoxJumpEvent";
   track?: ITrack;
+  eternalbox?: unknown;
 };
 
 type StreamMetadataEvent = LavalinkEventBase & {
   type: "StreamMetadataEvent";
+  track?: ITrack;
+  stream?: unknown;
   metadata?: Record<string, any>;
 };
 
@@ -253,7 +270,7 @@ export class Node {
   private authenticationFailed = false;
   private connecting = false;
   private readyTimeout?: NodeJS.Timeout;
-  private readonly voiceReconnectTimers = new Map<Player, NodeJS.Timeout>();
+  private readonly voiceReconnectTimers = new Map<Player, { timer: NodeJS.Timeout; waiting: () => boolean }>();
   private readonly readyTimeoutMs: number;
   public url: string;
   public rest: Rest;
@@ -296,8 +313,18 @@ export class Node {
     return this.socket.latency;
   }
 
+  /** Timestamp of the last correlated WebSocket pong on the current socket. */
+  public get latencyMeasuredAt(): number | undefined {
+    return this.socket?.latencyMeasuredAt;
+  }
+
   public get health() {
     return NodeHealthMonitor.inspect(this, this.manager.options.node);
+  }
+
+  /** Sustained-load evidence; no autonomous transfer or polling. */
+  public get loadTrend(): NodeLoadTrendSnapshot {
+    return readNodeLoadTrend(this);
   }
 
   public assertFeature(feature: string): void {
@@ -308,9 +335,9 @@ export class Node {
 
   public getPenalties(): number {
     if (!this.stats) return 0;
-    const cpuLoad = this.stats.cpu.systemLoad;
+    const cpuLoad = systemLoadPressure(this);
     const players = this.stats.playingPlayers;
-    
+    if (cpuLoad === undefined || !Number.isFinite(players) || players < 0) return Infinity;
     return players + (cpuLoad * 100);
   }
 
@@ -478,19 +505,23 @@ export class Node {
   }
 
   public async connect(): Promise<void> {
-    if (this.destroyed || this.connected || this.connecting || this.state === NodeState.CONNECTING && this.socket) return;
+    if (this.destroyed || this.manager.destroyed || this.connected || this.connecting || this.state === NodeState.CONNECTING && this.socket) return;
+    // A manual connection takes ownership of a previously scheduled retry.
+    if (this.reconnectTimeout) clearTimeout(this.reconnectTimeout);
+    this.reconnectTimeout = undefined;
     this.connecting = true;
     return observeOperation(this.manager, 'nyxlink.connect', async () => {
     try {
     this.setState(NodeState.CONNECTING);
-    if (this.destroyed) return;
+    if (this.destroyed || this.manager.destroyed) return;
     this.manager.emit(
       "debug",
       `NyxLink > Node -> Attempting connection to ${this.identifier} (${this.host}:${this.port}).`
     );
 
+    if (this.destroyed || this.manager.destroyed) return;
     const sessionId = await this.loadStoredSessionId();
-    if (this.destroyed) return;
+    if (this.destroyed || this.manager.destroyed) return;
 
     let headers: Record<string, string> = {
       Authorization: this.password,
@@ -511,6 +542,7 @@ export class Node {
       `NyxLink > Node >> WebSocket handshake prepared for ${this.identifier}. Resume: ${Boolean(headers["Session-Id"])}.`
     );
 
+    if (this.destroyed || this.manager.destroyed) return;
     const socket: WebSocket = new (Structure.get("WebSocket"))(
       `ws${this.secure ? "s" : ""}://${
         this.address
@@ -539,35 +571,62 @@ export class Node {
     if (this.destroyed || this.manager.destroyed || !this.connected) return false;
     const socket = this.socket;
     const session = this.sessionId;
+    const backend = this.backend;
+    const generation = this.backendGeneration;
     const previousStats = this.stats;
     const previousTimestamp = this.statsReceivedAt;
     try {
       const stats = await this.rest.getStats();
       if (!stats || this.destroyed || this.manager.destroyed || !this.connected ||
-          this.socket !== socket || this.sessionId !== session) return false;
+          this.socket !== socket || this.sessionId !== session ||
+          this.backend !== backend || this.backendGeneration !== generation) return false;
+      validateStatsResponse(stats);
       // A newer WebSocket stats event (or another completed probe) wins.
       if (this.stats === previousStats && this.statsReceivedAt === previousTimestamp) {
         this.stats = stats;
         this.statsReceivedAt = Date.now();
+        observeNodeLoad(this, 'rest');
+        considerAutoRebalance(this);
       }
       return this.circuit.state === 'closed';
     } catch { return false; }
   }
 
   public reconnect(): void {
-    if (this.destroyed || this.reconnectTimeout || !Number.isInteger(this.retryAmount) || this.reconnectAttempts >= this.retryAmount) return;
-    this.setState(NodeState.CONNECTING);
-    if (this.destroyed) return;
-    this.manager.emit('nodeReconnecting', this, this.reconnectAttempts + 1);
-    this.reconnectTimeout = setTimeout(() => {
+    const canRetry = () => !this.destroyed && !this.manager.destroyed && !this.connected &&
+      !this.connecting && !(this.state === NodeState.CONNECTING && this.socket) &&
+      Number.isInteger(this.retryAmount) && this.reconnectAttempts < this.retryAmount;
+    if (this.reconnectTimeout || !canRetry()) return;
+    // Publish the timer before synchronous observers can re-enter reconnect,
+    // manually connect or destroy the node. Only this timer owns its retry.
+    const timer = setTimeout(() => {
+      if (this.reconnectTimeout !== timer) return;
       this.reconnectTimeout = undefined;
-      if (this.destroyed) return;
+      if (!canRetry()) return;
       this.reconnectAttempts++;
       void this.connect().catch(error => {
-        this.error({ error });
-        void this.close({ code: 1006, reason: error.message });
+        if (this.destroyed || this.manager.destroyed || this.connected || this.connecting) return;
+        const failure = error instanceof Error ? error : new Error(String(error));
+        this.reportReconnectObserver(() => this.error({ error: failure }));
+        if (this.destroyed || this.manager.destroyed || this.connected || this.connecting) return;
+        void this.close({ code: 1006, reason: failure.message }).catch(closeError =>
+          this.reportReconnectObserver(() => this.manager.emit('nodeError', this, closeError instanceof Error ? closeError : new Error(String(closeError)))));
       });
     }, this.calculateReconnectDelay());
+    this.reconnectTimeout = timer;
+    this.reportReconnectObserver(() => this.setState(NodeState.CONNECTING));
+    if (this.reconnectTimeout === timer && canRetry()) {
+      this.reportReconnectObserver(() => this.manager.emit('nodeReconnecting', this, this.reconnectAttempts + 1));
+    }
+  }
+
+  /** Observer exceptions must not strand or duplicate reconnect work. */
+  private reportReconnectObserver(callback: () => void): void {
+    try { callback(); }
+    catch (error) {
+      try { this.manager.emit('nodeError', this, error instanceof Error ? error : new Error(String(error))); }
+      catch { /* an error observer also threw */ }
+    }
   }
 
   private resetResumeUpdateState(): void {
@@ -718,6 +777,7 @@ export class Node {
 
   private invalidateBackendRefresh(): void {
     this.backendGeneration++;
+    this.circuit.invalidateContext();
     this.backendRefresh = undefined;
     this.sourceHealth.clear();
   }
@@ -932,6 +992,15 @@ export class Node {
     const messageGeneration = this.backendGeneration;
     const messageBackend = this.backend;
     const messageSession = this.sessionId;
+    const fencedPlayerEvent = payload.op === 'event' && (nodeLinkStateEventTypes.has(payload.type) ||
+        payload.type === 'PlayerCreatedEvent' || payload.type === 'LyricsFoundEvent' ||
+        payload.type === 'LyricsLineEvent' || payload.type === 'LyricsNotFoundEvent' ||
+        payload.type === 'StreamMetadataEvent' || payload.type === 'EternalBoxInfoEvent' || payload.type === 'EternalBoxJumpEvent');
+    const eventPlayer = fencedPlayerEvent && typeof payload.guildId === 'string' ? this.manager.players.get(payload.guildId) : undefined;
+    const eventGuard = eventPlayer ? playbackGuard(eventPlayer) : undefined;
+    const eventTicket = eventGuard?.ticket;
+    const eventTrack = eventPlayer?.current;
+    const filterFence = payload.type === 'FiltersChangedEvent' && eventPlayer ? captureFilterEventFence(eventPlayer) : undefined;
     // All raw observers receive detached messages, including ready, stats and
     // playerUpdate. Observers cannot rewrite core state or plugin contracts.
     this.manager.emit("nodeRaw", this, structuredClone(payload));
@@ -985,7 +1054,10 @@ export class Node {
         );
 
         if (!readyConnection()) return;
-        if (this.sessionId !== payload.sessionId) this.resetResumeUpdateState();
+        if (this.sessionId !== payload.sessionId) {
+          this.resetResumeUpdateState();
+          this.circuit.invalidateContext();
+        }
         this.sessionId = payload.sessionId;
         const readySession = this.sessionId;
         const ownsReady = () => readyConnection() && this.sessionId === readySession;
@@ -1031,9 +1103,17 @@ export class Node {
         loggedByCase = true;
         break;
       case "stats":
+        const statsPayload: unknown = payload;
+        try { validateStatsResponse(statsPayload); }
+        catch {
+          this.manager.emit('debug', `NyxLink > Node > Rejected invalid node statistics from ${this.identifier}.`);
+          return;
+        }
         delete payload.op;
-        this.stats = payload as INodeStats;
+        this.stats = normalizeBackendStats(this.backend?.kind ?? (this.isNodeLink ? 'nodelink' : undefined), payload as INodeStats);
         this.statsReceivedAt = Date.now();
+        observeNodeLoad(this, 'websocket');
+        considerAutoRebalance(this);
         if (
           !this.lastStats ||
           this.stats.players !== this.lastStats.players ||
@@ -1067,6 +1147,8 @@ export class Node {
           this.manager.emit('debug', `NyxLink > Node > Rejected invalid player state from ${this.identifier}.`);
           return;
         }
+        const observedTrack = player.current;
+        const observedTicket = playbackGuard(player).ticket;
         const lastState = player.get<{
           connected: boolean;
           position: number;
@@ -1157,6 +1239,9 @@ export class Node {
           time: currentState.time,
         });
 
+        if (currentPluginEvent()) {
+          observeActiveRebalanceProgress(player, this, observedTrack, observedTicket, currentState);
+        }
         // The public observation must not alter the validated connection state.
         this.manager.emit("playerUpdate", player, player.current ?? null, structuredClone(payload));
         const stillOwnsPlayer = () => currentPluginEvent() && !player.destroyed &&
@@ -1167,6 +1252,7 @@ export class Node {
         break;
       case "event":
         if ((payload as any).type === "WorkerFailedEvent") {
+          if (this.backend?.kind === "lavalink") return;
           void this.handleWorkerFailed(payload as WorkerFailedEvent).catch(() => {
             if (!this.destroyed) this.manager.emit("debug", `NyxLink > Worker recovery handler rejected on ${this.identifier}.`);
           });
@@ -1185,6 +1271,9 @@ export class Node {
             payload.type
           }.`
         );
+        if (!currentPluginEvent() || player.destroyed || player.node !== this || this.manager.players.get(player.guildId) !== player ||
+            fencedPlayerEvent && (player !== eventPlayer || player.current !== eventTrack || !eventGuard || eventTicket === undefined || !eventGuard.isCurrent(eventTicket))) return;
+        if (filterFence && !filterFence()) return;
         this.handleEvent(player, payload as LavalinkEventPayload);
         loggedByCase = true;
         break;
@@ -1202,6 +1291,19 @@ export class Node {
 
   protected handleEvent(player: any, payload: LavalinkEventPayload): void {
     if (player.destroyed || player.node !== this) return;
+    // Known Lavalink plugins still receive raw and registered plugin events, but
+    // native NodeLink control names must not mutate Lavalink player state.
+    if (this.backend?.kind === 'lavalink' && nodeLinkStateEventTypes.has(payload.type)) return;
+    if (this.backend?.kind === 'nodelink' && this.isNodeLink && this.backend.version === '3.10.0') {
+        const observation = readNodeLinkControlEvent(payload);
+        if (observation !== undefined && observation.guildId === player.guildId) {
+            const owns = this.failureRecoveryOwner(player);
+            const guard = playbackGuard(player), ticket = guard.ticket;
+            if (!owns()) return;
+            this.manager.emit('nodeLinkControlEvent', player, observation);
+            if (!owns() || !guard.isCurrent(ticket)) return;
+        }
+    }
     const sponsor = readSponsorBlockEvent(payload, this.backend?.kind);
     if (sponsor && sponsor.guildId === player.guildId) {
         this.manager.emit('sponsorBlockEvent', player, sponsor);
@@ -1215,12 +1317,10 @@ export class Node {
             this.handleTrackEnd(player, payload);
             break;
         case "TrackStuckEvent":
-            if (payload.track && !playbackAttempt(player).accepts(this, payload.track)) return;
-            this.handleTrackStuck(player, payload);
+            void this.handleTrackStuck(player, payload).catch(() => this.reportFailureRecovery('trackStuck'));
             break;
         case "TrackExceptionEvent":
-            if (payload.track && !playbackAttempt(player).accepts(this, payload.track)) return;
-            this.handleTrackException(player, payload);
+            void this.handleTrackException(player, payload).catch(() => this.reportFailureRecovery('trackException'));
             break;
         case "MixStartedEvent":
             this.handleMixStarted(player, payload);
@@ -1247,7 +1347,7 @@ export class Node {
             this.handlePlayerCreated(player, payload);
             break;
         case "PlayerDestroyedEvent":
-            this.handlePlayerDestroyed(player, payload);
+            void this.handlePlayerDestroyed(player, payload).catch(() => this.reportFailureRecovery('remoteDestroy'));
             break;
         case "PlayerReconnectingEvent":
             this.handlePlayerReconnecting(player, payload);
@@ -1274,9 +1374,7 @@ export class Node {
             this.handleLyricsNotFound(player, payload);
             break;
         case "WebSocketClosedEvent":
-            void this.handleWebSocketClosed(player, payload).catch(() => {
-              if (!this.destroyed) this.manager.emit("debug", `NyxLink > Voice close recovery rejected on ${this.identifier}.`);
-            });
+            void this.handleWebSocketClosed(player, payload).catch(() => this.reportFailureRecovery('voiceClose'));
             break;
     }
   }
@@ -1326,7 +1424,8 @@ export class Node {
     if (started === 'preloaded') {
       player.consumePreloadedTrack();
       player.current = new (Structure.get("Track"))(trackData, trackData.userData?.requester ?? player.current?.requester, undefined, this.manager.options.trackPartial ?? []);
-      player.updateData('current', TrackCodec.serialize(player.current));
+      player.current.backend = this.backend?.kind;
+      player.updateData('current', serializeActiveTrack(player));
     }
     const trackTitle = trackData?.info?.title ?? player.current?.title ?? "Unknown";
     this.manager.emit("debug", `NyxLink > Node#handleTrackStart >> Track started for player ${player.guildId}: "${trackTitle}".`);
@@ -1338,6 +1437,7 @@ export class Node {
     player.set("lastKnownPosition", null);
     
     if (player.current && !restoring) {
+        player.set("lastState", undefined);
         player.current.position = 0;
     }
     
@@ -1387,6 +1487,9 @@ export class Node {
 
   private async handleTrackEnd(player: any, payload: TrackEndEvent): Promise<void> {
     const { reason } = payload;
+    // Unknown future reasons remain observable through nodeRaw but must not
+    // advance the queue or trigger autoplay without reviewed semantics.
+    if (!['finished','loadFailed','stopped','replaced','cleanup','gapless','crossfading'].includes(reason)) return;
     const isCrossfadeTransition = reason === "crossfading";
     const isGaplessTransition = reason === "gapless";
     if (reason === "replaced") {
@@ -1517,130 +1620,117 @@ export class Node {
     await this.handleQueueEnd(player, trackForEvent, intent);
   }
 
-  private async handleTrackStuck(player: any, payload: TrackStuckEvent): Promise<void> {
-    // Node events may arrive after a different track has started.
-    if (payload.track?.encoded && payload.track.encoded !== player.current?.encoded) return;
+  private reportFailureRecovery(kind: string): void {
+    try { if (!this.destroyed) this.manager.emit('debug', `NyxLink > ${kind} recovery rejected on ${this.identifier}.`); }
+    catch { /* observers must not create a second unhandled rejection */ }
+  }
+
+  /** Capture node/session and player ownership separately from the playback ticket. */
+  private failureRecoveryOwner(player: Player): () => boolean {
+    const session = this.sessionId, socket = this.socket, generation = this.backendGeneration, backend = this.backend;
+    const registered = this.manager.nodes.nodes.get(this.identifier);
+    return () => !this.destroyed && !this.manager.destroyed && this.connected &&
+      this.sessionId === session && this.socket === socket && this.backendGeneration === generation &&
+      this.backend === backend && this.manager.nodes.nodes.get(this.identifier) === registered &&
+      !player.destroyed && player.node === this && this.manager.players.get(player.guildId) === player;
+  }
+
+  private matchesFailureTrack(player: Player, payload: TrackStuckEvent | TrackExceptionEvent): boolean {
+    if (payload.guildId !== undefined && payload.guildId !== player.guildId) return false;
+    if (payload.track === null && player.current) return false;
+    return !payload.track || playbackAttempt(player).matchesObservation(this, payload.track);
+  }
+
+  /** stop() creates its own ticket; a later play must not receive this old queueEnd. */
+  private async stopFailedTrack(player: Player, track: Track, owns: () => boolean): Promise<void> {
+    const guard = playbackGuard(player);
+    const stopping = player.stop();
+    const ticket = guard.ticket;
+    await stopping;
+    if (owns() && guard.isCurrent(ticket) && !player.current && !player.playing && player.queue.size === 0)
+      this.manager.emit('queueEnd', player, track);
+  }
+
+  private async handleTrackStuck(player: Player, payload: TrackStuckEvent): Promise<void> {
+    const owns = this.failureRecoveryOwner(player);
+    if (!validTrackStuck(payload) || !owns() || !this.matchesFailureTrack(player, payload)) return;
     const track = player.current;
-    const ticket = playbackGuard(player).ticket;
-    const unchanged = () => !player.destroyed && player.node === this &&
-      player.current === track && playbackGuard(player).isCurrent(ticket);
+    const guard = playbackGuard(player), ticket = guard.ticket;
+    const unchanged = () => owns() && player.current === track && guard.isCurrent(ticket);
     const thresholdMs = payload.thresholdMs;
-    
-    this.manager.emit("debug", `NyxLink > Node#handleTrackStuck >> Track stuck for player ${player.guildId}: "${track?.title}". Threshold: ${thresholdMs}ms.`);
-
-    this.manager.emit("trackStuck", player, track, thresholdMs, payload);
-    // There is nothing to recover without an active track. Event listeners may
-    // also schedule a replacement track synchronously.
-    if (!track || !unchanged()) return;
-
-    if (track && track.duration === -1) {
-        this.manager.emit("debug", `NyxLink > Node#handleTrackStuck >> Track has -1 duration (stream?), skipping auto-recovery to prevent loops for player ${player.guildId}.`);
-        return;
-    }
+    this.manager.emit('debug', `NyxLink > Node > Track stuck for guild ${player.guildId}; threshold ${thresholdMs}ms.`);
+    if (!unchanged()) return;
+    // Preserve legacy observation, including idle events; they cannot trigger recovery.
+    this.manager.emit('trackStuck', player, track as Track, thresholdMs, payload);
+    if (!track || !unchanged() || track.duration === -1) return;
 
     if (this.manager.options.trackHandling?.skipStuckTracks) {
-        this.manager.emit("debug", `NyxLink > Node#handleTrackStuck >> 'skipStuckTracks' is true, skipping track for player ${player.guildId}.`);
-        await player.skip();
-        return;
+      await player.skip();
+      return;
     }
 
-    const stuckCount = (player.get("stuckCount") || 0) + 1;
-    player.set("stuckCount", stuckCount);
-
+    const stuckCount = (player.get<number>('stuckCount') || 0) + 1;
+    if (!unchanged()) return;
+    player.set('stuckCount', stuckCount);
     if (stuckCount >= 3) {
-        this.manager.emit("debug", `NyxLink > Node#handleTrackStuck >> Track stuck ${stuckCount} times for player ${player.guildId}, skipping track.`);
-        player.set("stuckCount", 0);
-        
-        if (player.queue.size > 0) {
-            this.manager.emit("debug", `NyxLink > Node#handleTrackStuck -> Skipping to next track for player ${player.guildId}.`);
-            await player.skip();
-        } else {
-            this.manager.emit("debug", `NyxLink > Node#handleTrackStuck -> No tracks in queue, stopping player ${player.guildId}.`);
-            await player.stop();
-            this.manager.emit("queueEnd", player, track);
-        }
-    } else {
-        this.manager.emit("debug", `NyxLink > Node#handleTrackStuck -> Attempting to restart playback for player ${player.guildId} (attempt ${stuckCount}/3).`);
-        
-        try {
-            const currentPosition = player.current?.position || 0;
-            this.manager.emit("debug", `NyxLink > Node#handleTrackStuck -> Seeking player ${player.guildId} to position ${currentPosition + 1000}ms.`);
-            await player.seek(currentPosition + 1000);
-            this.manager.emit("debug", `NyxLink > Node#handleTrackStuck >> Seeked forward 1s for player ${player.guildId}.`);
-        } catch (error) {
-            // The failing seek may have been superseded by a user play/stop.
-            if (!unchanged()) return;
-            this.manager.emit("debug", `NyxLink > Node#handleTrackStuck >> Failed to seek, attempting full restart for player ${player.guildId}. Error: ${error instanceof Error ? error.message : String(error)}.`);
-            await player.restart();
-        }
+      player.set('stuckCount', 0);
+      if (player.queue.size > 0) await player.skip();
+      else await this.stopFailedTrack(player, track, owns);
+      return;
+    }
+
+    try {
+      await player.seek((track.position || 0) + 1000);
+    } catch {
+      if (unchanged()) await player.restart();
     }
   }
 
-  private async handleTrackException(player: any, payload: TrackExceptionEvent): Promise<void> {
-    if (payload.track?.encoded && payload.track.encoded !== player.current?.encoded) return;
+  private async handleTrackException(player: Player, payload: TrackExceptionEvent): Promise<void> {
+    const owns = this.failureRecoveryOwner(player);
+    if (!validTrackException(payload) || !owns() || !this.matchesFailureTrack(player, payload)) return;
     const track = player.current;
-    const ticket = playbackGuard(player).ticket;
-    const unchanged = () => !player.destroyed && player.node === this &&
-      player.current === track && playbackGuard(player).isCurrent(ticket);
+    const guard = playbackGuard(player), ticket = guard.ticket;
+    const unchanged = () => owns() && player.current === track && guard.isCurrent(ticket);
     const exception = payload.exception;
-    
-    this.manager.emit("debug", `NyxLink > Node#handleTrackException >> Track exception for player ${player.guildId}: "${track?.title}". Severity: ${exception.severity}.`);
-    this.manager.emit("trackException", player, track, exception, payload);
-    // An error from an idle player, or a replaced playback intent, must not
-    // consume queued tracks or stop a newer playback session.
+    // Policy uses the validated wire value, not a listener's mutation of the raw event.
+    const severity = exception.severity;
+    this.manager.emit('debug', `NyxLink > Node > Track exception for guild ${player.guildId}; severity ${severity}.`);
+    if (!unchanged()) return;
+    this.manager.emit('trackException', player, track as Track, exception, payload);
     if (!track || !unchanged()) return;
 
     if (this.manager.options.trackHandling?.autoSkipOnError) {
-        this.manager.emit("debug", `NyxLink > Node#handleTrackException >> 'autoSkipOnError' is true, skipping track for player ${player.guildId}.`);
-        await player.skip();
-        return;
+      await player.skip();
+      return;
     }
-
-    const exceptionCount = (player.get("exceptionCount") || 0) + 1;
-    player.set("exceptionCount", exceptionCount);
-
-    if (exception.severity === "fault") {
-        this.manager.emit("debug", `NyxLink > Node#handleTrackException >> Fatal exception detected for player ${player.guildId}, skipping track.`);
-        
-        if (player.queue.size > 0) {
-            await player.skip();
-        } else {
-            await player.stop();
-            this.manager.emit("queueEnd", player, track);
-        }
-        player.set("exceptionCount", 0);
-    } else if (exception.severity === "suspicious" && exceptionCount >= 2) {
-        this.manager.emit("debug", `NyxLink > Node#handleTrackException >> Suspicious exception repeated ${exceptionCount} times for player ${player.guildId}, skipping track.`);
-        player.set("exceptionCount", 0);
-        
-        if (player.queue.size > 0) {
-            await player.skip();
-        } else {
-            await player.stop();
-            this.manager.emit("queueEnd", player, track);
-        }
-    } else if (exceptionCount >= 3) {
-        this.manager.emit("debug", `NyxLink > Node#handleTrackException >> Track threw ${exceptionCount} exceptions for player ${player.guildId}, skipping track.`);
-        player.set("exceptionCount", 0);
-        
-        if (player.queue.size > 0) {
-            await player.skip();
-        } else {
-            await player.stop();
-            this.manager.emit("queueEnd", player, track);
-        }
-    } else {
-        this.manager.emit("debug", `NyxLink > Node#handleTrackException -> Exception count: ${exceptionCount}/3 for player ${player.guildId}, continuing playback.`);
+    const exceptionCount = (player.get<number>('exceptionCount') || 0) + 1;
+    player.set('exceptionCount', exceptionCount);
+    if (severity === 'fault' || severity === 'suspicious' && exceptionCount >= 2 || exceptionCount >= 3) {
+      // Reset before the command can yield to avoid changing counters on a replacement.
+      player.set('exceptionCount', 0);
+      if (player.queue.size > 0) await player.skip();
+      else await this.stopFailedTrack(player, track, owns);
     }
   }
 
   private handleMixStarted(player: any, payload: MixStartedEvent): void {
     const trackData = payload.track;
+    try {
+        requireMixId(payload.mixId);
+        requireMixVolume(payload.volume);
+        validateTrackResponse(trackData, 'mix start event');
+    } catch {
+        this.manager.emit('debug', `NyxLink > Node > Rejected invalid mix start event from ${this.identifier}.`);
+        return;
+    }
     const mixTrack = new (Structure.get("Track"))(trackData, trackData?.userData?.requester, undefined, this.manager.options.trackPartial ?? []);
     this.manager.emit("mixStart", player, payload.mixId, mixTrack, payload.volume, payload);
   }
 
   private handleMixEnded(player: any, payload: MixEndedEvent): void {
+    try { requireMixId(payload.mixId); } catch { return; }
+    if (typeof payload.reason !== 'string') return;
     this.manager.emit("mixEnd", player, payload.mixId, payload.reason, payload);
   }
 
@@ -1648,10 +1738,13 @@ export class Node {
     const statusValue = payload.status ?? payload.connected;
     let connected: boolean | undefined;
     if (typeof statusValue === "string") {
-      connected = statusValue.toLowerCase() === "connected";
+      const normalized = statusValue.toLowerCase();
+      if (normalized === "connected" || normalized === "disconnected") connected = normalized === "connected";
     } else if (typeof statusValue === "boolean") {
       connected = statusValue;
     }
+    // Transitional, malformed and conflicting statuses are observations only.
+    if (typeof payload.connected === "boolean" && typeof connected === "boolean" && payload.connected !== connected) connected = undefined;
 
     if (typeof connected === "boolean") {
       player.connected = connected;
@@ -1667,7 +1760,7 @@ export class Node {
   }
 
   private handleVolumeChanged(player: any, payload: VolumeChangedEvent): void {
-    if (typeof payload.volume === "number") {
+    if (typeof payload.volume === "number" && Number.isFinite(payload.volume) && payload.volume >= 0 && payload.volume <= 1000) {
       const oldVolume = player.volume;
       player.volume = payload.volume;
       player.updateData("volume", player.volume);
@@ -1675,9 +1768,11 @@ export class Node {
     }
   }
 
-  private handleFiltersChanged(player: any, payload: FiltersChangedEvent): void {
-    const filtersPayload = (payload.filters as any)?.filters ?? payload.filters;
-    if (filtersPayload && typeof filtersPayload === "object") {
+  private handleFiltersChanged(player: Player, payload: FiltersChangedEvent): void {
+    if (!filterEventAllowed(player)) return;
+    const filtersPayload = projectFilterEvent(payload.filters);
+    if (!filtersPayload) return;
+    if (Object.keys(filtersPayload).length) {
       Object.assign(player.filters, filtersPayload);
       void player.updateData("filters", player.filters.toJSON());
     }
@@ -1686,8 +1781,15 @@ export class Node {
 
   private handleSeek(player: any, payload: SeekEvent): void {
     if (typeof payload.position !== "number" || !Number.isFinite(payload.position) || payload.position < 0) return;
+    clearActiveRebalanceProgress(player);
     if (player.current) {
       player.current.position = payload.position;
+      player.set("lastKnownPosition", null);
+      player.set("lastState", undefined);
+      player.lastPosition = payload.position;
+      player.lastPositionTime = Date.now();
+      player.stuckDetectionCount = 0;
+      player.updateActivity();
       player.updateData("current.position", payload.position);
     }
     this.manager.emit("playerSeek", player, payload.position, payload);
@@ -1695,6 +1797,7 @@ export class Node {
 
   private handlePause(player: any, payload: PauseEvent): void {
     if (typeof payload.paused !== "boolean") return;
+    clearActiveRebalanceProgress(player);
     player.paused = payload.paused;
     player.updateData("paused", player.paused);
     player.updateActivity();
@@ -1706,8 +1809,10 @@ export class Node {
   }
 
   private async handlePlayerDestroyed(player: any, payload: PlayerDestroyedEvent): Promise<void> {
+    const owns = this.failureRecoveryOwner(player);
+    const guard = playbackGuard(player), ticket = guard.ticket;
     this.manager.emit("playerDestroyed", player, payload);
-    if (!player.destroyed) {
+    if (owns() && guard.isCurrent(ticket)) {
       await player.destroy("Remote player destroyed");
     }
   }
@@ -1723,27 +1828,44 @@ export class Node {
     this.manager.emit("playerConnected", player, payload);
   }
 
+  private emitStreamObservation(player: Player, payload: EternalBoxInfoEvent | EternalBoxJumpEvent | StreamMetadataEvent,
+    legacy: 'eternalBoxInfo' | 'eternalBoxJump' | 'streamMetadata'): void {
+    const backend = this.backend, session = this.sessionId, socket = this.socket, generation = this.backendGeneration;
+    const guard = playbackGuard(player), ticket = guard.ticket, track = player.current;
+    const observation = backend?.kind === 'nodelink' ? readNodeLinkStreamEvent(payload) : undefined;
+    const matches = observation?.guildId === player.guildId && payload.track &&
+      playbackAttempt(player).matchesObservation(this, payload.track);
+    this.manager.emit(legacy, player, payload);
+    if (!observation || !matches || this.destroyed || this.manager.destroyed || this.backend !== backend ||
+      this.sessionId !== session || this.socket !== socket || this.backendGeneration !== generation ||
+      player.destroyed || player.node !== this || this.manager.players.get(player.guildId) !== player ||
+      !guard.isCurrent(ticket) || player.current !== track) return;
+    this.manager.emit('nodeLinkStreamEvent', player, observation);
+  }
+
   private handleEternalBoxInfo(player: any, payload: EternalBoxInfoEvent): void {
-    this.manager.emit("eternalBoxInfo", player, payload);
+    this.emitStreamObservation(player, payload, "eternalBoxInfo");
   }
 
   private handleEternalBoxJump(player: any, payload: EternalBoxJumpEvent): void {
-    this.manager.emit("eternalBoxJump", player, payload);
+    this.emitStreamObservation(player, payload, "eternalBoxJump");
   }
 
   private handleStreamMetadata(player: any, payload: StreamMetadataEvent): void {
-    this.manager.emit("streamMetadata", player, payload);
+    this.emitStreamObservation(player, payload, "streamMetadata");
   }
 
   private emitLyricsObservation(player: Player, payload: LyricsFoundEvent | LyricsLineEvent | LyricsNotFoundEvent,
     legacy: 'lyricsFound' | 'lyricsLine' | 'lyricsNotFound'): void {
     const backend = this.backend;
+    const owns = this.failureRecoveryOwner(player);
+    const guard = playbackGuard(player), ticket = guard.ticket, track = player.current;
     const native = backend?.kind === 'nodelink' ? readNodeLinkLyricsEvent(payload) : undefined;
     const lava = backend?.kind === 'lavalink' && hasLavaLyricsPlugin(backend.plugins) ? readLavaLyricsEvent(payload) : undefined;
     this.manager.emit(legacy, player, payload);
-    if (player.destroyed || player.node !== this || this.backend !== backend || this.manager.destroyed) return;
-    if (native?.guildId === player.guildId) this.manager.emit('nodeLinkLyricsEvent', player, native);
-    if (lava?.guildId === player.guildId) this.manager.emit('lavaLyricsEvent', player, lava);
+    if (!owns() || !guard.isCurrent(ticket) || player.current !== track) return;
+    if (native !== undefined && native.guildId === player.guildId) this.manager.emit('nodeLinkLyricsEvent', player, native);
+    if (lava !== undefined && lava.guildId === player.guildId) this.manager.emit('lavaLyricsEvent', player, lava);
   }
 
   private handleLyricsFound(player: any, payload: LyricsFoundEvent): void {
@@ -1760,13 +1882,13 @@ export class Node {
 
   /** @internal Cancel delayed recovery work when a player changes lifecycle. */
   public cancelVoiceReconnect(player: Player): void {
-    const timer = this.voiceReconnectTimers.get(player);
-    if (timer !== undefined) clearTimeout(timer);
+    const pending = this.voiceReconnectTimers.get(player);
+    if (pending !== undefined) clearTimeout(pending.timer);
     this.voiceReconnectTimers.delete(player);
   }
 
   private clearVoiceReconnects(): void {
-    for (const timer of this.voiceReconnectTimers.values()) clearTimeout(timer);
+    for (const pending of this.voiceReconnectTimers.values()) clearTimeout(pending.timer);
     this.voiceReconnectTimers.clear();
   }
 
@@ -1779,14 +1901,9 @@ export class Node {
   private async recoverSpecialVoiceClose(player: Player, code: 4022 | 5001): Promise<void> {
     const guard = playbackGuard(player);
     const ticket = guard.ticket;
-    const session = this.sessionId;
-    const socket = this.socket;
-    const generation = this.backendGeneration;
-    const active = () => !this.destroyed && this.connected && !this.manager.destroyed &&
-      player.node === this && !player.destroyed &&
-      this.manager.players.get(player.guildId) === player &&
-      this.sessionId === session && this.socket === socket && this.backendGeneration === generation &&
-      guard.isCurrent(ticket);
+    const owns = this.failureRecoveryOwner(player);
+    const channel = player.voiceChannelId;
+    const active = () => owns() && guard.isCurrent(ticket) && player.voiceChannelId === channel;
     await recoverVoicePlayer(this, player, active, {
       label: `Voice close ${code}`, resetReconnectAttempts: true,
       destroyReason: code === 4022 ? 'Voice close 4022 recovery failed' : 'Worker failed (5001) recovery failed',
@@ -1794,9 +1911,16 @@ export class Node {
   }
 
   private async handleWebSocketClosed(player: any, payload: WebSocketClosedEvent): Promise<void> {
+    if (!validVoiceClose(payload) || payload.guildId !== undefined && payload.guildId !== player.guildId) return;
     const { code, reason, byRemote } = payload;
+    const owns = this.failureRecoveryOwner(player);
+    const guard = playbackGuard(player), ticket = guard.ticket, channel = player.voiceChannelId;
+    const active = () => owns() && guard.isCurrent(ticket) && player.voiceChannelId === channel;
+    const voiceSession = player.voice.sessionId, endpoint = player.voice.endpoint, token = player.voice.token;
+    const waiting = () => active() && player.voice.sessionId === voiceSession && player.voice.endpoint === endpoint &&
+      player.voice.token === token;
 
-    if (this.destroyed || player.destroyed || player.node !== this) return;
+    if (!active()) return;
     if (player.get("voiceCloseRecoveryInProgress")) {
         this.manager.emit("debug", `NyxLink > Node#handleWebSocketClosed >> Voice-close recovery already in progress for player ${player.guildId}, skipping event.`);
         return;
@@ -1804,6 +1928,7 @@ export class Node {
 
     this.manager.emit("debug", `NyxLink > Node#handleWebSocketClosed >> WebSocket closed for player ${player.guildId}. Code: ${code}, By Remote: ${byRemote}.`);
 
+    if (!waiting()) return;
     const isMoveCloseCode = code === 4014 || code === 4022;
     if (isMoveCloseCode && (player.voice.isMoving || player.voice.wasRecentlyMoved())) {
         this.manager.emit("debug", `NyxLink > Node#handleWebSocketClosed >> Ignoring WebSocket close (${code}) for player ${player.guildId} due to channel move.`);
@@ -1823,42 +1948,45 @@ export class Node {
     const fatalCodes = [4004, 4015];
     if (fatalCodes.includes(code)) {
         this.manager.emit("debug", `NyxLink > Node#handleWebSocketClosed >> Fatal close code ${code} for player ${player.guildId}, destroying player.`);
+        if (!waiting()) return;
         this.manager.emit("socketClosed", player, code, reason, byRemote, payload);
-        await player.destroy(`WebSocket closed with fatal code: ${code}`);
+        if (waiting()) await player.destroy(`WebSocket closed with fatal code: ${code}`);
         return;
     }
 
     const voiceOptions = this.manager.options.voiceConnection;
     if (!voiceOptions?.autoReconnect || !player.get("userInitiatedConnect")) {
         this.manager.emit("debug", `NyxLink > Node#handleWebSocketClosed >> Auto-reconnect skipped for player ${player.guildId}. (Enabled: ${voiceOptions?.autoReconnect}, UserInitiated: ${player.get("userInitiatedConnect")})`);
-        if (!player.get("userInitiatedConnect")) await player.destroy("Disconnected by user/kick");
+        if (waiting() && !player.get("userInitiatedConnect")) await player.destroy("Disconnected by user/kick");
         return;
     }
 
-    if (this.voiceReconnectTimers.has(player)) return;
+    const pending = this.voiceReconnectTimers.get(player);
+    if (pending?.waiting()) return;
+    if (pending) this.cancelVoiceReconnect(player);
     const reconnectAttempts = (player.get("wsReconnectAttempts") || 0) + 1;
     const maxReconnectAttempts = voiceOptions.maxReconnectAttempts ?? 5;
 
     if (reconnectAttempts > maxReconnectAttempts) {
         this.manager.emit("debug", `NyxLink > Node#handleWebSocketClosed >> Max reconnect attempts reached (${maxReconnectAttempts}) for player ${player.guildId}.`);
+        if (!waiting()) return;
         this.manager.emit("socketClosed", player, code, reason, byRemote, payload);
-        await player.destroy("Max reconnect attempts reached");
+        if (waiting()) await player.destroy("Max reconnect attempts reached");
         return;
     }
 
-    player.set("wsReconnectAttempts", reconnectAttempts);
     this.manager.emit("debug", `NyxLink > Node#handleWebSocketClosed -> Attempting reconnect ${reconnectAttempts}/${maxReconnectAttempts} for player ${player.guildId}.`);
 
     const reconnectDelay = voiceOptions.reconnectDelay ?? 5000;
     this.manager.emit("debug", `NyxLink > Node#handleWebSocketClosed -> Reconnect scheduled in ${reconnectDelay}ms for player ${player.guildId}.`);
 
-    const guard = playbackGuard(player);
-    const ticket = guard.ticket;
-    const active = () => !this.destroyed && !player.destroyed && player.node === this &&
-        guard.isCurrent(ticket) && Boolean(player.get("userInitiatedConnect"));
+    if (!waiting() || !player.get("userInitiatedConnect")) return;
+    player.set("wsReconnectAttempts", reconnectAttempts);
+    const reconnectActive = () => active() && Boolean(player.get("userInitiatedConnect"));
     const timer = setTimeout(() => {
+        if (this.voiceReconnectTimers.get(player)?.timer !== timer) return;
         this.voiceReconnectTimers.delete(player);
-        if (!active() || player.get("voiceCloseRecoveryInProgress")) return;
+        if (!waiting() || !reconnectActive() || player.get("voiceCloseRecoveryInProgress")) return;
         const recover = async () => {
             player.set("voiceCloseRecoveryInProgress", true);
             try {
@@ -1867,24 +1995,24 @@ export class Node {
                 } else {
                     await player.connect();
                 }
-                if (!active()) return;
+                if (!reconnectActive()) return;
                 this.manager.emit("debug", `NyxLink > Node > Voice recovery finished for player ${player.guildId}.`);
-                player.set("wsReconnectAttempts", 0);
+                if (reconnectActive()) player.set("wsReconnectAttempts", 0);
             } catch (error) {
-                if (!active()) return;
+                if (!reconnectActive()) return;
                 this.manager.emit("debug", `NyxLink > Node > Reconnect attempt ${reconnectAttempts} failed: ${(error as Error).message}`);
-                if (reconnectAttempts >= maxReconnectAttempts) {
+                if (reconnectActive() && reconnectAttempts >= maxReconnectAttempts) {
                     this.manager.emit("socketClosed", player, code, reason, byRemote, payload);
-                    if (active()) await player.destroy("All reconnect attempts exhausted");
+                    if (reconnectActive()) await player.destroy("All reconnect attempts exhausted");
                 }
             } finally {
                 player.set("voiceCloseRecoveryInProgress", false);
             }
         };
-        void recover().catch(error => this.manager.emit("nodeError", this, error as Error));
+        void recover().catch(() => this.reportFailureRecovery('voiceClose'));
     }, reconnectDelay);
     timer.unref?.();
-    this.voiceReconnectTimers.set(player, timer);
+    this.voiceReconnectTimers.set(player, { timer, waiting: () => waiting() && reconnectActive() });
   }
 
   public async updateRecommendations(player: any, track: Track = player.current): Promise<void> {

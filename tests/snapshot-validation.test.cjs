@@ -121,3 +121,64 @@ test('track origin and optional artwork identifiers cannot violate the snapshot 
   value.data.current.origin = 42;
   assert.throws(() => PlayerSnapshotCodec.parse(value), { code: 'INVALID_SNAPSHOT' });
 });
+
+
+test('active selection is optional, validated, detached and never propagated into queue or history',()=>{
+  for(const selection of [null,[],true,'es', {id:42}, {id:null}]){
+    const value=snapshot();
+    value.data.current={...TrackCodec.serialize(createTrack('invalid-selection')),audioTrackSelection:selection};
+    assert.throws(()=>PlayerSnapshotCodec.parse(value),{code:'INVALID_SNAPSHOT'});
+  }
+  for(const selection of [{},{id:'es.4'}]){
+    const value=snapshot();
+    const track={...TrackCodec.serialize(createTrack('selection')),audioTrackSelection:selection};
+    value.data.current=track;value.data.queue=[track];value.data.previous=[track];
+    const parsed=PlayerSnapshotCodec.parse(JSON.stringify(value));
+    assert.deepEqual(parsed.data.current.audioTrackSelection,selection);
+    assert.equal(parsed.data.queue[0].audioTrackSelection,undefined);
+    assert.equal(parsed.data.previous[0].audioTrackSelection,undefined);
+    parsed.data.current.audioTrackSelection.id='changed';
+    assert.notEqual(selection.id,'changed');
+  }
+});
+
+
+test('snapshot queue preload preference is optional, canonical and bounded', () => {
+  assert.equal(PlayerSnapshotCodec.parse(snapshot()).data.queuePreload,undefined);
+  for (const queuePreload of [null,[],true,{}, {enabled:'true'}, {enabled:true,leadMs:null}, {enabled:true,leadMs:999}, {enabled:true,leadMs:120001}, {enabled:true,leadMs:1000.5}, {enabled:true,leadMs:'35000'}]) {
+    const value=snapshot();value.data.queuePreload=queuePreload;
+    assert.throws(()=>PlayerSnapshotCodec.parse(value),{code:'INVALID_SNAPSHOT'});
+  }
+  const value=snapshot();
+  value.data.queuePreload={enabled:true,encoded:'do-not-persist',session:'source-session'};
+  assert.deepEqual(PlayerSnapshotCodec.parse(value).data.queuePreload,{enabled:true,leadMs:35000});
+  value.data.queuePreload={enabled:false,leadMs:120000};
+  assert.deepEqual(PlayerSnapshotCodec.parse(value).data.queuePreload,{enabled:false,leadMs:120000});
+});
+
+
+test('snapshot crossfade preference uses the released contract and removes runtime fields',()=>{
+ const value=snapshot();
+ assert.equal(PlayerSnapshotCodec.parse(value).data.crossfade,undefined);
+ for(const crossfade of [null,{},true,{enabled:'yes'},{enabled:true,duration:30001},{enabled:true,minBufferMs:19},{enabled:true,mode:'invalid'}]){
+  value.data.crossfade=crossfade;assert.throws(()=>PlayerSnapshotCodec.parse(value),{code:'INVALID_SNAPSHOT'});
+ }
+ value.data.crossfade={enabled:true,duration:1500,mode:'smart',reservation:'source',acknowledged:true};
+ assert.deepEqual(PlayerSnapshotCodec.parse(value).data.crossfade,{enabled:true,duration:1500,mode:'smart'});
+});
+
+
+test('snapshot persists only canonical native audio preferences and rejects malformed values',()=>{
+ const value=snapshot();
+ for(const [field,items] of Object.entries({
+   fading:[null,[],{enabled:'yes'},{seek:{duration:-1}},{ducking:{targetVolume:2}}],
+   loudnessNormalizer:[null,'true',1],ducking:[null,{},0],audioTrackId:[null,42,{}]
+ })){
+   for(const item of items){value.data[field]=item;assert.throws(()=>PlayerSnapshotCodec.parse(value),{code:'INVALID_SNAPSHOT'});}
+   delete value.data[field];
+ }
+ Object.assign(value.data,{fading:{enabled:true,trackStart:{duration:100,type:'tape',runtime:'omit'},ducking:{enabled:false,targetVolume:0.2,secret:'omit'},runtime:'omit'},loudnessNormalizer:false,ducking:true,audioTrackId:'future-id'});
+ const result=PlayerSnapshotCodec.parse(value).data;
+ assert.deepEqual(result.fading,{enabled:true,trackStart:{duration:100,type:'tape'},ducking:{enabled:false,targetVolume:0.2}});
+ assert.equal(result.loudnessNormalizer,false);assert.equal(result.ducking,true);assert.equal(result.audioTrackId,'future-id');
+});

@@ -32,6 +32,8 @@ for (const backend of lab.backends) {
     await manager.init('123456789012345678');
     const [node] = await ready;
     const checks = [];
+    let measuredLatencyPassed = false;
+    let customMetricsPassed = backend.kind !== 'lavalink' || !lab.lavalinkMetricsEndpoint;
     await t.test('identity, version, info, source capabilities and stats', async () => {
       assert.equal(node.backend.kind, backend.kind);
       assert.equal(node.backend.version, backend.version);
@@ -39,8 +41,30 @@ for (const backend of lab.backends) {
       const stats = await node.rest.getStats();
       assert.equal(typeof stats.players, 'number');
       assert.ok(Number.isFinite(stats.cpu.systemLoad));
+      if (backend.kind === 'nodelink' && backend.version === '3.10.0') {
+        assert.ok(Number.isFinite(stats.cpu.nodelinkLoad));
+        assert.equal(stats.cpu.lavalinkLoad,stats.cpu.nodelinkLoad);
+        assert.ok(stats.detailedStats?.api && stats.detailedStats?.sources && stats.detailedStats?.playback);
+      }
       checks.push('ready/info/stats');
     });
+    await t.test('correlated WebSocket pong provides observed latency', async () => {
+      const startedAt = Date.now();
+      const rtt = await node.socket.ping();
+      assert.ok(Number.isFinite(rtt) && rtt >= 0);
+      assert.ok(Number.isSafeInteger(node.latencyMeasuredAt) && node.latencyMeasuredAt >= startedAt && node.latencyMeasuredAt <= Date.now());
+      measuredLatencyPassed = true;
+    });
+    if (backend.kind === 'lavalink' && lab.lavalinkMetricsEndpoint) {
+      await t.test('configured Prometheus path exposes real filtered JVM metrics', async () => {
+        const metric = 'jvm_memory_bytes_used';
+        const result = await node.rest.getLavalinkMetrics([metric], { endpoint: lab.lavalinkMetricsEndpoint });
+        assert.equal(typeof result, 'string');
+        assert.match(result, /^# TYPE jvm_memory_bytes_used gauge$/m);
+        assert.match(result, /^jvm_memory_bytes_used(?:\{|\s)/m);
+        customMetricsPassed = true;
+      });
+    }
     let track;
     await t.test('load and decode generated HTTP audio', async () => {
       const loaded = await node.rest.loadTracks(lab.mediaUrl);
@@ -89,6 +113,15 @@ for (const backend of lab.backends) {
     await t.test('reconnect resumes a confirmed session without issuing playback', async () => {
       const enabled = await node.rest.updateSession(true, 30);
       assert.equal(enabled.resuming, true);
+      if (backend.kind === 'lavalink' && backend.version === '4.3.0') {
+        const disabled = await node.rest.updateSession(false, 0);
+        assert.deepEqual(disabled, {resuming:false,timeout:30});
+        assert.deepEqual(await node.rest.updateSession(true, 29.5), {resuming:true,timeout:30});
+      } else if (backend.kind === 'nodelink' && backend.version === '3.10.0') {
+        const disabled = await node.rest.updateSession(false, 0);
+        assert.deepEqual(disabled, {resuming:false,timeout:0});
+        assert.deepEqual(await node.rest.updateSession(true, 30), {resuming:true,timeout:30});
+      }
       const session = node.sessionId;
       const resumed = event(manager, 'nodeReady', 15000);
       // Simulate a network cut rather than a deliberate clean shutdown.
@@ -158,7 +191,7 @@ for (const backend of lab.backends) {
       checks.push('terminal auth failure');
     });
     assert.equal(errors.length, 0, errors.map(error => error.message).join('; '));
-    evidence.push({ backend: backend.kind, version: backend.version, image: backend.image, checks, discordAudio: 'not-tested', passed: checks.length === 9 && errors.length === 0 });
+    evidence.push({ backend: backend.kind, version: backend.version, image: backend.image, checks, discordAudio: 'not-tested', passed: checks.length === 9 && errors.length === 0 && customMetricsPassed && measuredLatencyPassed });
   });
 }
 
@@ -224,6 +257,49 @@ test('tracks resolve in both directions using each destination server', async t 
         assert.equal((await target.rest.getPlayers()).some(value => value.guildId === guildId), false);
         assert.equal(await manager.database.get(`players.${guildId}.node`), source.identifier);
       } finally { target.rest.updatePlayer = update; }
+      let destinationVerification;
+      if (target.backend.kind === 'lavalink' && target.backend.version === '4.3.0' ||
+          target.backend.kind === 'nodelink' && target.backend.version === '3.10.0') {
+        // Real destination REST state diverges after the original restore PATCH.
+        // The injected fault changes server state, never the returned GET body.
+        manager.options.node.verifyMigrationTarget = true;
+        const read = target.rest.getPlayer.bind(target.rest);
+        const reports = [];
+        const detachReports = manager.on('playerNodeFailover', (p, report) => {
+          if (p === player) reports.push(report);
+        });
+        let reads = 0;
+        target.rest.getPlayer = async (...args) => {
+          reads++;
+          await update(guildId, { volume: 11 });
+          const remote = await read(...args);
+          assert.equal(remote.volume, 11);
+          return remote;
+        };
+        try {
+          assert.equal(await player.transferNode(target), false);
+          assert.equal(reads, 1);
+          const terminal = reports.at(-1);
+          assert.ok(terminal.targetVerification, JSON.stringify(terminal));
+          // A gateway event is allowed to invalidate the local intent before
+          // the read completes; otherwise the real volume mismatch must reject.
+          assert.ok(['mismatch', 'cancelled'].includes(terminal.targetVerification.status), JSON.stringify(terminal));
+          if (terminal.targetVerification.status === 'mismatch') {
+            assert.equal(terminal.reasonCode, 'restart-rejected');
+            assert.equal(terminal.targetVerification.observation.playback.volume, 'mismatch');
+          }
+          assert.equal(player.node, source);
+          assert.ok((await source.rest.getPlayers()).some(value => value.guildId === guildId));
+          assert.equal((await target.rest.getPlayers()).some(value => value.guildId === guildId), false);
+          assert.equal(await manager.database.get(`players.${guildId}.node`), source.identifier);
+          destinationVerification = { status: terminal.targetVerification.status, fault: 'real destination volume drift', sourceRetained: true };
+        } finally {
+          target.rest.getPlayer = read;
+          manager.options.node.verifyMigrationTarget = false;
+          player.volume = 62;
+          detachReports();
+        }
+      }
       let filterRequest;
       target.rest.updatePlayer = async (...args) => {
         if (args[1]?.filters) filterRequest = args[1].filters;
@@ -264,7 +340,7 @@ test('tracks resolve in both directions using each destination server', async t 
       assert.ok(player.filters.toJSON().activeFilters.includes('nightcore'));
       assert.equal(await manager.database.get(`players.${guildId}.node`), target.identifier);
       await player.destroy('Protocol migration check complete');
-      playerMigration.push({ source: source.backend.kind, target: target.backend.kind, passed: true, voice: 'stubbed', audio: 'not-tested', remoteEmptyFilters });
+      playerMigration.push({ source: source.backend.kind, target: target.backend.kind, passed: true, voice: 'stubbed', audio: 'not-tested', remoteEmptyFilters, ...(destinationVerification ? { destinationVerification } : {}) });
     });
   }
 });
@@ -275,3 +351,4 @@ test.after(async () => {
   await fs.writeFile(target, JSON.stringify(report, null, 2) + '\n');
   console.log(`Protocol evidence: ${path.relative(process.cwd(), target)}`);
 });
+

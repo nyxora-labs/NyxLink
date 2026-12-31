@@ -19,7 +19,7 @@ function audioNode(identifier, overrides = {}) {
   return {
     identifier, uuid: identifier, connected: true, destroyed: false, state: NodeState.READY,
     regions: [], backend: backend(),
-    stats: { players: 1, cpu: { systemLoad: 0.1 }, memory: { used: 1, allocated: 10 } },
+    stats: { players: 1, cpu: { cores: 4, systemLoad: 0.4 }, memory: { used: 1, allocated: 10 } },
     ...overrides,
   };
 }
@@ -80,7 +80,7 @@ test('required capabilities must all be available rather than guessed from the N
 test('unhealthy fallback never relaxes a hard capability requirement', () => {
   const healthy = audioNode('healthy');
   const overloaded = audioNode('overloaded', { backend: backend('nodelink', ['mixer']) });
-  overloaded.stats.cpu.systemLoad = 0.99;
+  overloaded.stats.cpu.systemLoad = 3.96;
   const options = { avoidUnhealthyNodes: true };
   assert.equal(NodeSelector.select([healthy, overloaded], options, { requiredCapabilities: ['mixer'] }), overloaded);
   assert.equal(NodeSelector.select([healthy, overloaded], options, { requiredCapabilities: ['mixer'], allowUnhealthyFallback: false }), undefined);
@@ -96,7 +96,7 @@ test('a preferred region beats load within an eligible health class and otherwis
 test('a soft region preference does not prefer an overloaded node over a healthy candidate', () => {
   const healthy = audioNode('healthy', { regions: ['us'] });
   const overloaded = audioNode('overloaded', { regions: ['eu'] });
-  overloaded.stats.cpu.systemLoad = 0.99;
+  overloaded.stats.cpu.systemLoad = 3.96;
   assert.equal(NodeSelector.select([healthy, overloaded], { avoidUnhealthyNodes: true }, { region: 'eu' }), healthy);
 });
 

@@ -2,7 +2,8 @@
   <img src="assets/nyxlink_banner.png" alt="NyxLink" width="100%">
 </p>
 
-<h1 align="center">NyxLink</h1>
+<h1 align="center">✦ NyxLink</h1>
+<p align="center"><sub>ＮＹＸＯＲＡ　ＬＡＢＳ · A U D I O  /  S D K</sub></p>
 
 <p align="center">
   <strong>For the music bots you haven't built yet.</strong><br>
@@ -10,9 +11,11 @@
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/nyxlink"><img alt="npm release" src="https://img.shields.io/npm/v/nyxlink?style=flat-square&amp;logo=npm&amp;label=release&amp;color=8b5cf6"></a>
+  <a href="https://www.npmjs.com/package/nyxlink"><img alt="npm release" src="https://img.shields.io/npm/v/nyxlink?style=flat-square&amp;logo=npm&amp;label=stable&amp;color=8b5cf6"></a>
+  <a href="https://www.npmjs.com/package/nyxlink?activeTab=versions"><img alt="npm next channel" src="https://img.shields.io/npm/v/nyxlink/next?style=flat-square&amp;label=next&amp;color=6366f1"></a>
+  <a href="https://www.npmjs.com/package/nyxlink?activeTab=versions"><img alt="npm development channel" src="https://img.shields.io/npm/v/nyxlink/dev?style=flat-square&amp;label=dev&amp;color=c4b5fd"></a>
   <a href="https://www.npmjs.com/package/nyxlink"><img alt="Monthly npm downloads" src="https://img.shields.io/npm/dm/nyxlink?style=flat-square&amp;logo=npm&amp;color=6366f1"></a>
-  <a href="https://github.com/SebasLoadJs/NyxLink/actions/workflows/pr.yml"><img alt="Development CI" src="https://github.com/SebasLoadJs/NyxLink/actions/workflows/pr.yml/badge.svg?branch=dev"></a>
+  <a href="https://github.com/nyxora-labs/NyxLink/actions/workflows/pr.yml"><img alt="Development CI" src="https://github.com/nyxora-labs/NyxLink/actions/workflows/pr.yml/badge.svg?branch=dev"></a>
   <a href="https://nodejs.org"><img alt="Node.js 22.12+" src="https://img.shields.io/badge/node-%E2%89%A522.12-43853d?style=flat-square&amp;logo=node.js&amp;logoColor=white"></a>
   <a href="LICENSE"><img alt="OSL-3.0" src="https://img.shields.io/badge/license-OSL--3.0-9b87d4?style=flat-square"></a>
 </p>
@@ -108,7 +111,15 @@ NyxLink does **not** decode audio, operate its own music catalogue or replace yo
 > [!IMPORTANT]
 > Capabilities are not determined by product names alone. A missing plugin, disabled endpoint or older node can make an operation unavailable. NyxLink exposes capability observations and typed errors rather than silently translating unsupported operations.
 
-The tested server profiles include Lavalink 4.2.2 and pinned baseline/modern NodeLink revisions. See [the compatibility record](docs/backend-compatibility.md) for exact versions, plugin scope and limitations.
+### ✦ Backend compatibility · 5.4
+
+| Engine | Tested release | Scope |
+| --- | --- | --- |
+| Lavalink | **4.3.0** | Pinned v4 REST/WS; released plugin matrix 12/12 |
+| NodeLink | **3.10.0** | Pinned REST/WS, extensions, streaming and admission |
+| Older runtimes | Lavalink 4.2.2 and pinned NodeLink profiles | Compatibility baselines; XM 0.2.8 has a known 4.2.2 native crash |
+
+The SDK also validates experimental NodeLink proposals at explicit source revisions. The WAV seek repair passed 17 checks on a separate fork candidate, **not** on official NodeLink 3.10.0 or dev. See [the exact release inventory](docs/released-backends-2026-12.md), [API coverage](docs/backend-api-coverage.md) and [seek incident](docs/nodelink-seek-incident.md).
 
 ## Let's build something
 
@@ -144,7 +155,7 @@ bun add nyxlink
 | Release candidate | `npm install nyxlink@next` |
 | Published development | `npm install nyxlink@dev` |
 
-Bun is listed as a package manager; this does not certify the Bun runtime. The library's runtime requirement is Node.js. The repository's current source version is 5.4.0-dev.1; published versions are reported by the registry badges, not by the branch name.
+Bun is listed as a package manager; this does not certify the Bun runtime. The library's runtime requirement is Node.js. This development source prepares **5.4.0-dev.2**. Registry badges show actual published versions; the source version is not evidence of an npm publication. Keep production deployments on the stable channel unless you explicitly accept prerelease risk.
 
 </details>
 
@@ -393,7 +404,7 @@ manager.on('lyricsLine', (_player, raw) => {
 > [!NOTE]
 > All six pinned proposal module checks passed on 26 November 2026 using synthetic PCM/data. The proposals are not an official upstream release, and these checks do not establish real provider or Discord voice availability. The illustration above is a possible UI, not a shipped music player or live screenshot.
 
-[Proposal interoperability evidence](https://github.com/SebasLoadJs/NyxLink/actions/runs/45907683272) · [Integration audit](docs/nodelink-5.4-upstream-audit.md)
+[Proposal interoperability evidence](https://github.com/nyxora-labs/NyxLink/actions/runs/45907683272) · [Integration audit](docs/nodelink-5.4-upstream-audit.md)
 
 ## Lavalink and its plugins
 
@@ -489,7 +500,7 @@ Player-scoped requests are fenced against migration and destruction. Binary resp
 
 The runtime lab verifies official artifact digests, boots the pinned Lavalink image, detects plugin versions and loads a generated local audio fixture. The five initial plugin integrations passed; the expanded workflow adds XM and both Java Timed Lyrics variants. Provider searches, credentials and audible Discord playback are separate acceptance criteria.
 
-[Expanded plugin matrix](https://github.com/SebasLoadJs/NyxLink/actions/workflows/lavalink-plugin-matrix.yml) · [API coverage inventory](docs/backend-api-coverage.md).
+[Expanded plugin matrix](https://github.com/nyxora-labs/NyxLink/actions/workflows/lavalink-plugin-matrix.yml) · [API coverage inventory](docs/backend-api-coverage.md).
 
 ## When a node goes away
 
@@ -643,38 +654,41 @@ Full signatures: [IManagerEvents](src/typings/Interfaces.ts) and [generated decl
 
 ## What we actually test
 
-<a href="https://github.com/SebasLoadJs/NyxLink/actions/runs/45907232634"><img src="assets/nyxlink-verification.svg" width="100%" alt="Recorded CI: 1127 tests, zero failures, 85.64 percent lines, 302 exports, 21 package checks; six proposal module tests"></a>
+<p align="center"><strong>✦ Evidence, not promises ✦</strong></p>
 
-Recorded checkpoints, not claims about every later commit:
+| Verified checkpoint | Result | Scope |
+| --- | --- | --- |
+| [Lavalink 4.3.0 plugin matrix](https://github.com/nyxora-labs/NyxLink/actions/runs/52595734964/job/162750440385) | `████████████` 12/12 | Released runtime; recognition and contract checks |
+| [Historical 4.2.2 matrix](https://github.com/nyxora-labs/NyxLink/actions/runs/52595734964/job/162750440353) | `█████████░░░` 9/12 | Three native XM crashes remain visible |
+| [NodeLink experimental WAV seek](https://github.com/nyxora-labs/NyxLink/actions/runs/52835424616/job/163555434589) | `████████████` 17/17 | Separate source-pinned fork; PCM, range, EOF and cancellation |
+| [Released protocol integration](https://github.com/nyxora-labs/NyxLink/actions/runs/52835424383) | Passed | Lavalink 4.3.0 / NodeLink 3.10.0 |
+| [Node 22/24 validation](https://github.com/nyxora-labs/NyxLink/actions/runs/52835424248) | Passed | SDK, public types and isolated package consumers |
 
-- Node.js 22 and 24: 1,127 unit/contract tests, zero failures; public declarations and 21 package checks passed on `e41d7db`.
-- CodeQL, Redis and pinned local backend tests passed on that revision.
-- All six exact NodeLink proposal module tests passed on `37fa079`.
-- Real voice, source credentials, audible AutoMix transitions and release-specific acceptance remain separate.
+These are dated checkpoints from previous source revisions, not a certification of every commit. The official NodeLink WAV seek probe still fails, Qodana's service authorization was rejected, and 24–72 hour continuous soak, live Discord voice and provider-specific acceptance remain separate.
 
-[Live CI status](https://github.com/SebasLoadJs/NyxLink/actions?query=branch%3Adev) · [Acceptance record](docs/pending-real-world-acceptance.md)
+[Live CI status](https://github.com/nyxora-labs/NyxLink/actions) · [Acceptance record](docs/pending-real-world-acceptance.md) · [Release notes](CHANGELOG.md)
 
 ## Git history
 
 NyxLink is not a repository with a history invented for its README. Its Git lineage includes Moonlink's inherited commits, the early development packages, the 5.3 stabilization and the 5.4 development branch.
 
-<a href="https://github.com/SebasLoadJs/NyxLink/commits/dev"><img src="assets/nyxlink-git-log.svg" width="100%" alt="Selected actual Git commits and their parent connections"></a>
+<a href="https://github.com/nyxora-labs/NyxLink/commits/dev"><img src="assets/nyxlink-git-log.svg" width="100%" alt="Selected actual Git commits and their parent connections"></a>
 
 | Milestone | Date |
 | --- | --- |
-| [Inherited lineage and legacy tags](https://github.com/SebasLoadJs/NyxLink/tags) | Historical |
-| [v0.1.0-dev.2](https://github.com/SebasLoadJs/NyxLink/releases/tag/v0.1.0-dev.2) | 03 Nov 2026 |
-| [v5.3.0-rc.1](https://github.com/SebasLoadJs/NyxLink/releases/tag/v5.3.0-rc.1) | 24 Nov 2026 |
-| [v5.3.0-rc.2](https://github.com/SebasLoadJs/NyxLink/releases/tag/v5.3.0-rc.2) | 25 Nov 2026 |
-| [v5.3.0](https://github.com/SebasLoadJs/NyxLink/releases/tag/v5.3.0) | 25 Nov 2026 |
-| [5.4 development starts](https://github.com/SebasLoadJs/NyxLink/commit/e41d7db500f32d40b322ca92ffd3c9b3c5cf22a9) | 26 Nov 2026 |
+| [Inherited lineage and legacy tags](https://github.com/nyxora-labs/NyxLink/tags) | Historical |
+| [v0.1.0-dev.2](https://github.com/nyxora-labs/NyxLink/releases/tag/v0.1.0-dev.2) | 03 Nov 2026 |
+| [v5.3.0-rc.1](https://github.com/nyxora-labs/NyxLink/releases/tag/v5.3.0-rc.1) | 24 Nov 2026 |
+| [v5.3.0-rc.2](https://github.com/nyxora-labs/NyxLink/releases/tag/v5.3.0-rc.2) | 25 Nov 2026 |
+| [v5.3.0](https://github.com/nyxora-labs/NyxLink/releases/tag/v5.3.0) | 25 Nov 2026 |
+| [5.4 development starts](https://github.com/nyxora-labs/NyxLink/commit/e41d7db500f32d40b322ca92ffd3c9b3c5cf22a9) | 26 Nov 2026 |
 
 The graph is a selected, dated snapshot of real parent links. Older inherited tags are not proof that NyxLink published packages with those same version numbers.
 
 <p align="center">
-  <a href="https://github.com/SebasLoadJs/NyxLink/commits/dev">All commits</a> ·
-  <a href="https://github.com/SebasLoadJs/NyxLink/network">Network graph</a> ·
-  <a href="https://github.com/SebasLoadJs/NyxLink/compare/v5.3.0...dev">Compare stable to dev</a> ·
+  <a href="https://github.com/nyxora-labs/NyxLink/commits/dev">All commits</a> ·
+  <a href="https://github.com/nyxora-labs/NyxLink/network">Network graph</a> ·
+  <a href="https://github.com/nyxora-labs/NyxLink/compare/v5.3.0...dev">Compare stable to dev</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
@@ -694,7 +708,7 @@ The graph is a selected, dated snapshot of real parent links. Older inherited ta
 To work on NyxLink:
 
 ```sh
-git clone https://github.com/SebasLoadJs/NyxLink.git
+git clone https://github.com/nyxora-labs/NyxLink.git
 cd NyxLink
 corepack pnpm install --frozen-lockfile
 pnpm run build
@@ -720,18 +734,18 @@ Backend integration needs Linux and Docker/Podman. Contributions should preserve
 </table>
 
 <p align="center">
-  <a href="https://github.com/SebasLoadJs/NyxLink/graphs/contributors"><img src="https://contrib.rocks/image?repo=SebasLoadJs/NyxLink&amp;max=100&amp;columns=10" width="640" alt="Contributors, including inherited project history"></a>
+  <a href="https://github.com/nyxora-labs/NyxLink/graphs/contributors"><img src="https://contrib.rocks/image?repo=nyxora-labs/NyxLink&amp;max=100&amp;columns=10" width="640" alt="Contributors, including inherited project history"></a>
 </p>
 
 <p align="center"><sub>Contributor visualization includes inherited Git history; it does not imply active NyxLink maintainership.</sub></p>
 
 ### Project growth
 
-<p align="center"><a href="https://star-history.com/#SebasLoadJs/NyxLink&amp;Date"><img src="https://api.star-history.com/svg?repos=SebasLoadJs/NyxLink&amp;type=Date" width="680" alt="NyxLink GitHub star history"></a></p>
+<p align="center"><a href="https://star-history.com/#nyxora-labs/NyxLink&amp;Date"><img src="https://api.star-history.com/svg?repos=nyxora-labs/NyxLink&amp;type=Date" width="680" alt="NyxLink GitHub star history"></a></p>
 
 ## License
 
 NyxLink is distributed under the [Open Software License 3.0](LICENSE), derived from [Moonlink.js](https://github.com/Ecliptia/moonlink.js). [NOTICE.md](NOTICE.md) records upstream attribution and modifications.
 
 <p align="center"><img src="assets/readme/nyx-ready.svg" width="96" alt="NyxLink night spirit waving goodbye"></p>
-<p align="center"><strong>Now go build something worth listening to.</strong><br><sub>Thanks for visiting NyxLink.</sub></p>
+<p align="center"><strong>♡ Build something worth listening to.</strong><br><sub>Part of <a href="https://github.com/nyxora-labs">NYXORA LABS</a> · Open source, thoughtfully engineered.</sub></p>

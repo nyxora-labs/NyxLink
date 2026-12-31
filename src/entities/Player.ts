@@ -1,18 +1,33 @@
+import { isDeepStrictEqual } from 'node:util';
+import { normalizeNodeLinkFading } from '../backends/NodeLinkFading';
+import { captureMigrationFilterIntent, filterIntentRevision, filterRequestRevision, rememberFilterWrite } from '../players/FilterEventFence';
+import { requireIdleFilterRecovery, pendingIdleFilterRecovery, confirmIdleFilterRecovery } from '../players/IdleFilterRecovery';
+import { normalizeNativeAudioPreferences } from '../players/NativeAudioPreferences';
 import { canSendNativeAudio, projectAdvancedAudio } from '../players/AdvancedAudioRecovery';
 import { observeOperation } from '../observability/OpenTelemetry';
-import { normalizeCrossfade, type CrossfadeOptions, type QueuePreloadOptions } from '../backends/NodeLinkContracts';
-import { preparePlayerUpdate, type PlayerUpdatePayload, type PlayerVoiceUpdate } from '../backends/ProtocolContracts';
-import { migratePlayer, migrationRestart, type RestartOptions } from "../players/PlayerMigration";
-import { PlayerCommandQueue } from "../players/PlayerCommandQueue";
+import { normalizeCrossfade, normalizeQueuePreload, type CrossfadeOptions, type QueuePreloadOptions } from '../backends/NodeLinkContracts';
+import type { NodeLinkPlayerTelemetry } from '../backends/NodeLinkPlayerTelemetry';
+import { preparePlayerUpdate, type PlayerUpdatePayload, type NodeLinkExtendedPlayerUpdate, type PlayerVoiceUpdate } from '../backends/ProtocolContracts';
+import { migratePlayer, migrationRestart, migrationAudioSelection, migrationFilterCheckpoint, type RestartOptions } from "../players/PlayerMigration";
+import { PlayerCommandQueue, playerCommandRevision } from "../players/PlayerCommandQueue";
+import { nativeAudioReadbackContract, nativeAudioReconciliation, type NativeAudioReconciliation } from '../players/NativeAudioReconciliation';
+import { capturePlaybackReadback, playbackStateReconciliation, supportsPlaybackReadback, type PlaybackStateReconciliation } from '../players/PlaybackStateReconciliation';
+import { normalizePlaybackRepairOptions, planPlaybackRepair, repairFields, repairPatchFields, verifyPlaybackRepair, type PlaybackRepairOptions, type PlaybackRepairReport } from '../players/PlaybackRepair';
+import { awaitWithAbort } from '../tracks/AbortableLookup';
+import { ProtocolResponseError, validatePlayerRead } from '../backends/ProtocolValidation';
 import { playbackGuard } from "../players/PlaybackGuard";
-import { playbackAttempt } from "../players/PlaybackAttempt";
+import { clearActiveRebalanceProgress } from '../nodes/ActiveRebalance';
+import { readPortableFilterState } from '../backends/FilterPortability';
+import { disabledNodeLinkFading } from '../nodes/NodeLinkRebalancePreflight';
+import { playbackAttempt, type AudioSelection } from "../players/PlaybackAttempt";
+import { readStoredAudioSelection, serializeActiveTrack } from '../players/ActiveTrackSnapshot';
 import { NodeSelector, type NodeRequirements } from '../nodes/NodeSelector';
 import { Node } from "./Node";
 import { Queue } from "./Queue";
 import { Manager } from "../core/Manager";
 import { Structure, validate, decodeTrack, delay, nodeLinkOnlyError, type NodeLinkResponse } from "../Util";
 import { PlayerLoop, VoiceState } from "../typings/types";
-import { IPlayerConfig, IFadingOptions, ILyricsData, IChapter, IMeaningResponse, IFilters } from "../typings/Interfaces";
+import { IPlayerConfig, IFadingOptions, NodeLinkFadingOptions, ILyricsData, IChapter, IMeaningResponse, IFilters } from "../typings/Interfaces";
 import { Filters } from "./Filters";
 import { Voice } from "./Voice";
 import { Track } from "./Track";
@@ -20,9 +35,10 @@ import { TrackCodec } from '../tracks/TrackCodec';
 import { TrackResolver } from '../tracks/TrackResolver';
 import { VoiceReceiver, VoiceReceiverOptions } from "./VoiceReceiver";
 import { PlayerSnapshotCodec, recordRevision, type PlayerSnapshot } from '../database/PlayerSnapshot';
-import { mixCreateBody, type MixCreateOptions, type MixLayerCreated, type MixLayersResponse } from '../backends/NodeLinkMixContracts';
+import { mixCreateBody, validateMixCreated, validateMixLayers, type MixCreateOptions, type MixLayerCreated, type MixLayersResponse } from '../backends/NodeLinkMixContracts';
 import { PlayerOperationCancelledError } from '../errors/PlayerOperationCancelledError';
-import { desiredPreload, QueuePreloadScheduler } from '../players/QueuePreload';
+import { isDisabledSource } from '../tracks/SourcePolicy';
+import { desiredPreload, queuePreloadUnavailable, QueuePreloadScheduler } from '../players/QueuePreload';
 
 export class Player {
     public readonly manager: Manager;
@@ -55,7 +71,7 @@ export class Player {
     public historySize: number = 10;
 
     public lastActivityTime: number = Date.now();
-    private readonly commands = new PlayerCommandQueue();
+    private readonly commands = new PlayerCommandQueue(this);
     public get pendingCommands(): number { return this.commands.pending; }
     private destructionPromise?: Promise<void>;
     /** Explicit play queued but not yet settled; seeks after it target that new play. */
@@ -63,15 +79,22 @@ export class Player {
     private lastSuccessfulExplicitPlayTicket?: number;
     private volumeRevision = 0;
     private optimisticVolumeRevision = 0;
-    private fading?: IFadingOptions;
+    private fading?: NodeLinkFadingOptions;
     private crossfade?: CrossfadeOptions;
-    private nextTrack?: { encoded: string; userData?: Record<string, any> };
-    private preloadOptions?: QueuePreloadOptions;
-    private queuePreload?: { track: Track; node: Node; session: string };
+    private crossfadeAcknowledgement?: { config: CrossfadeOptions; current: () => boolean };
+    private preloadRequiresClear = false;
+    private nextTrack?: NonNullable<PlayerUpdatePayload['nextTrack']>;
+    private nextTrackContext?: { current: () => boolean };
+    private preloadOptions?: Required<QueuePreloadOptions>;
+    private queuePreload?: { track: Track; node: Node; session: string; socket: Node['socket']; backend: Node['backend'] };
     private readonly preloadScheduler = new QueuePreloadScheduler();
     private get preloadJob(): Promise<void> | undefined { return this.preloadScheduler.pending; }
     private audioTrackId?: string;
     private loudnessNormalizer?: boolean;
+    private ducking?: boolean;
+    private readonly nativeAudioAcknowledgements: Partial<Record<'fading' | 'loudnessNormalizer' | 'ducking', { value: NodeLinkFadingOptions | boolean; current: () => boolean }>> = {};
+    private nativeDuckingDisabledContext?: { current: () => boolean };
+    private nativePreloadClearedContext?: { current: () => boolean };
     private endTime?: number;
 
     private healthCheckTimer?: NodeJS.Timeout;
@@ -104,6 +127,14 @@ export class Player {
         this.autoLeave = config.autoLeave ?? this.manager.options.defaultPlayer?.autoLeave ?? false;
         this.loop = config.loop ?? this.manager.options.defaultPlayer?.loop ?? "off";
         this.loopCount = config.loopCount;
+        // A stored preference is allowed on either backend; native operations remain gated.
+        this.preloadOptions = config.queuePreload === undefined ? undefined : normalizeQueuePreload(config.queuePreload);
+        this.crossfade = config.crossfade === undefined ? undefined : normalizeCrossfade(config.crossfade);
+        const native = normalizeNativeAudioPreferences(config);
+        this.fading = native.fading;
+        this.loudnessNormalizer = native.loudnessNormalizer;
+        this.ducking = native.ducking;
+        this.audioTrackId = native.audioTrackId;
         this.historySize = this.manager.options.defaultPlayer?.historySize ?? 10;
 
         this.queue = new (Structure.get("Queue"))(this);
@@ -112,6 +143,8 @@ export class Player {
 
         if (config.current) {
             this.current = TrackCodec.restore(config.current);
+            const selection = readStoredAudioSelection('audioTrackSelection' in config.current ? config.current.audioTrackSelection : undefined);
+            if (selection) playbackAttempt(this).restoreAudioSelection(this.current.encoded, selection);
             // TrackCodec restores the explicit or embedded position, including zero.
             this.lastPosition = this.current.getInfo().position;
         }
@@ -242,6 +275,7 @@ export class Player {
             return false;
         }
 
+        const audioSelection = playbackAttempt(this).audioSelection(currentTrack.encoded) ?? { id: this.audioTrackId };
         try {
             const stopping = this.stop();
             const ticket = playbackGuard(this).ticket;
@@ -268,7 +302,7 @@ export class Player {
                 track: currentTrack,
                 position: currentPosition,
                 noReplace: false
-            }, ticket));
+            }, ticket, undefined, undefined, false, audioSelection));
             if (!restored) return false;
             if (this.destroyed || !playbackGuard(this).isCurrent(ticket)) return false;
 
@@ -331,47 +365,118 @@ export class Player {
         throw new Error("Invalid track input. Provide a Track instance or encoded string.");
     }
 
-    private async sendPlayerUpdate(payload: PlayerUpdatePayload, noReplace?: boolean, reservedTrack?: Track): Promise<any> {
-        await this.manager.guildOwnership?.assertCurrent(this.guildId);
+    private captureAudioContext() {
+        const node = this.node, session = node.sessionId, socket = node.socket, backend = node.backend;
+        const registered = this.manager.nodes.nodes.get(node.identifier);
+        const current = () => !this.destroyed && !this.manager.destroyed && !node.destroyed &&
+            this.node === node && node.sessionId === session && node.socket === socket && node.backend === backend &&
+            this.manager.nodes.nodes.get(node.identifier) === registered;
+        return { node, session, socket, backend, current };
+    }
+
+    private async sendPlayerUpdate(payload: NodeLinkExtendedPlayerUpdate, noReplace?: boolean, reservedTrack?: Track, audioSelection?: AudioSelection, filterRevision?: number): Promise<any> {
+        const context = this.captureAudioContext();
+        const requestedFilterRevision = filterRevision ?? filterIntentRevision(this.filters);
+        const operation = payload.nextTrack !== undefined ? 'nextTrack' : 'player update';
+        try {
+            await this.manager.guildOwnership?.assertCurrent(this.guildId);
+        } catch (error) {
+            if (!context.current()) throw new PlayerOperationCancelledError(operation);
+            throw error;
+        }
+        if (!context.current()) throw new PlayerOperationCancelledError(operation);
         const finalPayload = this.node.backend
             ? this.node.backend.preparePlayerUpdate(payload, this.voiceChannelId)
             : preparePlayerUpdate(this.node.isNodeLink ? 'nodelink' : 'unknown', payload, this.voiceChannelId);
 
+        const wireNext = finalPayload.nextTrack;
+        // A pending or ambiguous write is not proof of a disabled native state.
+        if (wireNext !== undefined) this.nativePreloadClearedContext = undefined;
+        if (finalPayload.ducking !== undefined) this.nativeDuckingDisabledContext = undefined;
+        if (finalPayload.crossfade !== undefined) this.crossfadeAcknowledgement = undefined;
+        for (const feature of ['fading', 'loudnessNormalizer', 'ducking'] as const) {
+            if (finalPayload[feature] !== undefined) delete this.nativeAudioAcknowledgements[feature];
+        }
+        if (wireNext?.identifier !== undefined) {
+            throw new TypeError('Identifier-only preload is a low-level REST operation; use setNextTrack with a resolved Track');
+        }
         const attempts = playbackAttempt(this);
-        const attempt = typeof payload.track?.encoded === 'string' ? attempts.begin(this.node, { ...payload.track, encoded: payload.track.encoded }, typeof payload.paused === 'boolean') : undefined;
+        const attempt = typeof finalPayload.track?.encoded === 'string' ? attempts.begin(this.node, { ...finalPayload.track, encoded: finalPayload.track.encoded }, typeof finalPayload.paused === 'boolean', audioSelection) : undefined;
         if (attempt) finalPayload.track = attempt.track;
-        const preload = typeof payload.nextTrack?.encoded === 'string' || payload.nextTrack === null ? attempts.preload(this.node, payload.nextTrack) : undefined;
+        const trackedNext = typeof wireNext?.encoded === 'string' ? { ...wireNext, encoded: wireNext.encoded } : wireNext === null ? null : undefined;
+        const preload = trackedNext !== undefined ? attempts.preload(this.node, trackedNext) : undefined;
         if (preload) finalPayload.nextTrack = preload.track;
         const previousReservation = this.queuePreload;
-        const reservation = reservedTrack ? { track: reservedTrack, node: this.node, session: this.node.sessionId } : undefined;
+        const reservation = reservedTrack ? { track: reservedTrack, node: this.node, session: this.node.sessionId,
+            socket: this.node.socket, backend: this.node.backend } : undefined;
         if (preload) this.queuePreload = reservation;
         let acknowledged = false;
         try {
+            if (finalPayload.filters !== undefined) rememberFilterWrite(this, requestedFilterRevision, context.current);
             const response = await this.node.rest.updatePlayer(this.guildId, finalPayload, noReplace);
+            if (!context.current()) throw new PlayerOperationCancelledError(operation);
             if (response == null) throw new Error("Backend did not acknowledge player update");
             acknowledged = true;
             if (attempt && !attempt.accepted(response)) throw new Error("Backend did not accept the requested track");
+            if (finalPayload.crossfade !== undefined) {
+                this.crossfadeAcknowledgement = { config: normalizeCrossfade(finalPayload.crossfade), current: context.current };
+            }
+            if (finalPayload.fading !== undefined) this.nativeAudioAcknowledgements.fading = { value: normalizeNodeLinkFading(finalPayload.fading), current: context.current };
+            if (finalPayload.loudnessNormalizer !== undefined) this.nativeAudioAcknowledgements.loudnessNormalizer = { value: finalPayload.loudnessNormalizer, current: context.current };
+            if (finalPayload.ducking !== undefined) {
+                this.nativeAudioAcknowledgements.ducking = { value: finalPayload.ducking, current: context.current };
+                this.ducking = finalPayload.ducking;
+                if (finalPayload.ducking === false) this.nativeDuckingDisabledContext = context;
+            }
             if (preload && !this.destroyed) {
-                if (payload.nextTrack === null) this.nextTrack = undefined;
-                else if (preload.pending() && payload.nextTrack) this.nextTrack = structuredClone(payload.nextTrack);
+                if (trackedNext === null) {
+                    this.nativePreloadClearedContext = context;
+                    this.preloadRequiresClear = false;
+                    this.nextTrack = undefined;
+                    this.nextTrackContext = undefined;
+                } else if (preload.pending() && trackedNext) {
+                    this.nextTrack = structuredClone(trackedNext);
+                    this.nextTrackContext = context;
+                }
             }
             return response;
         } catch (error) {
             attempt?.rollback();
-            if (!acknowledged) {
+            if (preload && !context.current()) {
+                // An acknowledgement (or failure) from a detached session cannot
+                // restore its old reservation into the replacement session.
+                if (this.queuePreload === reservation) {
+                    this.queuePreload = undefined;
+                    this.nextTrack = undefined;
+                    this.nextTrackContext = undefined;
+                    attempts.preload(context.node, null);
+                }
+            } else if (!acknowledged) {
                 const restoreReservation = preload && this.queuePreload === reservation && (!reservation || preload.pending());
                 preload?.rollback();
                 if (restoreReservation) this.queuePreload = previousReservation;
             }
+            // The REST layer can reject stale transport results before returning
+            // an acknowledgement. Keep the same cancellation contract either way.
+            if (!context.current()) throw new PlayerOperationCancelledError(operation);
             throw error;
         }
     }
 
     /** Sends a raw updatePlayer payload with NodeLink extras applied when supported. */
-    public async updatePlayer(payload: PlayerUpdatePayload, noReplace?: boolean): Promise<any> {
-        return this.commands.enqueue(() => {
+    public updatePlayer(payload: PlayerUpdatePayload, noReplace?: boolean): Promise<any>;
+    public updatePlayer(payload: NodeLinkExtendedPlayerUpdate, noReplace?: boolean): Promise<any>;
+    public async updatePlayer(payload: NodeLinkExtendedPlayerUpdate, noReplace?: boolean): Promise<any> {
+        const revision = payload.filters !== undefined ? filterRequestRevision(payload, this.filters) : undefined;
+        return this.commands.enqueue(async () => {
             if (this.destroyed) throw new Error("Cannot update a destroyed player");
-            return this.sendPlayerUpdate(payload, noReplace);
+            const explicitCrossfade = payload.crossfade !== undefined;
+            const explicitNative = (['fading', 'loudnessNormalizer', 'ducking'] as const).filter(feature => payload[feature] !== undefined);
+            const response = await this.sendPlayerUpdate(payload, noReplace, undefined, undefined, revision);
+            const acknowledgement = this.crossfadeAcknowledgement;
+            if (explicitCrossfade && acknowledgement?.current()) this.rememberCrossfade(acknowledgement.config);
+            for (const feature of explicitNative) this.rememberNativeAudio(feature);
+            return response;
         });
     }
 
@@ -441,15 +546,15 @@ export class Player {
         });
     }
 
-    private async playNext(options: { track?: Track; encoded?: string, requester?: any, position?: number, noReplace?: boolean, audioTrackId?: string } | Track, ticket: number, allowed = () => true, onInjectedQueueChange?: (queued: boolean) => void, suppressHistory = false): Promise<boolean> {
+    private async playNext(options: { track?: Track; encoded?: string, requester?: any, position?: number, noReplace?: boolean, audioTrackId?: string } | Track, ticket: number, allowed = () => true, onInjectedQueueChange?: (queued: boolean) => void, suppressHistory = false, recoverySelection?: AudioSelection, recoveryFilters?: Pick<RestartOptions, 'suspendedFeatures'>): Promise<boolean> {
         try {
-            return await this.applyPlayback(options, ticket, allowed, onInjectedQueueChange, suppressHistory);
+            return await this.applyPlayback(options, ticket, allowed, onInjectedQueueChange, suppressHistory, recoverySelection, recoveryFilters);
         } finally {
             playbackAttempt(this).retain(ticket);
         }
     }
 
-    private async applyPlayback(options: { track?: Track; encoded?: string, requester?: any, position?: number, noReplace?: boolean, audioTrackId?: string } | Track, ticket: number, allowed: () => boolean, onInjectedQueueChange?: (queued: boolean) => void, suppressHistory = false): Promise<boolean> {
+    private async applyPlayback(options: { track?: Track; encoded?: string, requester?: any, position?: number, noReplace?: boolean, audioTrackId?: string } | Track, ticket: number, allowed: () => boolean, onInjectedQueueChange?: (queued: boolean) => void, suppressHistory = false, recoverySelection?: AudioSelection, recoveryFilters?: Pick<RestartOptions, 'suspendedFeatures'>): Promise<boolean> {
         const guard = playbackGuard(this);
         if (this.destroyed || !guard.isCurrent(ticket) || !allowed()) return false;
         this.recommendations = [];
@@ -536,6 +641,7 @@ export class Player {
         onInjectedQueueChange?.(false);
 
         const oldTrackTitle = this.current?.title ?? "null";
+        const previousSnapshot = serializeActiveTrack(this);
         const positionBeforePlayback = selectedPlaybackTrack.position;
         this.current = selectedPlaybackTrack;
         this.current.position = finalOptions.position || 0;
@@ -549,7 +655,7 @@ export class Player {
         this.updateData("playing", this.playing);
         this.updateData("paused", this.paused);
 
-        const audioTrackId = finalOptions.audioTrackId ?? this.audioTrackId;
+        const audioTrackId = recoverySelection ? recoverySelection.id : finalOptions.audioTrackId ?? this.audioTrackId;
         const payload: any = {
             track: {
                 encoded: this.current.encoded,
@@ -561,17 +667,28 @@ export class Player {
 
         projectAdvancedAudio(payload, this.node, {
             audioTrackId, fading: this.fading, crossfade: this.crossfade,
-            loudnessNormalizer: this.loudnessNormalizer,
-            nextTrack: this.queuePreload ? null : this.nextTrack
+            loudnessNormalizer: this.loudnessNormalizer, ducking: this.ducking,
+            nextTrack: this.queuePreload ? null : this.getNextTrack()
         });
 
         this.manager.emit("playerTriggeredPlay", this, this.current);
         this.manager.emit("debug", `NyxLink > Player#play -> Sending play request to node ${this.node.identifier} for guild ${this.guildId}.`);
 
         try {
-            const response = await this.sendPlayerUpdate(payload, finalOptions.noReplace ?? this.manager.options.noReplace);
+            // Ordinary track changes keep the existing backend effects. Queued
+            // and deferred idle recovery restore compatible remembered intent in
+            // the track PATCH rather than issuing a separate idle filter PATCH.
+            const idleRecovery = pendingIdleFilterRecovery(this);
+            const idleContext = idleRecovery !== undefined ? this.captureAudioContext() : undefined;
+            if (recoveryFilters || idleRecovery !== undefined) {
+                if (!allowed() || this.destroyed || !guard.isCurrent(ticket)) throw new PlayerOperationCancelledError('restart');
+                payload.filters = this.filters.toPayload({ compatibleOnly: true, suspended: recoveryFilters?.suspendedFeatures });
+            }
+            const response = await this.sendPlayerUpdate(payload, finalOptions.noReplace ?? this.manager.options.noReplace, undefined, { id: audioTrackId });
             if (response == null) throw new Error("Backend did not acknowledge playback");
             if (!guard.isCurrent(ticket) || this.destroyed) return false;
+            if (idleContext?.current()) confirmIdleFilterRecovery(this, idleRecovery);
+            this.updateData("current", serializeActiveTrack(this));
             this.manager.emit("debug", `NyxLink > Player#play >> Successfully sent play request for track "${this.current.title}" for guild ${this.guildId}`);
         } catch (e) {
             this.manager.emit("debug", `NyxLink > Player#play >> CRITICAL: Failed to send play request for guild ${this.guildId}. Reverting state. Error: ${(e as Error).message}`);
@@ -581,7 +698,7 @@ export class Player {
             // Track object that callers may still hold or that is requeued.
             selectedPlaybackTrack.position = positionBeforePlayback;
             this.current = previousTrack;
-            this.updateData("current", previousTrack ? TrackCodec.serialize(previousTrack) : null);
+            this.updateData("current", previousSnapshot);
             this.updateData("playing", oldPlaying);
             this.updateData("paused", oldPaused);
             this.queue.unshift(queuedTrack);
@@ -607,6 +724,7 @@ export class Player {
 
 
         this.node.updateRecommendations(this).catch(() => {});
+        this.requestQueuePreload();
 
         return true;
     }
@@ -619,13 +737,38 @@ export class Player {
             track: { encoded, userData: options?.userData },
             volume: options?.volume
         });
-        return this.mixCommand('mix:add', node => node.rest.addMixLayer(this.guildId, body));
+        return this.mixCommand('mix:add', async (node, assertActive, signal) => {
+            // A Track may carry a foreign backend encoding or be metadata-only.
+            // Raw encoded strings deliberately retain their low-level semantics.
+            const assertSourceAllowed = (candidate: Track) => {
+                if (isDisabledSource(candidate.getInfo().sourceName, this.manager.options.sources?.disabledSources)) {
+                    throw new Error('Mix track uses a disabled track source');
+                }
+            };
+            if (track instanceof Track) assertSourceAllowed(track);
+            const resolved = track instanceof Track ? await TrackResolver.resolve(track, node, undefined, signal) : undefined;
+            assertActive();
+            if (resolved) assertSourceAllowed(resolved);
+            const result = await node.rest.addMixLayer(this.guildId, resolved ? {
+                ...body, track: { ...body.track, encoded: resolved.encoded }
+            } : body);
+            if (result !== null) validateMixCreated(result);
+            return result;
+        }, async (node, created) => {
+            // Never retry a POST or guess an ID. Compensate a known creation
+            // only on the same live session, and before the next queued command.
+            if (created) await node.rest.removeMixLayer(this.guildId, created.id);
+        });
     }
 
     /** NodeLink-only feature. See https://github.com/PerformanC/NodeLink */
     public async getMixes(): Promise<MixLayersResponse | null> {
         this.assertNodeLinkFeature("mix:list");
-        return this.mixCommand('mix:list', node => node.rest.getMixLayers(this.guildId));
+        return this.mixCommand('mix:list', async node => {
+            const result = await node.rest.getMixLayers(this.guildId);
+            if (result !== null) validateMixLayers(result);
+            return result;
+        });
     }
 
     /** NodeLink-only feature. See https://github.com/PerformanC/NodeLink */
@@ -642,20 +785,38 @@ export class Player {
         return this;
     }
 
-    private mixCommand<T>(operation: string, execute: (node: Node) => Promise<T>): Promise<T> {
+    private mixCommand<T>(operation: string,
+        execute: (node: Node, assertActive: () => void, signal: AbortSignal) => Promise<T>,
+        compensate?: (node: Node, result: T) => Promise<void>): Promise<T> {
         const node = this.node, session = node.sessionId, socket = node.socket, backend = node.backend;
-        const guard = playbackGuard(this), ticket = guard.ticket;
-        const active = () => !this.destroyed && !this.manager.destroyed && !node.destroyed && node.connected &&
-            this.node === node && node.sessionId === session && node.socket === socket && node.backend === backend && guard.isCurrent(ticket);
-        return this.commands.enqueue(async () => {
+        const registered = this.manager.nodes.nodes.get(node.identifier);
+        const guard = playbackGuard(this), ticket = guard.ticket, signal = guard.signal;
+        const sameSession = () => !this.destroyed && !this.manager.destroyed && !node.destroyed && node.connected &&
+            this.node === node && node.sessionId === session && node.socket === socket && node.backend === backend &&
+            this.manager.nodes.nodes.get(node.identifier) === registered;
+        const active = () => sameSession() && guard.isCurrent(ticket);
+        const assertActive = () => {
             if (!active()) throw new PlayerOperationCancelledError(operation);
+        };
+        return this.commands.enqueue(async () => {
+            assertActive();
             let result: T;
-            try { result = await execute(node); }
+            try { result = await execute(node, assertActive, signal); }
             catch (error) {
-                if (!active()) throw new PlayerOperationCancelledError(operation);
+                assertActive();
                 throw error;
             }
-            if (!active()) throw new PlayerOperationCancelledError(operation);
+            if (!active()) {
+                if (compensate && sameSession()) {
+                    try { await compensate(node, result); }
+                    catch {
+                        // Cleanup is best effort; do not expose an unconfirmed layer as a success.
+                        try { this.manager.emit('debug', 'NyxLink > Mixer > Cancelled layer cleanup was not acknowledged'); }
+                        catch { /* observers cannot change cancellation */ }
+                    }
+                }
+                throw new PlayerOperationCancelledError(operation);
+            }
             return result;
         });
     }
@@ -715,13 +876,17 @@ export class Player {
     }
 
     /** NodeLink-only feature. See https://github.com/PerformanC/NodeLink */
-    public async setFading(fading: IFadingOptions): Promise<this> {
-        const config = structuredClone(fading);
+    public setFading(fading: IFadingOptions): Promise<this>;
+    public setFading(fading: NodeLinkFadingOptions): Promise<this>;
+    public async setFading(fading: NodeLinkFadingOptions): Promise<this> {
+        const config = normalizeNodeLinkFading(fading);
         return this.commands.enqueue(async () => {
             if (this.destroyed) throw new Error("Cannot update a destroyed player");
             this.assertNodeLinkFeature("fading");
+            const context = this.captureAudioContext();
             await this.sendPlayerUpdate({ fading: config });
-            if (!this.destroyed) this.fading = config;
+            if (!context.current()) throw new PlayerOperationCancelledError('fading');
+            this.rememberNativeAudio('fading');
             return this;
         });
     }
@@ -729,6 +894,43 @@ export class Player {
     /** NodeLink-only feature. See https://github.com/PerformanC/NodeLink */
     public async clearFading(): Promise<this> {
         return this.setFading({ enabled: false });
+    }
+
+    /** Local acknowledgement evidence only; automatic maintenance must also read remote state. */
+    public canRebalanceNodeLinkAudio(): boolean {
+        try { return this.canRebalanceNodeLinkControls() && Object.keys(this.filters.toPayload()).length === 0; }
+        catch { return false; }
+    }
+
+    private canRebalanceNodeLinkControls(): boolean {
+        return this.node.backend?.kind === 'nodelink' && disabledNodeLinkFading(this.fading) &&
+                this.crossfade?.enabled === false && this.loudnessNormalizer === false &&
+                this.getNativeAudioApplicationStatus('fading') === 'acknowledged' &&
+                this.getCrossfadeApplicationStatus() === 'acknowledged' &&
+                this.getNativeAudioApplicationStatus('loudnessNormalizer') === 'acknowledged' &&
+                this.ducking === false && this.nativeDuckingDisabledContext?.current() === true &&
+                this.nativePreloadClearedContext?.current() === true &&
+                !this.nextTrack && !this.queuePreload && !this.preloadOptions?.enabled && !this.preloadJob &&
+                this.audioTrackId === undefined && !playbackAttempt(this).audioSelection(this.current?.encoded ?? '')?.id;
+    }
+
+    /** Conservative local portability gate for discretionary cross-backend maintenance. */
+    public canRebalancePortableAudio(): boolean;
+    public canRebalancePortableAudio(allowPortableFilters: boolean): boolean;
+    public canRebalancePortableAudio(allowPortableFilters = false): boolean {
+        try {
+            const filters = this.filters.toPayload();
+            const portableFilters = allowPortableFilters ? readPortableFilterState(filters) !== undefined : Object.keys(filters).length === 0;
+            if (this.node.backend?.kind === 'nodelink') return this.canRebalanceNodeLinkControls() && portableFilters &&
+                (this.endTime === undefined || this.endTime === 0);
+            return this.node.backend?.kind === 'lavalink' &&
+                (this.fading === undefined || disabledNodeLinkFading(this.fading)) &&
+                (this.crossfade === undefined || this.crossfade.enabled === false) &&
+                this.loudnessNormalizer !== true && this.ducking !== true &&
+                !this.nextTrack && !this.queuePreload && !this.preloadOptions?.enabled && !this.preloadJob &&
+                this.audioTrackId === undefined && !playbackAttempt(this).audioSelection(this.current?.encoded ?? '')?.id &&
+                (this.endTime === undefined || this.endTime === 0) && portableFilters;
+        } catch { return false; }
     }
 
     /** Remembered request, including intent suspended during cross-backend recovery. */
@@ -746,16 +948,225 @@ export class Player {
         return enabled ? 'configured' : 'disabled';
     }
 
+    /** Application evidence is scoped to the acknowledged session, not audible DSP health. */
+    public getCrossfadeApplicationStatus(): 'unconfigured' | 'suspended' | 'unconfirmed' | 'acknowledged' {
+        const config = this.crossfade, node = this.node;
+        if (!config) return 'unconfigured';
+        if (node.backend?.kind === 'lavalink' || node.backend?.featureStatus('crossfade') === 'unavailable') return 'suspended';
+        const ack = this.crossfadeAcknowledgement;
+        if (!node.connected || !canSendNativeAudio(node, 'crossfade') || !ack?.current()) return 'unconfirmed';
+        const applied = ack.config;
+        if (applied.enabled !== config.enabled || applied.duration !== config.duration ||
+            applied.curve !== config.curve || applied.mode !== config.mode ||
+            applied.minBufferMs !== config.minBufferMs || applied.bufferMs !== config.bufferMs) return 'unconfirmed';
+        return 'acknowledged';
+    }
+
+    /** All remembered native preferences, detached from the current server and active track. */
+    public getNativeAudioPreferences(): Pick<IPlayerConfig, 'fading' | 'crossfade' | 'loudnessNormalizer' | 'ducking' | 'audioTrackId' | 'queuePreload'> {
+        return {
+            ...normalizeNativeAudioPreferences({ fading: this.fading, loudnessNormalizer: this.loudnessNormalizer, ducking: this.ducking, audioTrackId: this.audioTrackId }),
+            ...(this.crossfade !== undefined ? { crossfade: this.getCrossfade() } : {}),
+            ...(this.preloadOptions !== undefined ? { queuePreload: this.getQueuePreloadOptions() } : {}),
+        };
+    }
+
+    /** Current-session acknowledgement of a native control; not proof of an audible effect. */
+    public getNativeAudioApplicationStatus(feature: 'fading' | 'crossfade' | 'loudnessNormalizer' | 'ducking'): 'unconfigured' | 'suspended' | 'unconfirmed' | 'acknowledged' {
+        if (feature === 'crossfade') return this.getCrossfadeApplicationStatus();
+        if (feature !== 'fading' && feature !== 'loudnessNormalizer' && feature !== 'ducking') throw new TypeError('Invalid native audio control');
+        const remembered = this[feature], node = this.node;
+        if (remembered === undefined) return 'unconfigured';
+        if (node.backend?.kind === 'lavalink' || node.backend?.featureStatus(feature) === 'unavailable') return 'suspended';
+        const ack = this.nativeAudioAcknowledgements[feature];
+        return node.connected && canSendNativeAudio(node, feature) && ack?.current() && isDeepStrictEqual(remembered, ack.value)
+            ? 'acknowledged' : 'unconfirmed';
+    }
+
+    /** One bounded read-only comparison; never returns raw voice or native runtime data. */
+    public async inspectNativeAudioState(): Promise<NativeAudioReconciliation> {
+        const context = this.captureAudioContext(), { node } = context;
+        const preferences = this.getNativeAudioPreferences();
+        const contract = nativeAudioReadbackContract(node);
+        const report = (result: NativeAudioReconciliation['result'], raw?: unknown) =>
+            nativeAudioReconciliation(node, preferences, result, raw);
+        if (contract !== 'read') return report(contract);
+        if (!node.connected || !node.sessionId || this.destroyed || this.manager.destroyed || node.destroyed) return report('unavailable');
+        if (this.pendingCommands !== 0) return report('busy');
+        const guard = playbackGuard(this), ticket = guard.ticket, revision = playerCommandRevision(this);
+        const active = () => context.current() && node.connected && guard.isCurrent(ticket) &&
+            this.manager.players.get(this.guildId) === this && this.manager.nodes.nodes.get(node.identifier) === node &&
+            this.pendingCommands === 0 && playerCommandRevision(this) === revision &&
+            isDeepStrictEqual(preferences, this.getNativeAudioPreferences());
+        const assertActive = () => { if (!active()) throw new PlayerOperationCancelledError('native audio readback'); };
+        assertActive();
+        const signal = AbortSignal.any([guard.signal, AbortSignal.timeout(2000)]);
+        try {
+            const raw = await awaitWithAbort(node.rest.getPlayer(this.guildId, { signal, timeoutMs: 2000 }), signal);
+            assertActive();
+            if (raw === null) return report('unavailable');
+            validatePlayerRead(raw, this.guildId);
+            return report('read', raw);
+        } catch (error) {
+            assertActive();
+            return report(error instanceof ProtocolResponseError ? 'invalid-response' : 'unavailable');
+        }
+    }
+
+    /** One bounded read for common playback, compatible shared filters and native observations. */
+    public async inspectPlaybackState(): Promise<PlaybackStateReconciliation> {
+        const context = this.captureAudioContext(), { node } = context;
+        const local = capturePlaybackReadback(this), track = this.current;
+        const report = (result: PlaybackStateReconciliation['result'], raw?: unknown) => playbackStateReconciliation(node, local, result, raw);
+        if (!supportsPlaybackReadback(node)) return report('unverified');
+        if (!node.connected || !node.sessionId || this.destroyed || this.manager.destroyed || node.destroyed) return report('unavailable');
+        if (this.pendingCommands !== 0) return report('busy');
+        const guard = playbackGuard(this), ticket = guard.ticket, revision = playerCommandRevision(this);
+        // Active-track positions can legitimately progress during a read; only compare
+        // stable paused positions. Every other local preference must remain unchanged.
+        const stable = () => {
+            const latest = capturePlaybackReadback(this);
+            if (!local.paused && latest.track && local.track) latest.track.position = local.track.position;
+            return isDeepStrictEqual(local, latest);
+        };
+        const active = () => context.current() && node.connected && guard.isCurrent(ticket) && this.current === track &&
+            this.manager.players.get(this.guildId) === this && this.manager.nodes.nodes.get(node.identifier) === node &&
+            this.pendingCommands === 0 && playerCommandRevision(this) === revision && stable();
+        const assertActive = () => { if (!active()) throw new PlayerOperationCancelledError('playback state readback'); };
+        assertActive();
+        const signal = AbortSignal.any([guard.signal, AbortSignal.timeout(2000)]);
+        try {
+            const raw = await awaitWithAbort(node.rest.getPlayer(this.guildId, { signal, timeoutMs: 2000 }), signal);
+            assertActive();
+            if (raw === null) return report('unavailable');
+            validatePlayerRead(raw, this.guildId);
+            return report('read', raw);
+        } catch (error) {
+            assertActive();
+            return report(error instanceof ProtocolResponseError ? 'invalid-response' : 'unavailable');
+        }
+    }
+
+    /** Explicit, serialized repair of selected verified differences; no seek, track or voice mutation. */
+    public async repairPlaybackState(options: PlaybackRepairOptions): Promise<PlaybackRepairReport> {
+        const selected = normalizePlaybackRepairOptions(options);
+        const empty = (status: PlaybackRepairReport['status']): PlaybackRepairReport => ({ status, fields: repairFields(selected, status === 'cancelled' ? 'cancelled' : 'unknown') });
+        if (Object.keys(selected).length === 0) return empty('no-op');
+        const context = this.captureAudioContext(), { node } = context;
+        if (!supportsPlaybackReadback(node)) return empty('unverified');
+        if (!node.connected || !node.sessionId || this.destroyed || this.manager.destroyed || node.destroyed) return empty('unavailable');
+        if (this.pendingCommands !== 0) return empty('busy');
+        const local = capturePlaybackReadback(this), track = this.current;
+        const guard = playbackGuard(this), ticket = guard.ticket, revision = playerCommandRevision(this) + 1;
+        return this.commands.enqueue(async () => {
+            const stable = () => {
+                const latest = capturePlaybackReadback(this);
+                if (!local.paused && latest.track && local.track) latest.track.position = local.track.position;
+                return isDeepStrictEqual(local, latest);
+            };
+            const active = () => context.current() && node.connected && guard.isCurrent(ticket) && this.current === track &&
+                this.manager.players.get(this.guildId) === this && this.manager.nodes.nodes.get(node.identifier) === node &&
+                this.pendingCommands === 1 && playerCommandRevision(this) === revision && stable();
+            const observe = async (): Promise<PlaybackStateReconciliation> => {
+                const signal = AbortSignal.any([guard.signal, AbortSignal.timeout(2000)]);
+                try {
+                    const raw = await awaitWithAbort(node.rest.getPlayer(this.guildId, { signal, timeoutMs: 2000 }), signal);
+                    if (raw === null) return playbackStateReconciliation(node, local, 'unavailable');
+                    validatePlayerRead(raw, this.guildId);
+                    return playbackStateReconciliation(node, local, 'read', raw);
+                } catch (error) {
+                    return playbackStateReconciliation(node, local, error instanceof ProtocolResponseError ? 'invalid-response' : 'unavailable');
+                }
+            };
+            if (!active()) return empty('cancelled');
+            const before = await observe();
+            if (!active()) return { ...empty('cancelled'), before };
+            if (before.result !== 'read') return { ...empty('unavailable'), before };
+            const plan = planPlaybackRepair(node, local, before, selected);
+            const written = repairPatchFields(plan.patch);
+            if (written.length === 0) return {
+                status: Object.values(plan.fields).every(value => value === 'matched' || value === 'not-requested') ? 'no-op' : 'blocked',
+                fields: plan.fields, before
+            };
+            let attempted = false;
+            const onDispatch = () => {
+                attempted = true;
+                if (written.includes('loudnessNormalizer')) delete this.nativeAudioAcknowledgements.loudnessNormalizer;
+                if (written.includes('fading')) delete this.nativeAudioAcknowledgements.fading;
+            };
+            const failure = (): PlaybackRepairReport => {
+                const fields = { ...plan.fields };
+                if (!attempted) for (const key of written) fields[key] = 'cancelled';
+                return { status: attempted ? 'indeterminate' : active() ? 'unavailable' : 'cancelled', fields, before };
+            };
+            if (!active()) return failure();
+            try {
+                await node.rest.repairPlaybackSettings(this.guildId, plan.patch, {
+                    signal: AbortSignal.any([guard.signal, AbortSignal.timeout(2000)]), authorize: active, onDispatch
+                });
+            } catch { return failure(); }
+            if (!active()) return failure();
+            const after = await observe();
+            if (!active()) return failure();
+            const fields = verifyPlaybackRepair(after, written, plan.fields);
+            if (fields.loudnessNormalizer === 'confirmed' && typeof local.native.loudnessNormalizer === 'boolean') {
+                this.nativeAudioAcknowledgements.loudnessNormalizer = { value: local.native.loudnessNormalizer, current: context.current };
+            }
+            if (fields.fading === 'confirmed' && local.native.fading !== undefined) {
+                this.nativeAudioAcknowledgements.fading = { value: normalizeNodeLinkFading(local.native.fading), current: context.current };
+            }
+            const completed = Object.values(fields).every(value => value === 'not-requested' || value === 'matched' || value === 'confirmed');
+            return { status: completed ? 'confirmed' : written.some(key => fields[key] === 'confirmed') ? 'partial' : 'indeterminate', fields, before, after };
+        });
+    }
+
+    private rememberNativeAudio(feature: 'fading' | 'loudnessNormalizer' | 'ducking'): void {
+        const ack = this.nativeAudioAcknowledgements[feature];
+        if (!ack?.current()) return;
+        if (feature === 'fading') this.fading = normalizeNodeLinkFading(ack.value);
+        else if (typeof ack.value === 'boolean') this[feature] = ack.value;
+        void this.updateData(feature, this[feature]);
+    }
+
+    private hasAppliedCrossfade(): boolean {
+        return this.crossfade?.enabled === true && this.getCrossfadeApplicationStatus() === 'acknowledged';
+    }
+
+    private rememberCrossfade(config: CrossfadeOptions): void {
+        this.crossfade = { ...config };
+        void this.updateData('crossfade', this.crossfade);
+        this.requestQueuePreload();
+    }
+
+    /** @internal Adopted server sessions do not expose their pending nextTrack. */
+    public requireQueuePreloadClear(): void {
+        if (this.node.isNodeLink && this.node.backend?.kind !== 'lavalink') this.preloadRequiresClear = true;
+    }
+
+    /** Read-only native audio telemetry, fenced to this player and its current playback. */
+    public async getAudioTelemetry(): Promise<NodeLinkPlayerTelemetry | undefined> {
+        this.assertNodeLinkFeature('player:telemetry');
+        const context = this.captureAudioContext();
+        const guard = playbackGuard(this), ticket = guard.ticket, track = this.current;
+        const active = () => context.current() && guard.isCurrent(ticket) && this.current === track;
+        const assertActive = () => { if (!active()) throw new PlayerOperationCancelledError('player:telemetry'); };
+        assertActive();
+        let result: NodeLinkPlayerTelemetry | undefined;
+        try { result = await context.node.rest.getPlayerTelemetry(this.guildId); }
+        catch (error) { assertActive(); throw error; }
+        assertActive();
+        return result;
+    }
+
     public async setCrossfade(options: CrossfadeOptions): Promise<this> {
         const config = normalizeCrossfade(options);
         return this.commands.enqueue(async () => {
             if (this.destroyed) throw new Error("Cannot update a destroyed player");
             this.assertNodeLinkFeature("crossfade");
+            const context = this.captureAudioContext();
             await observeOperation(this.manager, 'nyxlink.crossfade', () => this.sendPlayerUpdate({ crossfade: config }));
-            if (!this.destroyed) {
-                this.crossfade = config;
-                this.requestQueuePreload();
-            }
+            if (!context.current()) throw new PlayerOperationCancelledError('crossfade');
+            if (!this.destroyed) this.rememberCrossfade(config);
             return this;
         });
     }
@@ -765,13 +1176,46 @@ export class Player {
     }
 
     /** NodeLink-only feature. See https://github.com/PerformanC/NodeLink */
-    public async setNextTrack(track: Track | string, userData?: Record<string, any>): Promise<this> {
+    public setNextTrack(track: Track | string, userData?: Record<string, any>): Promise<this>;
+    public setNextTrack(track: Track | string, userData: Record<string, any> | undefined, audioTrackId: string | null | undefined): Promise<this>;
+    public async setNextTrack(track: Track | string, userData?: Record<string, any>, audioTrackId?: string | null): Promise<this> {
         const encoded = this.resolveEncodedTrack(track);
+        const guard = playbackGuard(this), ticket = guard.ticket, signal = guard.signal;
         return this.commands.enqueue(async () => {
             if (this.destroyed) throw new Error("Cannot update a destroyed player");
             this.assertNodeLinkFeature("nextTrack");
-            const nextTrack = { encoded, userData: userData ?? (track instanceof Track ? track.userData : undefined) };
+            if (audioTrackId !== undefined) this.assertNodeLinkFeature("audioTrackId");
+            if (audioTrackId !== undefined && audioTrackId !== null && typeof audioTrackId !== "string") throw new TypeError("Invalid audio track ID");
+            const context = this.captureAudioContext();
+            const active = () => context.current() && guard.isCurrent(ticket);
+            const assertActive = () => { if (!active()) throw new PlayerOperationCancelledError('nextTrack'); };
+            assertActive();
+            const assertSourceAllowed = (candidate: Track) => {
+                if (isDisabledSource(candidate.getInfo().sourceName, this.manager.options.sources?.disabledSources)) {
+                    throw new Error('Preload track uses a disabled track source');
+                }
+            };
+            let resolved: Track | undefined;
+            if (track instanceof Track) {
+                assertSourceAllowed(track);
+                try { resolved = await TrackResolver.resolve(track, context.node, undefined, signal); }
+                catch (error) { assertActive(); throw error; }
+                assertActive();
+                assertSourceAllowed(resolved);
+            }
+            const selection = audioTrackId !== undefined ? audioTrackId : canSendNativeAudio(context.node, 'audioTrackId') ? this.audioTrackId : undefined;
+            const nextTrack = { encoded: resolved?.encoded ?? encoded, userData: userData ?? resolved?.userData,
+                ...(selection !== undefined ? { audioTrackId: selection } : {}) };
             await this.sendPlayerUpdate({ nextTrack });
+            if (!active()) {
+                // If the PATCH was acknowledged before a newer intent won, clear
+                // the specific pending reservation only in the same live context.
+                if (context.current() && this.nextTrack?.encoded === nextTrack.encoded) {
+                    try { await this.sendPlayerUpdate({ nextTrack: null }); }
+                    catch { /* later stop/play can still reconcile the pending reservation */ }
+                }
+                throw new PlayerOperationCancelledError('nextTrack');
+            }
             return this;
         });
     }
@@ -787,53 +1231,86 @@ export class Player {
     }
 
     /** Last acknowledged pending preload; consumed tracks are no longer returned. */
-    public getNextTrack(): { encoded: string; userData?: Record<string, unknown> } | undefined {
-        return this.nextTrack ? structuredClone(this.nextTrack) : undefined;
+    public getNextTrack(): { encoded: string; userData?: Record<string, unknown>; audioTrackId?: string | null; language?: string | null } | undefined {
+        return this.nextTrack && (!this.nextTrackContext || this.nextTrackContext.current()) ? structuredClone(this.nextTrack) : undefined;
     }
 
     /** Optional queue-aware preparation; enabled explicitly after configuring crossfade. */
     public setQueuePreload(options: QueuePreloadOptions): this {
-        if (!options || typeof options.enabled !== 'boolean' ||
-            options.leadMs !== undefined && (!Number.isSafeInteger(options.leadMs) || options.leadMs < 1000 || options.leadMs > 120000)) {
-            throw new TypeError('Invalid queue preload options');
-        }
-        if (options.enabled) {
+        const preference = normalizeQueuePreload(options);
+        if (this.destroyed || this.manager.destroyed) throw new Error('Cannot configure a destroyed player');
+        if (preference.enabled) {
             this.assertNodeLinkFeature('crossfade');
             this.assertNodeLinkFeature('nextTrack');
         }
-        this.preloadOptions = { enabled: options.enabled, leadMs: options.leadMs ?? 35000 };
+        this.preloadOptions = preference;
+        void this.updateData('queuePreload', preference);
         this.requestQueuePreload();
         return this;
     }
 
+    /** Detached configured preference, absent until explicitly configured or restored. */
+    public getQueuePreloadOptions(): Required<QueuePreloadOptions> | undefined {
+        return this.preloadOptions ? { ...this.preloadOptions } : undefined;
+    }
+
+    /** Detached preference and local scheduler status; reserved is not a remote buffer health check. */
+    public getQueuePreloadState(): { enabled: boolean; leadMs: number; status: 'disabled' | 'suspended' | 'unknown' | 'needs-clear' | 'waiting' | 'pending' | 'reserved' } {
+        const enabled = this.preloadOptions?.enabled === true;
+        const leadMs = this.preloadOptions?.leadMs ?? 35000;
+        const node = this.node;
+        const reservation = this.queuePreload;
+        if (!enabled) return { enabled, leadMs, status: 'disabled' };
+        if (queuePreloadUnavailable(node)) return { enabled, leadMs, status: 'suspended' };
+        if (!node.isNodeLink || node.backend?.kind !== 'nodelink' || !node.sessionId || !node.connected ||
+            node.destroyed || this.destroyed || this.manager.destroyed) return { enabled, leadMs, status: 'unknown' };
+        if (this.preloadRequiresClear) return { enabled, leadMs, status: 'needs-clear' };
+        if (this.preloadJob) return { enabled, leadMs, status: 'pending' };
+        if (reservation && reservation.node === node && reservation.session === node.sessionId &&
+            reservation.socket === node.socket && reservation.backend === node.backend &&
+            reservation.track === this.queue.first && this.getNextTrack()) return { enabled, leadMs, status: 'reserved' };
+        return { enabled, leadMs, status: 'waiting' };
+    }
+
     /** @internal Coalesces queue/position changes into the existing player command queue. */
     public requestQueuePreload(): void {
-        if (this.destroyed || this.manager.destroyed || (!this.preloadOptions?.enabled && !this.queuePreload)) return;
-        const ticket = playbackGuard(this).ticket;
-        const node = this.node;
-        const session = node.sessionId;
-        const active = () => !this.destroyed && !this.manager.destroyed && this.node === node &&
-            node.connected && !node.destroyed && node.sessionId === session && playbackGuard(this).isCurrent(ticket);
-        const desired = (): Track | undefined => active() ? desiredPreload(this, this.preloadOptions, !!this.crossfade?.enabled) : undefined;
+        if (this.destroyed || this.manager.destroyed || this.preloadRequiresClear) return;
+        // Even if intent is disabled during an in-flight PATCH, reconcile its acknowledgment.
+        if (!this.preloadJob && !this.queuePreload) {
+            if (!this.preloadOptions?.enabled || queuePreloadUnavailable(this.node) || !this.node.isNodeLink ||
+                !this.node.connected || this.paused || this.getNextTrack() ||
+                !desiredPreload(this, this.preloadOptions, this.hasAppliedCrossfade())) return;
+        }
+        const guard = playbackGuard(this), ticket = guard.ticket, signal = guard.signal;
+        const context = this.captureAudioContext();
+        const { node, session, socket, backend } = context;
+        const active = () => context.current() && node.connected && guard.isCurrent(ticket);
+        const desired = (): Track | undefined => active() && !this.preloadRequiresClear ? desiredPreload(this, this.preloadOptions, this.hasAppliedCrossfade()) : undefined;
         this.preloadScheduler.request(operation => this.commands.enqueue(operation), async () => {
-            if (!active()) return;
+            if (!active() || this.preloadRequiresClear) return;
             const reservation = this.queuePreload;
-            if (reservation && (reservation.node !== node || reservation.session !== session)) {
+            if (reservation && (reservation.node !== node || reservation.session !== session ||
+                reservation.socket !== socket || reservation.backend !== backend)) {
                 this.queuePreload = undefined;
                 this.nextTrack = undefined;
+                this.nextTrackContext = undefined;
+                playbackAttempt(this).preload(node, null);
             }
-            if (!node.isNodeLink) return;
+            if (!node.isNodeLink || queuePreloadUnavailable(node)) return;
             let candidate = desired();
             if (this.queuePreload) {
                 if (this.queuePreload.track === candidate) return;
                 await this.sendPlayerUpdate({ nextTrack: null });
                 candidate = desired();
             }
-            if (!candidate || this.paused || this.nextTrack) return;
+            if (!candidate || this.paused || this.getNextTrack()) return;
             const current = this.current;
-            const resolved = await TrackResolver.resolve(candidate, node, undefined, playbackGuard(this).signal);
-            if (this.current !== current || desired() !== candidate || this.paused || this.nextTrack) return;
-            await this.sendPlayerUpdate({ nextTrack: { encoded: resolved.encoded, userData: resolved.userData } }, undefined, candidate);
+            const resolved = await TrackResolver.resolve(candidate, node, undefined, signal);
+            if (this.current !== current || desired() !== candidate || this.paused || this.getNextTrack() ||
+                isDisabledSource(resolved.getInfo().sourceName, this.manager.options.sources?.disabledSources)) return;
+            const selection = canSendNativeAudio(node, 'audioTrackId') ? this.audioTrackId : undefined;
+            await this.sendPlayerUpdate({ nextTrack: { encoded: resolved.encoded, userData: resolved.userData,
+                ...(selection !== undefined ? { audioTrackId: selection } : {}) } }, undefined, candidate);
         }, () => {
             this.manager.emit('debug', 'NyxLink > Queue preload request failed');
         }, () => this.requestQueuePreload());
@@ -844,8 +1321,10 @@ export class Player {
     public completeAudioMigration(): boolean {
         const manualPreloadDiscarded = !!this.nextTrack && !this.queuePreload;
         this.nextTrack = undefined;
+        this.nextTrackContext = undefined;
         this.queuePreload = undefined;
         playbackAttempt(this).preload(this.node, null);
+        this.preloadScheduler.reset();
         this.requestQueuePreload();
         return manualPreloadDiscarded;
     }
@@ -854,22 +1333,29 @@ export class Player {
         const reservation = this.queuePreload;
         this.queuePreload = undefined;
         this.nextTrack = undefined;
-        if (reservation && reservation.node === this.node && reservation.session === this.node.sessionId) {
+        this.nextTrackContext = undefined;
+        if (reservation && reservation.node === this.node && reservation.session === this.node.sessionId &&
+            reservation.socket === this.node.socket && reservation.backend === this.node.backend) {
             const index = this.queue.tracks.indexOf(reservation.track);
             if (index !== -1) this.queue.remove(index);
-            if (this.current) {
-                this.previous.push(this.current);
-                const limit = this.manager.options.queue?.historyLimit ?? this.historySize;
-                if (this.previous.length > limit) this.previous.shift();
-                this.updateData('previous', this.previous.map(track => TrackCodec.serialize(track)));
-            }
+        }
+        // Both manual and automatic confirmed handoffs finish the preceding
+        // playback. Only automatic reservations may consume a queue entry.
+        if (this.current) {
+            this.previous.push(this.current);
+            const limit = this.manager.options.queue?.historyLimit ?? this.historySize;
+            if (this.previous.length > limit) this.previous.shift();
+            this.updateData('previous', this.previous.map(track => TrackCodec.serialize(track)));
         }
     }
 
     /** NodeLink-only feature. See https://github.com/PerformanC/NodeLink */
     public setAudioTrackId(audioTrackId?: string): this {
+        if (this.destroyed || this.manager.destroyed) throw new Error('Cannot configure a destroyed player');
+        const preference = normalizeNativeAudioPreferences({ audioTrackId });
         this.assertNodeLinkFeature("audioTrackId");
-        this.audioTrackId = audioTrackId;
+        this.audioTrackId = preference.audioTrackId;
+        void this.updateData('audioTrackId', this.audioTrackId);
         return this;
     }
 
@@ -879,8 +1365,10 @@ export class Player {
         return this.commands.enqueue(async () => {
             if (this.destroyed) throw new Error("Cannot update a destroyed player");
             this.assertNodeLinkFeature("loudnessNormalizer");
+            const context = this.captureAudioContext();
             await this.sendPlayerUpdate({ loudnessNormalizer: enabled });
-            if (!this.destroyed) this.loudnessNormalizer = enabled;
+            if (!context.current()) throw new PlayerOperationCancelledError('loudnessNormalizer');
+            this.rememberNativeAudio('loudnessNormalizer');
             return this;
         });
     }
@@ -892,6 +1380,7 @@ export class Player {
     }
 
     public async pause(): Promise<this> {
+        clearActiveRebalanceProgress(this);
         return this.commands.enqueue(() => this.pausePlayback());
     }
 
@@ -916,6 +1405,7 @@ export class Player {
     }
 
     public async resume(options?: { timeout?: number }): Promise<this> {
+        clearActiveRebalanceProgress(this);
         const pending = this.commands.enqueue(() => this.resumePlayback());
         if (!options?.timeout) return pending;
         let timer: NodeJS.Timeout;
@@ -1128,6 +1618,7 @@ export class Player {
     }
 
     public async seek(position: number): Promise<this> {
+        clearActiveRebalanceProgress(this);
         const ticket = playbackGuard(this).ticket;
         const track = this.current;
         const afterPendingPlay = this.pendingPlayTicket === ticket;
@@ -1150,12 +1641,29 @@ export class Player {
             (!afterPendingPlay && track !== null && this.current !== track)) return this;
 
         const activeTrack = this.current;
+        const context = this.captureAudioContext();
+        const active = () => guard.isCurrent(ticket) && context.current() && this.current === activeTrack;
         this.manager.emit("debug", `NyxLink > Player#seek -> Seeking to position ${position}ms for guild ${this.guildId}`);
         this.manager.emit("playerTriggeredSeek", this, position);
-        await this.sendPlayerUpdate({ position });
-        // A subsequent playback intent may have superseded this seek while HTTP was in flight.
-        if (guard.isCurrent(ticket) && !this.destroyed && this.current === activeTrack && activeTrack) {
+        if (!active()) return this;
+        try {
+            await this.sendPlayerUpdate({ position });
+        } catch (error) {
+            if (error instanceof PlayerOperationCancelledError && !active()) return this;
+            throw error;
+        }
+        // An HTTP acknowledgement is not proof of audible seeking. Preserve the
+        // acknowledged intent only for the same playback and node session.
+        if (active() && activeTrack) {
             activeTrack.position = position;
+            this.set("lastKnownPosition", null);
+            this.set("lastState", undefined);
+            this.lastPosition = position;
+            this.lastPositionTime = Date.now();
+            this.stuckDetectionCount = 0;
+            this.updateActivity();
+            // The same background persistence path as WebSocket position updates.
+            void this.updateData("current.position", position);
         }
         this.manager.emit("debug", `NyxLink > Player#seek >> Sent seek request to node ${this.node.identifier}`);
 
@@ -1327,11 +1835,8 @@ export class Player {
     public async restart(options: RestartOptions = {}): Promise<boolean> {
         const guard = playbackGuard(this);
         const ticket = guard.ticket;
-        const node = this.node;
-        const session = node.sessionId;
-        const socket = node.socket;
-        const active = () => !this.destroyed && !this.manager.destroyed && !node.destroyed &&
-            this.node === node && node.sessionId === session && node.socket === socket && guard.isCurrent(ticket);
+        const context = this.captureAudioContext();
+        const active = () => context.current() && guard.isCurrent(ticket);
         const run = (operation: () => Promise<boolean>) => options[migrationRestart] ? operation() : this.commands.enqueue(operation);
         if (!active()) return false;
         this.manager.emit("debug", `NyxLink > Player#restart -> Restarting player for guild ${this.guildId}`);
@@ -1359,8 +1864,16 @@ export class Player {
             const lastState = this.get<{ position: number; connected: boolean }>("lastState");
 
             const currentLavalinkPos = lastState?.position ?? 0;
-            const isResumedSync = this.node.resumed && this.playing && currentLavalinkPos > 0;
-            const isAlreadySync = !options[migrationRestart] && (isResumedSync || (lastState?.connected && Math.abs(currentLavalinkPos - (this.current.position ?? 0)) < 2000));
+            const observed = this.current.position ?? this.current.getInfo().position;
+            const validPosition = (value: unknown): value is number =>
+                typeof value === 'number' && Number.isFinite(value) && value >= 0;
+            // A smaller position (including zero) can be a newer seek, not a regression.
+            const resumePosition = validPosition(observed) ? observed :
+                options[migrationRestart] ? 0 :
+                validPosition(lastKnownPosition) ? lastKnownPosition :
+                validPosition(currentLavalinkPos) ? currentLavalinkPos : 0;
+            const isAlreadySync = !options[migrationRestart] && lastState?.connected === true &&
+                validPosition(currentLavalinkPos) && Math.abs(currentLavalinkPos - resumePosition) < 2000;
 
             if (isAlreadySync && this.playing) {
                 this.manager.emit("debug", `NyxLink > Player#restart >> Player already in sync for guild ${this.guildId}, skipping track restoration. (Resumed: ${this.node.resumed}, Sync: ${isAlreadySync})`);
@@ -1369,14 +1882,7 @@ export class Player {
                 return active();
             }
 
-            // A migration must use the captured source position, not stale telemetry
-            // belonging to an older track or a seek before the transfer.
-            const observed = this.current.position ?? 0;
-            const resumePosition = options[migrationRestart] ? observed : Math.max(
-                Number.isFinite(lastKnownPosition) ? lastKnownPosition! : 0,
-                Number.isFinite(currentLavalinkPos) ? currentLavalinkPos : 0,
-                observed
-            );
+            // A migration also uses the captured track position, not stale telemetry.
 
             this.manager.emit("debug", `NyxLink > Player#restart -> Restoring current track "${this.current.title}" for guild ${this.guildId} at ${resumePosition}ms. AlreadySync: ${isAlreadySync}`);
 
@@ -1384,25 +1890,34 @@ export class Player {
                 track: { encoded: this.current.encoded, userData: this.current.userData },
                 volume: this.volume,
                 playing: this.playing,
-                paused: this.paused,
-                filters: this.filters.toPayload({ compatibleOnly: true, suspended: options.suspendedFeatures })
+                paused: this.paused
             };
 
             if (resumePosition > 0 && this.current.getInfo().isSeekable && !isAlreadySync) {
                 payload.position = resumePosition;
             }
 
+            const audioSelection = options[migrationAudioSelection] ??
+                playbackAttempt(this).audioSelection(this.current.encoded) ?? { id: this.audioTrackId };
             projectAdvancedAudio(payload, this.node, {
-                audioTrackId: this.audioTrackId, fading: this.fading, crossfade: this.crossfade,
-                loudnessNormalizer: this.loudnessNormalizer,
+                audioTrackId: audioSelection.id, fading: this.fading, crossfade: this.crossfade,
+                loudnessNormalizer: this.loudnessNormalizer, ducking: this.ducking,
                 // A source-node preload is not a valid reservation on the destination.
-                nextTrack: options[migrationRestart] ? undefined : this.queuePreload ? null : this.nextTrack
+                nextTrack: options[migrationRestart] ? undefined : this.queuePreload ? null : this.getNextTrack()
             }, options.suspendedFeatures);
 
             const restored = await run(async () => {
                 if (!active()) return false;
                 if (!await this.restoreVoiceForRestart(ticket, active)) return false;
-                await this.sendPlayerUpdate(payload);
+                // Direct filter setters may change intent while voice acknowledgement is pending.
+                if (!active()) return false;
+                const idleRecovery = pendingIdleFilterRecovery(this);
+                payload.filters = this.filters.toPayload({ compatibleOnly: true, suspended: options.suspendedFeatures });
+                if (options[migrationFilterCheckpoint]) options[migrationFilterCheckpoint](captureMigrationFilterIntent(this, payload.filters), idleRecovery);
+                if (!await this.sendRestartUpdate(payload, active, undefined, audioSelection)) return false;
+                if (!options[migrationRestart] && active()) confirmIdleFilterRecovery(this, idleRecovery);
+                // Migration persists this atomically with its own owner/rollback boundary.
+                if (!options[migrationRestart]) this.updateData('current', serializeActiveTrack(this));
                 return active();
             });
             if (!restored) return false;
@@ -1411,24 +1926,34 @@ export class Player {
             this.manager.emit("debug", `NyxLink > Player#restart -> No current track, playing first from queue for guild ${this.guildId}`);
             if (!await run(async () => {
                 if (!await this.restoreVoiceForRestart(ticket, active)) return false;
-                return this.playNext({}, ticket);
+                return this.playNext({}, ticket, active, undefined, false, undefined, options);
             }).catch(() => false)) return false;
         } else {
             if (options[migrationRestart]) {
                 if (!await this.restoreVoiceForRestart(ticket, active)) return false;
-                const payload: PlayerUpdatePayload = { filters: this.filters.toPayload({ compatibleOnly: true, suspended: options.suspendedFeatures }), volume: this.volume, paused: this.paused };
+                const idleRecovery = pendingIdleFilterRecovery(this);
+                const compatibleFilters = this.filters.toPayload({ compatibleOnly: true, suspended: options.suspendedFeatures });
+                const payload: NodeLinkExtendedPlayerUpdate = { filters: compatibleFilters, volume: this.volume, paused: this.paused };
                 projectAdvancedAudio(payload, this.node, {
-                    fading: this.fading, crossfade: this.crossfade, loudnessNormalizer: this.loudnessNormalizer
+                    fading: this.fading, crossfade: this.crossfade, loudnessNormalizer: this.loudnessNormalizer, ducking: this.ducking
                 }, options.suspendedFeatures);
-                await this.sendPlayerUpdate(payload);
+                if (options[migrationFilterCheckpoint]) options[migrationFilterCheckpoint](captureMigrationFilterIntent(this, compatibleFilters), idleRecovery);
+                if (!await this.sendRestartUpdate(payload, active)) return false;
+            } else {
+                // No current local track to restore; do not modify a potentially
+                // unknown remote player merely because the local queue is idle.
                 if (!active()) return false;
+                requireIdleFilterRecovery(this);
             }
-            this.manager.emit("debug", `NyxLink > Player#restart >> No track to restore and queue is empty for guild ${this.guildId}`);
+            this.manager.emit("debug", `NyxLink > Player#restart >> No track to restore; queued playback not started for guild ${this.guildId}`);
             return active();
         }
 
         if (!active()) return false;
-        if (!options[migrationRestart]) this.manager.emit("playerResumed", this);
+        if (!options[migrationRestart]) {
+            this.requestQueuePreload();
+            this.manager.emit("playerResumed", this);
+        }
         return active();
     }
 
@@ -1436,17 +1961,31 @@ export class Player {
         if (!active() || !playbackGuard(this).isCurrent(ticket)) return false;
         const { sessionId, token, endpoint } = this.voice;
         if (!sessionId || !token || !endpoint) return false;
-        await this.sendPlayerUpdate({ voice: { sessionId, token, endpoint, channelId: this.voiceChannelId } }, true);
-        return active() && playbackGuard(this).isCurrent(ticket);
+        return this.sendRestartUpdate({ voice: { sessionId, token, endpoint, channelId: this.voiceChannelId } },
+            () => active() && playbackGuard(this).isCurrent(ticket), true);
     }
 
-    public async transferNode(node: Node | string): Promise<boolean> {
+    private async sendRestartUpdate(payload: NodeLinkExtendedPlayerUpdate, active: () => boolean,
+        noReplace?: boolean, selection?: AudioSelection): Promise<boolean> {
+        if (!active()) return false;
+        try {
+            await this.sendPlayerUpdate(payload, noReplace, undefined, selection);
+        } catch (error) {
+            if (error instanceof PlayerOperationCancelledError && !active()) return false;
+            throw error;
+        }
+        return active();
+    }
+
+    public transferNode(node: Node | string): Promise<boolean>;
+    public transferNode(node: Node | string, requireExactTrack: boolean): Promise<boolean>;
+    public async transferNode(node: Node | string, requireExactTrack = false): Promise<boolean> {
         const targetNode = typeof node === "string" ? this.manager.nodes.nodes.get(node) : node;
         if (this.destroyed || !targetNode || targetNode.manager !== this.manager || !NodeSelector.matches(targetNode, this.nodeSelection) || targetNode.identifier === this.node.identifier) return false;
 
         this.node.cancelVoiceReconnect?.(this);
         const ticket = playbackGuard(this).invalidate();
-        return this.commands.enqueue(() => migratePlayer(this, targetNode, ticket));
+        return this.commands.enqueue(() => migratePlayer(this, targetNode, ticket, requireExactTrack === true));
     }
 
     public setVoiceChannelId(voiceChannelId: string): this {

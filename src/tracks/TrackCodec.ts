@@ -3,7 +3,7 @@ import { decodeTrack, encodeTrack } from '../Util';
 import type { ITrack, ITrackInfo } from '../typings/Interfaces';
 import type { BackendKind } from '../backends/BackendAdapter';
 
-export type TrackSnapshot = ITrack & { requester?: any; origin?: string; backend?: BackendKind };
+export type TrackSnapshot = ITrack & { requester?: any; origin?: string; backend?: BackendKind; audioTrackSelection?: { id?: string } };
 
 /** Encodings belong to their server. Snapshots retain metadata instead of decoding opaque plugin bytes. */
 export class TrackCodec {

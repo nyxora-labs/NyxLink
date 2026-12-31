@@ -1,4 +1,4 @@
-import { Manager, Player, Node, Track, Queue, Rest, Filters, SearchResult, NodeManager, PlayerManager, WebSocket, Connectors, VoiceReceiver, YouTubeLiveChat, SpotifySource, DeezerSource, AuroraEvents, createAuroraPinoEngine, TerminalDashboard, diagnoseError, NodeSelector, NodeHealthMonitor, NodeFailover, BackendDetector, HttpError, FeatureUnavailableError, NoEligibleNodeError, NodeCircuitBreaker, CircuitOpenError, type CircuitState, type CircuitBreakerOptions, type NodeRequirements, type NodeSelectionOptions, type NodeRejection, type FailoverResult, type StorageAdapter, type TrackSnapshot, TrackCodec, TrackResolver, TrackResolutionError, VoicePacketHandler, Memory, Local, version, PlayerSnapshotCodec, SnapshotConflictError, SnapshotValidationError, type PlayerSnapshot } from '../../dist';
+import { Manager, Player, Node, Track, Queue, Rest, Filters, SearchResult, NodeManager, PlayerManager, WebSocket, Connectors, VoiceReceiver, YouTubeLiveChat, SpotifySource, DeezerSource, AuroraEvents, createAuroraPinoEngine, TerminalDashboard, diagnoseError, NodeSelector, NodeHealthMonitor, NodeFailover, BackendDetector, HttpError, FeatureUnavailableError, NoEligibleNodeError, NodeCircuitBreaker, CircuitOpenError, type CircuitState, type CircuitBreakerOptions, type NodeRequirements, type NodeSelectionOptions, type NodeRejection, type FailoverResult, type StorageAdapter, type TrackSnapshot, TrackCodec, TrackResolver, TrackResolutionError, VoicePacketHandler, Memory, Local, version, PlayerSnapshotCodec, SnapshotConflictError, SnapshotValidationError, type PlayerSnapshot, type LavalinkMetricsOptions, type NodeLinkHlsHeadCreateOptions, type NodeLinkHlsCreatedResourceInfo } from '../../dist';
 
 declare const manager: Manager;
 declare const player: Player;
@@ -17,10 +17,14 @@ manager.detachLogger();
 const autoplay: Player = player.setAutoPlay(false);
 const transfer: Promise<boolean> = player.transferNode(node);
 const search = manager.search({ query: 'test' });
+const backendSearchStats: import('../../dist').BackendSearchStats = manager.getBackendSearchStats();
+if (backendSearchStats.enabled) { const activeBackendSearches: number = backendSearchStats.active; void activeBackendSearches; }
 const queue: Queue = player.queue;
 const health = NodeHealthMonitor.inspect(node);
 const selected = NodeSelector.select([node]);
-NodeSelector.select([node], {}, { scoreWeights: { players: 1, cpu: 100, memory: 20, latency: 0.1, priority: 1 }, preferredNode: node.identifier, minimumScoreImprovement: 2 });
+const measuredAt: number | undefined = node.latencyMeasuredAt;
+void measuredAt;
+NodeSelector.select([node], {}, { maxLatencyAgeMs: 65000, scoreWeights: { players: 1, cpu: 100, memory: 20, latency: 0.1, priority: 1 }, preferredNode: node.identifier, minimumScoreImprovement: 2 });
 const failover: Promise<FailoverResult> = NodeFailover.move(player, node, { maxAttempts: 2 });
 const backend = BackendDetector.detect({ version: { semver: '4.2.2' } });
 const configuredNode: Parameters<NodeManager['add']>[0] = { host: 'localhost', port: 2333, password: 'test', secure: false, retryAmount: 0, readyTimeoutMs: 10000 };
@@ -44,7 +48,7 @@ const connector = new Connectors.DiscordJs();
 const disposed: void = connector.dispose();
 void [shuttingDown, isClosed, disposed];
 
-const searchConfig = new Manager({ nodes: [configuredNode], options: { search: { timeoutMs: 1000, fallbackPlatforms: ['soundcloud'], cache: { ttlMs: 5000, maxEntries: 10 }, resolver: async (_query, _node) => null } } });
+const searchConfig = new Manager({ nodes: [configuredNode], options: { search: { backendConcurrency: 8, backendQueueLimit: 100, timeoutMs: 1000, fallbackPlatforms: ['soundcloud'], cache: { ttlMs: 5000, maxEntries: 10, maxBytes: 1048576 }, resolver: async (_query, _node) => null } } });
 const metadataResolutionConfig = new Manager({ nodes: [configuredNode], options: { search: {
   trackResolution: { sources: ['youtube', 'soundcloud'], minimumScore: 0.85, durationToleranceMs: 9000, maxCandidates: 20, timeoutMs: 2500 },
 } } });
@@ -421,3 +425,115 @@ manager.on('trackStart', (_player, _track, metadata) => {
   const invalid: string = metadata?.playingQuality;
   void invalid;
 });
+
+const animatedFilters: import('../../dist').NodeLinkFilterPayload = {equalizer:{bands:[{band:0,gain:0.25}],transition:{durationMs:100,curve:'linear'}}};
+const filterUpdate: import('../../dist').NodeLinkExtendedPlayerUpdate = {filters:animatedFilters};
+const transitionOptions: import('../../dist').NodeLinkFilterTransitions = {reverb:{durationMs:250,curve:'sinusoidal'}};
+const ordinaryFilterUpdate: import('../../dist').CommonPlayerUpdate = {filters:{equalizer:[{band:1,gain:0.1}]}};
+void [filterUpdate,transitionOptions,ordinaryFilterUpdate];
+// @ts-expect-error Native animation supports only the three documented curves.
+const invalidTransition: import('../../dist').NodeLinkFilterTransition = {durationMs:100,curve:'bounce'};
+void invalidTransition;
+void player.inspectPlaybackState().then(report => {
+    const observation: import('../../dist').NodeLinkFilterTransitionObservation = report.filters.transitions.echo;
+    if (observation.state === 'stored') {
+        const duration: number = observation.transition.durationMs;
+        void duration;
+    }
+    // @ts-expect-error Stored transition metadata does not expose animation progress.
+    void observation.progress;
+});
+
+const nativeFading: import('../../dist').NodeLinkFadingOptions = {
+    enabled:true, trackStart:{type:'tape',duration:500,curve:'sinusoidal'},
+    trackEnd:{type:'scratch',duration:250,curve:'backspin'}, pause:{type:'both',duration:200},
+    resume:{type:'volume',duration:200}, ducking:{enabled:true,targetVolume:0.3,duration:500}
+};
+const nativeFadeResult: Promise<Player> = player.setFading(nativeFading);
+const oldPlayerUpdate: import('../../dist').PlayerUpdatePayload = {filters:{equalizer:[{band:1,gain:0.1}]}};
+void [nativeFadeResult,oldPlayerUpdate,player.updatePlayer(filterUpdate),node.rest.updatePlayer('123456789012345678',filterUpdate)];
+
+const routePlannerState: Promise<import('../../dist').RoutePlannerSnapshot> = node.rest.getRoutePlannerSnapshot();
+const oneRoutePlannerAddress: Promise<void> = node.rest.freeRoutePlannerAddress('192.0.2.1');
+const allRoutePlannerAddresses: Promise<void> = node.rest.freeAllRoutePlannerAddresses({timeoutMs:1000});
+void [routePlannerState,oneRoutePlannerAddress,allRoutePlannerAddresses];
+
+const backendSinglePlayer: Promise<import('../../dist').BackendPlayerSnapshot> = node.rest.getPlayerSnapshot(player.guildId);
+const backendPlayers: Promise<import('../../dist').BackendPlayerSnapshot[]> = node.rest.getPlayerSnapshots();
+const partialSession: Promise<import('../../dist').SessionUpdateResponse> = node.rest.patchSession({resuming:true});
+void [backendSinglePlayer,backendPlayers,partialSession];
+
+const nextTrackSelector: import('../../dist').NodeLinkNextTrackUpdate = {identifier:'fixture'};
+const extendedTrackUpdate: import('../../dist').NodeLinkExtendedPlayerUpdate = {startTime:10,nextTrack:nextTrackSelector};
+void node.rest.updatePlayer('123456789012345678',extendedTrackUpdate);
+// @ts-expect-error nextTrack selectors cannot be combined
+const invalidNextTrack: import('../../dist').NodeLinkNextTrackUpdate = {encoded:'fixture',identifier:'fixture'};
+void invalidNextTrack;
+
+const recoveryNodeOptions: import('../../dist').INodeOptions = {recoveryConcurrency:8,recoveryConcurrencyPerNode:2,recoveryQueueLimit:100};
+void recoveryNodeOptions;
+
+const loadTrend: import('../../dist').NodeLoadTrendSnapshot = node.loadTrend;
+const allLoadTrends: import('../../dist').NodeLoadTrendSnapshot[] = manager.nodes.getLoadTrends();
+void [loadTrend,allLoadTrends];
+
+const rebalanceStats: import('../../dist').INodeRebalanceStats = manager.nodes.getRebalanceStats();
+manager.on('playerNodeRebalance', (_player, report: import('../../dist').INodeRebalanceReport) => { void report.durationMs; });
+const rebalanceOperation: import('../../dist').TelemetryOperation = 'nyxlink.rebalance';
+void rebalanceStats; void rebalanceOperation;
+
+const guardedRebalanceOptions: import('../../dist').INodeOptions = { autoRebalance: true, autoRebalancePlaying: true };
+void guardedRebalanceOptions;
+
+const nativeRebalanceOptions: import('../../dist').INodeOptions = { autoRebalance: true, autoRebalancePlaying: true, autoRebalancePlayingNodeLink: true };
+void nativeRebalanceOptions;
+const simpleNativeIntent: boolean = player.canRebalanceNodeLinkAudio();
+void simpleNativeIntent;
+
+const playbackRepairOptions: import('../../dist').PlaybackRepairOptions = {volume:true,paused:true,filters:true,fading:true,loudnessNormalizer:true};
+const playbackRepair: Promise<import('../../dist').PlaybackRepairReport> = player.repairPlaybackState(playbackRepairOptions);
+const repairField: import('../../dist').PlaybackRepairField = 'fading';
+const repairPatch: import('../../dist').PlaybackRepairPatch = {fading:{enabled:false}};
+void [playbackRepair,repairField,repairPatch];
+// @ts-expect-error Repair never adjusts playback position.
+void player.repairPlaybackState({position:true});
+// @ts-expect-error Crossfade can invalidate native preload state and is deliberately not repairable.
+void player.repairPlaybackState({crossfade:true});
+
+const decodedHead: Promise<import('../../dist').NodeLinkDecodedStreamInfo> = node.rest.getNodeLinkDecodedStreamInfo('fixture',{format:'wav',range:'bytes=0-43'});
+void decodedHead;
+// @ts-expect-error HEAD intentionally excludes provider passthrough
+void node.rest.getNodeLinkDecodedStreamInfo('fixture',{format:'passthrough'});
+
+const hlsResourceInfo:Promise<import('../../dist').NodeLinkHlsResourceInfo>=node.rest.getHlsResourceInfo('existing',{kind:'segment',index:0,allowPreparation:true});
+const hlsResource:import('../../dist').NodeLinkHlsResource={kind:'playlist'};
+void [hlsResourceInfo,hlsResource];
+// @ts-expect-error Media HEAD can prepare native media; explicit acknowledgement is required.
+void node.rest.getHlsResourceInfo('existing',{kind:'segment',index:0});
+
+manager.on('nodeLinkControlEvent', (_player, observation) => {
+    const value: import('../../dist').NodeLinkControlObservation = observation;
+    if (value.kind === 'seek') { const delta: number = value.deltaMs; void delta; }
+    // @ts-expect-error Safe projection exposes no native voice credentials.
+    void value.voice;
+});
+
+const metricsOptions: LavalinkMetricsOptions = { endpoint: '/internal/metrics', timeoutMs: 2000 };
+const metricsText: Promise<string | null> = node.rest.getLavalinkMetrics(['jvm_memory_bytes_used'], metricsOptions);
+void metricsText;
+
+const headCreateOptions: NodeLinkHlsHeadCreateOptions = { allowSessionCreation: true, segmentDuration: 1 };
+const createdHead: Promise<NodeLinkHlsCreatedResourceInfo> = node.rest.createHlsSessionResourceInfo('encoded', { kind: 'playlist' }, headCreateOptions);
+void createdHead;
+
+const sourceHeadOptions: import('../../dist').NodeLinkSourceStreamHeadOptions = { format: 'passthrough', allowSourceResolution: true, range: 'bytes=0-43' };
+const sourceHead: Promise<import('../../dist').NodeLinkSourceStreamHeadInfo> = node.rest.getNodeLinkSourceStreamInfo('encoded', sourceHeadOptions);
+void sourceHead;
+
+const profilerStreamOptions: import('../../dist').NodeLinkProfilerStreamOptions = { code:'operator-code', allowStreaming:true, scope:'master', sampleCount:2 };
+const profilerSamples: Promise<import('../../dist').NodeLinkProfilerStreamSample[]> = node.rest.collectNodeLinkProfilerSnapshots(profilerStreamOptions);
+void profilerSamples;
+
+const sequenceOptions: import('../../dist').NodeLinkProfilerSequenceOptions = { code:'operator-code', action:'allocTop', scope:'master', confirm:true, allowResourceImpact:true, allowExistingSamplingStop:true, durationMs:1000 };
+const sequenceResult: Promise<import('../../dist').NodeLinkProfilerSequenceResult> = node.rest.runNodeLinkProfilerSequence(sequenceOptions);
+void sequenceResult;

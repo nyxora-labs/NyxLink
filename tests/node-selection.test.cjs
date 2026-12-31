@@ -216,3 +216,81 @@ test('failover selection can disallow the legacy overloaded-node fallback', () =
   assert.equal(manager.nodes.findNode({ allowUnhealthyFallback: false }), undefined);
   assert.equal(manager.nodes.findNode(), overloaded);
 });
+
+
+test('mixed backend selection uses per-core NodeLink pressure without changing native statistics',()=>{
+  const now=Date.now();
+  const nl=audioNode('nl',{backend:{kind:'nodelink'},statsReceivedAt:now});
+  const ll=audioNode('ll',{backend:{kind:'lavalink'},statsReceivedAt:now});
+  nl.stats.cpu={cores:8,systemLoad:4,nodelinkLoad:0.2,lavalinkLoad:0.2};
+  ll.stats.cpu={cores:8,systemLoad:0.6,lavalinkLoad:0.3};
+  for(const strategy of ['leastLoad','cpuSystem']){
+    assert.equal(NodeSelector.select([ll,nl],{selectionStrategy:strategy}),nl);
+  }
+  assert.equal(NodeSelector.select([ll,nl],{}, {scoreWeights:{cpu:1}}),nl);
+  const {NodeHealthMonitor}=require('../dist');
+  assert.equal(NodeHealthMonitor.inspect(nl,{},now).cpuPercent,50);
+  assert.equal(NodeHealthMonitor.inspect(nl,{},now).cpuMetric,'load-average-per-core');
+  assert.equal(NodeHealthMonitor.inspect(ll,{},now).cpuMetric,'utilization');
+  assert.equal(nl.stats.cpu.systemLoad,4);
+  nl.stats.cpu.systemLoad=10;
+  assert.equal(NodeHealthMonitor.inspect(nl,{},now).cpuPercent,125);
+  assert.equal(NodeHealthMonitor.inspect(nl,{},now).state,'unhealthy');
+  assert.equal(NodeSelector.select([nl,ll],{avoidUnhealthyNodes:true}),ll);
+});
+
+test('missing NodeLink core count does not become idle load and future stats are not healthy',()=>{
+  const now=Date.now();
+  const unknown=audioNode('unknown',{isNodeLink:true,statsReceivedAt:now});
+  unknown.stats.cpu={systemLoad:0,nodelinkLoad:0};
+  const observed=audioNode('observed',{statsReceivedAt:now});
+  const {NodeHealthMonitor}=require('../dist');
+  assert.equal(NodeHealthMonitor.inspect(unknown,{},now).state,'unknown');
+  assert.equal(NodeSelector.select([unknown,observed],{selectionStrategy:'cpuSystem'}),observed);
+  assert.equal(NodeSelector.select([unknown,observed],{}, {scoreWeights:{cpu:1}}),observed);
+  observed.statsReceivedAt=now+5000;
+  assert.equal(NodeHealthMonitor.inspect(observed,{},now).state,'unknown');
+});
+
+
+test('known stale or future stats do not outrank a fresh node on legacy measured strategies',()=>{
+  const now=Date.now(),fresh=audioNode('fresh',{statsReceivedAt:now});
+  fresh.stats.players=10;
+  for(const received of [now-200000,now+200000,NaN]){
+    const stale=audioNode('stale',{statsReceivedAt:received});
+    stale.stats.players=0;stale.stats.cpu.systemLoad=0;stale.stats.memory.used=0;
+    for(const strategy of ['leastPlayers','cpuSystem','leastLoad','memory']){
+      assert.equal(NodeSelector.select([stale,fresh],{selectionStrategy:strategy}),fresh);
+    }
+  }
+});
+
+test('measured latency ranking rejects core unknown, stale and future samples while preserving structural overrides',()=>{
+ const now=Date.now();
+ const observed=audioNode('observed',{latency:30,latencyMeasuredAt:now});
+ const options={scoreWeights:{latency:1}};
+ for(const at of [undefined,NaN,-1,now+10000,now-66000]){
+  const unmeasured=audioNode('unmeasured',{latency:0,latencyMeasuredAt:at});
+  assert.equal(NodeSelector.select([unmeasured,observed],{},options),observed);
+ }
+ const actualZero=audioNode('actual-zero',{latency:0,latencyMeasuredAt:now});
+ assert.equal(NodeSelector.select([observed,actualZero],{},options),actualZero);
+ const older=audioNode('older',{latency:1,latencyMeasuredAt:now-30000});
+ assert.equal(NodeSelector.select([older,observed],{},{...options,maxLatencyAgeMs:10000}),observed);
+ assert.equal(NodeSelector.select([older,observed],{},{...options,maxLatencyAgeMs:120000}),older);
+ const legacy=audioNode('legacy-supplied',{latency:2});
+ assert.equal(NodeSelector.select([observed,legacy],{},options),legacy);
+ for(const invalid of [0,-1,1.5,NaN,Infinity,3600001]) assert.throws(()=>NodeSelector.select([],{}, {...options,maxLatencyAgeMs:invalid}),TypeError);
+});
+
+
+
+test('Node latency provenance belongs to the current socket', () => {
+  const { Node } = require('../dist');
+  const node = Object.create(Node.prototype);
+  assert.equal(node.latencyMeasuredAt, undefined);
+  node.socket = { latency: 12, latencyMeasuredAt: 100 };
+  assert.equal(node.latencyMeasuredAt, 100);
+  node.socket = { latency: 0 };
+  assert.equal(node.latencyMeasuredAt, undefined);
+});

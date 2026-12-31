@@ -1,12 +1,20 @@
 import { captureMixRecovery, restoreMixRecovery, type MixRecoveryReport } from './MixRecovery';
-import type { FailoverReasonCode } from '../typings/Interfaces';
+import type { FailoverReasonCode, INodeFailoverReport } from '../typings/Interfaces';
 import type { Player } from '../entities/Player';
 import type { Node } from '../entities/Node';
 import type { Track } from '../entities/Track';
+import { confirmPortableFilters, readPortableFilterState, samePortableFilters } from '../backends/FilterPortability';
+import { capturePortableLists, preparePortableLists } from './PortableQueueMigration';
+import { takeCrossBackendPermit } from '../nodes/CrossBackendRebalance';
 import { NodeSelector } from '../nodes/NodeSelector';
 import { TrackCodec } from '../tracks/TrackCodec';
+import { serializeActiveTrack } from './ActiveTrackSnapshot';
 import { TrackResolver } from '../tracks/TrackResolver';
-import { playbackAttempt } from './PlaybackAttempt';
+import { playbackAttempt, type AudioSelection } from './PlaybackAttempt';
+import { captureMigrationFilterIntent } from './FilterEventFence';
+import { confirmIdleFilterRecovery } from './IdleFilterRecovery';
+import { verifyMigrationTarget } from './MigrationTargetVerification';
+import { supportsPlaybackReadback } from './PlaybackStateReconciliation';
 import { playbackGuard } from './PlaybackGuard';
 import { getManagerLogRoute } from '../logging/ManagerLogRoute';
 
@@ -23,14 +31,20 @@ export interface MigrationStageObservation {
 
 /** Internal restart path: the caller already owns the player's command queue. */
 export const migrationRestart: unique symbol = Symbol('migrationRestart');
-export type RestartOptions = { destroyOnFailure?: boolean; startQueued?: boolean; /** @internal */ suspendedFeatures?: string[]; [migrationRestart]?: boolean };
+export const migrationAudioSelection: unique symbol = Symbol('migrationAudioSelection');
+export const migrationFilterCheckpoint: unique symbol = Symbol('migrationFilterCheckpoint');
+export type RestartOptions = { destroyOnFailure?: boolean; startQueued?: boolean; /** @internal */ suspendedFeatures?: string[]; [migrationRestart]?: boolean; [migrationAudioSelection]?: AudioSelection; [migrationFilterCheckpoint]?: (current: () => boolean, idleRecovery: symbol | undefined) => void };
 
 /** Runs entirely within one player command, including rollback and cleanup. */
-export async function migratePlayer(player: Player, target: Node, ticket: number): Promise<boolean> {
+export async function migratePlayer(player: Player, target: Node, ticket: number, requireExactTrack = false): Promise<boolean> {
     const source = player.node;
+    const crossBackendPermit = takeCrossBackendPermit(player, target, ticket);
     const suspendedFeatures: string[] = [];
     let manualPreloadDiscarded = false;
     let mixRecovery: MixRecoveryReport | undefined;
+    let targetVerification: INodeFailoverReport['targetVerification'];
+    let targetVerificationCurrent = () => true;
+    const verifyTarget = player.manager.options.node?.verifyMigrationTarget === true;
     let currentStage: MigrationStage = 'select-target';
     const observe = (stage: MigrationStage, status: MigrationStageObservation['status']) => {
         currentStage = stage;
@@ -58,6 +72,7 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
             ...(status === 'recovered' && suspendedFeatures.length ? { suspendedFeatures: [...new Set(suspendedFeatures)] } : {}),
             ...(status === 'recovered' && manualPreloadDiscarded ? { manualPreloadDiscarded: true } : {}),
             ...(status === 'recovered' && mixRecovery ? { mixRecovery } : {}),
+            ...(targetVerification ? { targetVerification } : {}),
         });
     };
     const cleanup = async (node: Node): Promise<string | undefined> => {
@@ -84,29 +99,43 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
     };
     let committed = false;
     try {
-        if (!active() || source === target) return false;
+        if (!active() || source === target || crossBackendPermit && !crossBackendPermit.verify()) return false;
         report('in-progress');
         observe('select-target', 'acknowledged');
         if (!active()) { report('cancelled', undefined, 'intent-cancelled'); return false; }
+        if (verifyTarget && !supportsPlaybackReadback(target)) {
+            targetVerification = { status: 'unsupported' };
+            report('failed', undefined, 'restart-rejected');
+            return false;
+        }
         const mixOptions = player.manager.options.node?.mixRecovery;
-        const mixes = mixOptions && source.isNodeLink ? await captureMixRecovery(player, source, mixOptions, active, guard.signal) : undefined;
+        const mixes = !crossBackendPermit && mixOptions && source.isNodeLink ? await captureMixRecovery(player, source, mixOptions, active, guard.signal) : undefined;
         if (!active()) { report('cancelled', undefined, 'intent-cancelled'); return false; }
         const original = player.current;
+        const sourceUnchanged = () => !requireExactTrack || matchesIdentity(source, sourceIdentity);
+        if (!sourceUnchanged() || crossBackendPermit && !crossBackendPermit.verify()) { report('cancelled', undefined, 'intent-cancelled'); return false; }
         observe('resolve-track', 'started');
-        const resolved = original ? await TrackResolver.resolve(original, target, source, guard.signal) : null;
-        if (!active() || player.current !== original) { observe('resolve-track', 'cancelled'); report('cancelled', undefined, 'intent-cancelled'); return false; }
+        const lists = crossBackendPermit ? capturePortableLists(player) : undefined;
+        // Shared upper bound for current + all library lookups. Ordinary
+        // transfers retain their previous per-track timeout.
+        const lookupSignal = lists?.originals.length ? AbortSignal.any([guard.signal, AbortSignal.timeout(8000)]) : guard.signal;
+        const resolved = original ? await TrackResolver.resolve(original, target, source, lookupSignal, requireExactTrack) : null;
+        const preparedLists = lists ? await preparePortableLists(player, lists, source, target, lookupSignal,
+            () => active() && sourceUnchanged() && crossBackendPermit?.verify() === true) : undefined;
+        if (!active() || !sourceUnchanged() || player.current !== original || crossBackendPermit && !crossBackendPermit.verify() || lists && !lists.matches()) { observe('resolve-track', 'cancelled'); report('cancelled', undefined, 'intent-cancelled'); return false; }
         observe('resolve-track', 'acknowledged');
         const snapshot = {
             position: original?.getInfo().position, playing: player.playing, paused: player.paused,
             lastState: player.get('lastState'), lastKnownPosition: player.get('lastKnownPosition'),
         };
         const restoreAttempt = attempts.checkpoint();
+        const audioSelection = original ? attempts.audioSelection(original.encoded) : undefined;
         const tagged = new Map<Track, Track['backend']>();
         const persist = async (bestEffort = false) => {
             let confirmed = true;
             // Owner is the final write: a destination must be acknowledged before it owns a session.
             const values: [string, unknown][] = [
-                ['current', player.current ? TrackCodec.serialize(player.current) : null],
+                ['current', serializeActiveTrack(player)],
                 ['queue', player.queue.tracks.map(track => TrackCodec.serialize(track))],
                 ['previous', player.previous.map(track => TrackCodec.serialize(track))],
                 ['playing', player.playing], ['paused', player.paused], ['node', player.node.identifier],
@@ -130,6 +159,7 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
             player.paused = snapshot.paused;
             player.set('lastState', snapshot.lastState);
             player.set('lastKnownPosition', snapshot.lastKnownPosition);
+            preparedLists?.rollback();
             for (const [track, backend] of tagged) track.backend = backend;
             restoreAttempt(ticket);
             // Storage observers can throw; target cleanup still must be attempted.
@@ -148,13 +178,64 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
         // Source acknowledgements cannot prove that the destination is synchronized.
         player.set('lastState', undefined);
         observe('restore-player', 'started');
-        if (!await player.restart({ destroyOnFailure: false, startQueued: false, suspendedFeatures, [migrationRestart]: true }) || !active()) {
+        // Overrides may not supply a dispatch checkpoint; preserve their existing
+        // contract, but do not commit a known change in their local filter intent.
+        let restoredFilterIntent = captureMigrationFilterIntent(player);
+        let restoredIdleRecovery: symbol | undefined;
+        if (!await player.restart({ destroyOnFailure: false, startQueued: false, suspendedFeatures,
+            [migrationRestart]: true, [migrationAudioSelection]: audioSelection,
+            [migrationFilterCheckpoint]: (current, idleRecovery) => {
+                restoredFilterIntent = current;
+                restoredIdleRecovery = idleRecovery;
+            }
+        }) || !active()) {
             observe('restore-player', active() ? 'failed' : 'cancelled');
             await runRollback();
             report(guard.isCurrent(ticket) ? 'failed' : 'cancelled', undefined, guard.isCurrent(ticket) ? 'restart-rejected' : 'intent-cancelled');
             return false;
         }
+        const filterIntentUnchanged = (): boolean => {
+            if (!restoredFilterIntent()) return false;
+            if (!crossBackendPermit) return true;
+            try { return samePortableFilters(crossBackendPermit.filters, readPortableFilterState(player.filters.toPayload())); }
+            catch { return false; }
+        };
+        if (!filterIntentUnchanged()) {
+            observe('restore-player', 'cancelled');
+            await runRollback();
+            report('cancelled', undefined, 'intent-cancelled');
+            return false;
+        }
         observe('restore-player', 'acknowledged');
+        if (crossBackendPermit && Object.keys(crossBackendPermit.filters).length &&
+            (!filterIntentUnchanged() || !await confirmPortableFilters(target, player.guildId, crossBackendPermit.filters, guard.signal) ||
+                !active() || !filterIntentUnchanged())) {
+            await runRollback();
+            report('failed', undefined, 'restart-rejected');
+            return false;
+        }
+        if (verifyTarget) {
+            const verification = await verifyMigrationTarget(player, target, guard.signal, () => active() && filterIntentUnchanged());
+            targetVerification = verification.report;
+            if (targetVerification.status === 'verified' && suspendedFeatures.length) targetVerification = { ...targetVerification, status: 'partial' };
+            targetVerificationCurrent = verification.current;
+            if (targetVerification.status === 'cancelled' || !targetVerificationCurrent()) {
+                targetVerification = { status: 'cancelled' };
+                await runRollback();
+                report('cancelled', undefined, 'intent-cancelled');
+                return false;
+            }
+            if (targetVerification.status !== 'verified' && targetVerification.status !== 'partial') {
+                await runRollback();
+                report('failed', undefined, 'restart-rejected');
+                return false;
+            }
+        }
+        if (preparedLists && !preparedLists.install()) {
+            await runRollback();
+            report('cancelled', undefined, 'intent-cancelled');
+            return false;
+        }
         for (const track of [...player.queue.tracks, ...player.previous]) {
             if (track.backend === undefined && source.backend?.kind !== undefined) {
                 tagged.set(track, track.backend);
@@ -163,17 +244,29 @@ export async function migratePlayer(player: Player, target: Node, ticket: number
         }
         observe('persist-snapshot', 'started');
         await persist();
-        if (!active()) {
+        if (!active() || !filterIntentUnchanged() || !targetVerificationCurrent() || preparedLists && !preparedLists.matchesInstalled()) {
+            if (targetVerification && !targetVerificationCurrent()) targetVerification = { status: 'cancelled' };
             await runRollback();
             report('cancelled', undefined, 'intent-cancelled');
             return false;
         }
         observe('persist-snapshot', 'acknowledged');
+        if (!active() || !filterIntentUnchanged() || !targetVerificationCurrent()) {
+            if (targetVerification && !targetVerificationCurrent()) targetVerification = { status: 'cancelled' };
+            await runRollback();
+            report('cancelled', undefined, 'intent-cancelled');
+            return false;
+        }
         committed = true;
         rollback = undefined;
+        // A destination filter write is not ownership until migration commits.
+        confirmIdleFilterRecovery(player, restoredIdleRecovery);
         // Never replay a source-node reservation. Queue-backed preparation is
         // recalculated on the new node; a manual reservation must be requested again.
-        try { manualPreloadDiscarded = player.completeAudioMigration?.() ?? false; } catch { /* optional preparation cannot roll back committed ownership */ }
+        try {
+            manualPreloadDiscarded = player.completeAudioMigration?.() ?? false;
+            if (player.getQueuePreloadState?.().status === 'suspended') suspendedFeatures.push('queuePreload');
+        } catch { /* optional preparation cannot roll back committed ownership */ }
         observe('cleanup-source', 'started');
         const reason = await cleanup(source);
         observe('cleanup-source', reason ? 'failed' : 'acknowledged');

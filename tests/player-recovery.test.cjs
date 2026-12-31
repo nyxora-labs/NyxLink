@@ -235,3 +235,213 @@ test('restart cannot send an old track after its voice acknowledgement crosses s
   assert.equal(updates.length,1);
   assert.equal(resumed,0);
 });
+
+
+test('restart retains per-play audio selection rather than changed future defaults', async t => {
+  const { player, node, requests } = createPlayer(t);
+  node.isNodeLink = true;
+  node.backend = new (require('../dist').NodeLinkAdapter)('3.10.0', new Set(['audioTrackId']));
+  player.voice.connect = async () => {};
+  player.setAudioTrackId('default.1');
+  assert.equal(await player.play({track:createTrack('selection'),audioTrackId:'es.4'}),true);
+  player.setAudioTrackId('default.2');
+  assert.equal(await player.restart(),true);
+  assert.equal(requests.findLast(r=>typeof r.payload.track?.encoded==='string').payload.track.audioTrackId,'es.4');
+  assert.equal(await player.play({track:createTrack('future')}),true);
+  assert.equal(requests.findLast(r=>typeof r.payload.track?.encoded==='string').payload.track.audioTrackId,'default.2');
+});
+
+test('soft restart retains absent selection even after a new default is configured', async t => {
+  const { player, node, requests } = createPlayer(t);
+  node.isNodeLink = true;
+  node.backend = new (require('../dist').NodeLinkAdapter)('3.10.0', new Set(['audioTrackId']));
+  player.voice.connect = async () => {};
+  assert.equal(await player.play({track:createTrack('no-selection')}),true);
+  player.setAudioTrackId('future.1');
+  assert.equal(await player.softRestart('fixture'),true);
+  assert.equal(requests.findLast(r=>typeof r.payload.track?.encoded==='string').payload.track.audioTrackId,undefined);
+});
+
+
+test('an acknowledged selection is stored and restored by a reconstructed player',async t=>{
+  const {manager,player,node,requests}=createPlayer(t);
+  node.isNodeLink=true;node.backend=new (require('../dist').NodeLinkAdapter)('3.10.0',new Set(['audioTrackId']));
+  assert.equal(await player.play({track:createTrack('persisted-selection'),audioTrackId:'es.4'}),true);
+  const key=`players.${player.guildId}`;
+  await player.updateData('guildId',player.guildId);
+  await player.updateData('voiceChannelId',player.voiceChannelId);
+  await player.updateData('node',node.identifier);
+  const stored=await manager.database.exportPlayer(player.guildId);
+  assert.deepEqual(stored.data.current.audioTrackSelection,{id:'es.4'});
+  assert.equal(stored.data.current.userData.audioTrackSelection,undefined);
+  const snapshot=await player.exportSnapshot();
+  assert.deepEqual(snapshot.data.current.audioTrackSelection,{id:'es.4'});
+  // Reconstruct from storage with a fresh player/attempt, not the previous in-memory attempt.
+  manager.players.players.delete(player.guildId);player.stopHealthCheck();
+  const restored=new Player(manager,node,stored.data);
+  manager.players.players.set(restored.guildId,restored);restored.stopHealthCheck();
+  restored.voice.sessionId='test-session';restored.voice.token='test-voice-token';restored.voice.endpoint='test.invalid';
+  restored.voice.connect=async()=>{};restored.setAudioTrackId('future.2');
+  const started=await restored.restart();
+  assert.equal(started,true);
+  assert.equal(requests.findLast(r=>r.payload.track?.encoded==='encoded-persisted-selection').payload.track.audioTrackId,'es.4');
+  assert.deepEqual((await manager.database.get(key)).current.audioTrackSelection,{id:'es.4'});
+});
+
+test('a rejected explicit play does not replace the stored active audio selection',async t=>{
+  const {manager,player,node}=createPlayer(t);
+  node.isNodeLink=true;node.backend=new (require('../dist').NodeLinkAdapter)('3.10.0',new Set(['audioTrackId']));
+  assert.equal(await player.play({track:createTrack('accepted'),audioTrackId:'es.4'}),true);
+  node.rest.updatePlayer=async()=>{throw new Error('fixture rejected');};
+  assert.equal(await player.play({track:createTrack('rejected'),audioTrackId:'fr.2'}),false);
+  const saved=await manager.database.get(`players.${player.guildId}.current`);
+  assert.equal(saved.encoded,'encoded-accepted');
+  assert.deepEqual(saved.audioTrackSelection,{id:'es.4'});
+  assert.deepEqual((await player.exportSnapshot()).data.current.audioTrackSelection,{id:'es.4'});
+});
+
+
+test('restart returns false when the track restoration acknowledgement crosses sessions',async t=>{
+  const {node,player,manager}=createPlayer(t);
+  node.sessionId='old-session';
+  player.current=createTrack('restore-current');
+  player.voice.connect=async()=>{};
+  const entered=deferred(),gate=deferred(),updates=[];
+  node.rest.updatePlayer=async(_guild,payload)=>{
+    updates.push(payload);
+    if(payload.track){entered.resolve();await gate.promise;}
+    return payload;
+  };
+  let resumed=0;manager.on('playerResumed',()=>resumed++);
+  const pending=player.restart();
+  await entered.promise;
+  node.sessionId='new-session';gate.resolve();
+  assert.equal(await pending,false);
+  assert.equal(updates.length,2);
+  assert.equal(resumed,0);
+  assert.equal(player.destroyed,false);
+});
+
+test('restart still propagates a genuine voice PATCH error in an unchanged session',async t=>{
+  const {node,player}=createPlayer(t);
+  node.sessionId='live-session';
+  player.current=createTrack('restore-current');
+  player.voice.connect=async()=>{};
+  node.rest.updatePlayer=async()=>{throw new Error('fixture voice error');};
+  await assert.rejects(player.restart(),/fixture voice error/);
+  assert.equal(player.destroyed,false);
+});
+
+test('queued restart sends compatible remembered filters with the track and normal playback does not replay them',async t=>{
+ const {player,node,requests}=createPlayer(t);
+ node.isNodeLink=true;node.backend=new (require('../dist').NodeLinkAdapter)('3.10.0',new Set(['filter:echo','filter:chorus']));
+ player.voice.connect=async()=>{};
+ player.filters.setEqualizer([{band:2,gain:0.1}]).setEcho({delay:50,mix:0.2}).setChorus({rate:1});
+ node.backend.recordFeature('filter:chorus','unavailable');
+ const first=createTrack('queued-recovery'),next=createTrack('ordinary');
+ player.queue.add(first);player.queue.add(next);
+ const suspendedFeatures=[];
+ assert.equal(await player.restart({suspendedFeatures}),true);
+ const play=requests.find(r=>typeof r.payload.track?.encoded==='string').payload;
+ assert.deepEqual(play.filters,{equalizer:[{band:2,gain:0.1}],echo:{delay:50,mix:0.2}});
+ assert.deepEqual(suspendedFeatures,['filter:chorus']);assert.deepEqual(player.filters.chorus,{rate:1});
+ assert.equal(player.current.encoded,first.encoded);assert.equal(player.queue.size,1);
+ assert.equal(await player.play(),true);
+ assert.equal(requests.findLast(r=>typeof r.payload.track?.encoded==='string').payload.filters,undefined);
+ assert.equal(player.current.encoded,next.encoded);
+});
+test('active restart projects the latest direct filter intent after its voice acknowledgement',async t=>{
+ const {player,node}=createPlayer(t);player.voice.connect=async()=>{};player.current=createTrack('current-filter-recovery');
+ player.filters.setLowPass({smoothing:10});
+ const gate=deferred(),entered=deferred(),updates=[];
+ node.rest.updatePlayer=async(_guild,payload)=>{
+  updates.push(payload);
+  if(payload.voice){entered.resolve();await gate.promise;}
+  return payload;
+ };
+ const pending=player.restart();
+ await entered.promise;player.filters.setLowPass({smoothing:30});gate.resolve();
+ assert.equal(await pending,true);
+ assert.deepEqual(updates.find(update=>update.track).filters,{lowPass:{smoothing:30}});
+});
+test('invalid queued recovery filter settings never consume a queued track or send a play PATCH',async t=>{
+ const {player,requests}=createPlayer(t);player.voice.connect=async()=>{};
+ const queued=createTrack('invalid-filter');player.queue.add(queued);player.filters.volume=99;
+ assert.equal(await player.restart(),false);
+ assert.equal(player.current,null);assert.equal(player.queue.first,queued);
+ assert.equal(requests.some(r=>r.payload.track),false);
+});
+test('queued recovery cannot restore filters or consume a track after voice acknowledgement crosses sessions',async t=>{
+ const {player,node,manager}=createPlayer(t);player.voice.connect=async()=>{};node.sessionId='old-session';
+ const queued=createTrack('session-filter');player.queue.add(queued);player.filters.setLowPass({smoothing:20});
+ const gate=deferred(),entered=deferred(),updates=[];
+ node.rest.updatePlayer=async(_guild,payload)=>{updates.push(payload);if(payload.voice){entered.resolve();await gate.promise;}return payload;};
+ let resumed=0;manager.on('playerResumed',()=>resumed++);
+ const pending=player.restart();await entered.promise;node.sessionId='new-session';gate.resolve();
+ assert.equal(await pending,false);assert.equal(resumed,0);
+ assert.deepEqual(player.queue.tracks,[queued]);assert.equal(updates.length,1);assert.equal(updates[0].filters,undefined);
+});
+
+test('idle restart defers compatible settings until the first acknowledged track without an idle PATCH',async t=>{
+ const {player,node,requests}=createPlayer(t);player.voice.connect=async()=>{};
+ node.isNodeLink=true;node.backend=new (require('../dist').NodeLinkAdapter)('3.10.0',new Set(['filter:echo']));
+ player.filters.setEcho({delay:50}).setLowPass({smoothing:10});
+ const first=createTrack('idle-first'),second=createTrack('idle-second');
+ player.queue.add(first);player.queue.add(second);
+ assert.equal(await player.restart({startQueued:false}),true);
+ assert.equal(requests.length,0);assert.deepEqual(player.queue.tracks,[first,second]);
+ player.filters.setLowPass({smoothing:20});
+ assert.equal(await player.play(),true);
+ assert.deepEqual(requests.findLast(r=>r.payload.track).payload.filters,{lowPass:{smoothing:20},echo:{delay:50}});
+ assert.equal(await player.play(),true);
+ assert.equal(requests.findLast(r=>r.payload.track).payload.filters,undefined);
+});
+test('idle recovery remains pending after a rejected play and projects the latest settings on retry',async t=>{
+ const {player,node}=createPlayer(t);player.voice.connect=async()=>{};
+ player.filters.setLowPass({smoothing:10});const track=createTrack('idle-retry');player.queue.add(track);
+ assert.equal(await player.restart({startQueued:false}),true);
+ const updates=[];let rejected=false;
+ node.rest.updatePlayer=async(_guild,payload)=>{updates.push(payload);if(payload.track&&!rejected){rejected=true;throw new Error('fixture play failure');}return payload;};
+ assert.equal(await player.play(),false);assert.equal(player.queue.first,track);
+ player.filters.setLowPass({smoothing:30});
+ assert.equal(await player.play(),true);
+ assert.deepEqual(updates.filter(x=>x.track).map(x=>x.filters),[{lowPass:{smoothing:10}},{lowPass:{smoothing:30}}]);
+});
+test('successful explicit filter apply consumes idle recovery without replaying animation on the next track',async t=>{
+ const {player,node,requests}=createPlayer(t);player.voice.connect=async()=>{};
+ node.isNodeLink=true;node.backend=new (require('../dist').NodeLinkAdapter)('3.10.0',new Set(['filter:echo','filter:transition']));
+ player.filters.setEcho({delay:50});
+ assert.equal(await player.restart(),true);
+ await player.filters.apply({transitions:{echo:{durationMs:500,curve:'linear'}}});
+ assert.deepEqual(requests.find(r=>r.payload.filters).payload.filters.echo.transition,{durationMs:500,curve:'linear'});
+ assert.equal(await player.play({track:createTrack('explicit-apply')}),true);
+ assert.equal(requests.findLast(r=>r.payload.track).payload.filters,undefined);
+});
+test('a replaced session during idle restart does not arm deferred recovery',async t=>{
+ const {player,node,requests}=createPlayer(t);node.sessionId='old-session';player.filters.setLowPass({smoothing:10});
+ const entered=deferred(),gate=deferred();player.voice.connect=()=>{entered.resolve();return gate.promise;};
+ const pending=player.restart();await entered.promise;node.sessionId='new-session';gate.resolve();
+ assert.equal(await pending,false);
+ assert.equal(await player.play({track:createTrack('replacement-session')}),true);
+ assert.equal(requests.findLast(r=>r.payload.track).payload.filters,undefined);
+});
+test('idle recovery token is not cleared by an older acknowledgement',()=>{
+ const {requireIdleFilterRecovery,pendingIdleFilterRecovery,confirmIdleFilterRecovery}=require('../dist/src/players/IdleFilterRecovery');
+ const player={};requireIdleFilterRecovery(player);const old=pendingIdleFilterRecovery(player);
+ requireIdleFilterRecovery(player);const current=pendingIdleFilterRecovery(player);
+ assert.notEqual(old,current);confirmIdleFilterRecovery(player,old);assert.equal(pendingIdleFilterRecovery(player),current);
+ confirmIdleFilterRecovery(player,undefined);assert.equal(pendingIdleFilterRecovery(player),current);
+ confirmIdleFilterRecovery(player,current);assert.equal(pendingIdleFilterRecovery(player),undefined);
+});
+
+test('deferred idle recovery projects against the session that actually starts playback',async t=>{
+ const {player,node,requests}=createPlayer(t);player.voice.connect=async()=>{};
+ node.isNodeLink=true;node.backend=new (require('../dist').NodeLinkAdapter)('3.10.0',new Set(['filter:echo']));
+ node.sessionId='old-session';player.filters.setLowPass({smoothing:20}).setEcho({delay:50});
+ assert.equal(await player.restart(),true);
+ node.sessionId='new-session';node.backend=new (require('../dist').NodeLinkAdapter)('3.10.0',new Set());
+ node.backend.recordFeature('filter:echo','unavailable');
+ assert.equal(await player.play({track:createTrack('new-session-idle')}),true);
+ assert.deepEqual(requests.findLast(r=>r.payload.track).payload.filters,{lowPass:{smoothing:20}});
+ assert.deepEqual(player.filters.echo,{delay:50});
+});

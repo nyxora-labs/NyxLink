@@ -1,7 +1,7 @@
 import type { BackendKind } from './BackendAdapter';
 import { FeatureUnavailableError } from '../errors/FeatureUnavailableError';
 
-type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE' | 'HEAD';
 type RouteDefinition = Readonly<{ feature: string; method: Method; path: string; transport: 'json' | 'stream' }>;
 const player = '/v4/sessions/:sessionId/players/:guildId';
 const groups = '/v4/sessions/:sessionId/groups';
@@ -23,6 +23,9 @@ const definitions = {
     'hls:playlist': { feature: 'hls', method: 'GET', path: '/v4/hls/playlist.m3u8', transport: 'stream' },
     'hls:init': { feature: 'hls', method: 'GET', path: '/v4/hls/init.mp4', transport: 'stream' },
     'hls:segment': { feature: 'hls', method: 'GET', path: '/v4/hls/segment.m4s', transport: 'stream' },
+    'hls:playlist:head': { feature: 'hls:head', method: 'HEAD', path: '/v4/hls/playlist.m3u8', transport: 'stream' },
+    'hls:init:head': { feature: 'hls:head', method: 'HEAD', path: '/v4/hls/init.mp4', transport: 'stream' },
+    'hls:segment:head': { feature: 'hls:head', method: 'HEAD', path: '/v4/hls/segment.m4s', transport: 'stream' },
     loadmedia: { feature: 'loadmedia', method: 'GET', path: '/v4/loadmedia', transport: 'json' },
     lyrics: { feature: 'lyrics', method: 'GET', path: '/v4/loadlyrics', transport: 'json' },
     'source-health': { feature: 'source-health', method: 'GET', path: '/v4/sources/health', transport: 'json' },
@@ -41,6 +44,7 @@ const definitions = {
     encodedtracks: { feature: 'encodedtracks', method: 'POST', path: '/v4/encodedtracks', transport: 'json' },
     trackstream: { feature: 'trackstream', method: 'GET', path: '/v4/trackstream', transport: 'json' },
     loadstream: { feature: 'loadstream', method: 'POST', path: '/v4/loadstream', transport: 'stream' },
+    'loadstream:head': { feature: 'loadstream:head', method: 'HEAD', path: '/v4/loadstream', transport: 'stream' },
     'lyrics:subscribe': { feature: 'lyrics:subscribe', method: 'POST', path: player + '/lyrics/subscribe', transport: 'json' },
     'lyrics:unsubscribe': { feature: 'lyrics:unsubscribe', method: 'DELETE', path: player + '/lyrics/subscribe', transport: 'json' },
 } as const satisfies Record<string, RouteDefinition>;

@@ -4,7 +4,7 @@ import type { Node } from '../entities/Node';
 import { NodeState } from '../typings/types';
 import type { SearchResult } from '../structures/SearchResult';
 
-const operationNames = ['nyxlink.rest', 'nyxlink.player.play', 'nyxlink.player.seek', 'nyxlink.player.stop', 'nyxlink.failover', 'nyxlink.connect', 'nyxlink.resolve', 'nyxlink.node.select', 'nyxlink.session.restore', 'nyxlink.autoplay', 'nyxlink.crossfade', 'nyxlink.capabilities'] as const;
+const operationNames = ['nyxlink.rest', 'nyxlink.player.play', 'nyxlink.player.seek', 'nyxlink.player.stop', 'nyxlink.failover', 'nyxlink.rebalance', 'nyxlink.connect', 'nyxlink.resolve', 'nyxlink.node.select', 'nyxlink.session.restore', 'nyxlink.autoplay', 'nyxlink.crossfade', 'nyxlink.capabilities'] as const;
 export type TelemetryOperation = typeof operationNames[number];
 const validOperations = new Set<string>(operationNames);
 const validOutcomes = new Set<string>(['success', 'empty', 'error', 'cancelled', 'resolved']);

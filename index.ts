@@ -1,10 +1,13 @@
 export { readNodeLinkLyricsEvent } from './src/backends/NodeLinkLyricsEvents';
 export type { NodeLinkLyricWord, NodeLinkLyricAnnotation, NodeLinkPlaybackLyricLine, NodeLinkLyricsObservation } from './src/backends/NodeLinkLyricsEvents';
 export type { NodeLinkMediaLookup, NodeLinkMediaLookupResult, NodeLinkMediaRecording, NodeLinkMediaCredit } from './src/backends/NodeLinkMediaLookup';
+export { readNodeLinkStreamEvent } from './src/backends/NodeLinkStreamEvents';
+export type { NodeLinkStreamObservation, NodeLinkStreamTrackReference, NodeLinkEternalBoxMetadata, NodeLinkIcyMetadata } from './src/backends/NodeLinkStreamEvents';
 export { readNodeLinkPlayerTelemetry } from './src/backends/NodeLinkPlayerTelemetry';
 export type { NodeLinkPlayerTelemetry, NodeLinkVisualizationSnapshot, NodeLinkMusicAnalysisSnapshot, NodeLinkAudioProcessingSnapshot } from './src/backends/NodeLinkPlayerTelemetry';
 export { readNodeLinkMediaMetadata } from './src/backends/NodeLinkMediaMetadata';
 export type { NodeLinkMediaMetadata, NodeLinkMediaImage, NodeLinkMediaArtist } from './src/backends/NodeLinkMediaMetadata';
+export type { TrackMediaMetadata } from './src/backends/TrackMediaMetadata';
 export { readSponsorBlockEvent } from './src/backends/SponsorBlockEvents';
 export type { SponsorBlockObservation, SponsorSegment, SponsorChapter } from './src/backends/SponsorBlockEvents';
 export type { LavaDSPXFilters, LavaDSPXKey, LavaDSPXPassFilter, LavaDSPXEchoFilter, LavaDSPXNormalizationFilter } from './src/backends/LavaDSPXContracts';
@@ -15,6 +18,7 @@ export { NodeState, VoiceConnectionState, LoadType } from './src/typings/types';
 export const version: string = require("../package.json").version as string;
 export { createBanner, formatEntry, formatBox, formatSystemStatus, formatFailover } from './src/logging';
 export type { DiagnosticContext } from './src/logging';
+export type { BackendSearchStats } from './src/search/SearchAdmission';
 export { PerformanceMonitor } from './src/observability/PerformanceMonitor';
 export type { PerformanceMetric, PerformanceMonitorOptions, PerformanceSnapshot, DurationSummary } from './src/observability/PerformanceMonitor';
 export { recommendationProviders } from './src/autoplay/RecommendationDiscovery';
@@ -23,6 +27,9 @@ export type { RecommendationCandidate, RecommendationPreferences } from './src/a
 export type { MetadataResolutionOptions } from './src/tracks/MetadataTrackResolver';
 export { diagnoseError } from './src/logging';
 export type { MixRecoveryOptions, MixRecoveryReport } from './src/players/MixRecovery';
+export type { NativeAudioReadbackStatus, NativeAudioReconciliation } from './src/players/NativeAudioReconciliation';
+export type { PlaybackReadbackStatus, SharedFilterReadbackKey, PlaybackStateReconciliation } from './src/players/PlaybackStateReconciliation';
+export type { PlaybackRepairOptions, PlaybackRepairField, PlaybackRepairFieldStatus, PlaybackRepairReport, PlaybackRepairPatch } from './src/players/PlaybackRepair';
 export type { MigrationStage, MigrationStageObservation } from './src/players/PlayerMigration';
 export type { ErrorDiagnostic } from './src/logging';
 export { TerminalDashboard } from './src/observability/TerminalDashboard';
@@ -49,7 +56,7 @@ export type { LavaLyricsData, LavaLyricsLine, LavaLyricsOptions, LavaLyricsObser
 export { lavalinkSponsorBlockCategories } from './src/backends/LavalinkSponsorBlockContracts';
 export type { LavalinkSponsorBlockCategory } from './src/backends/LavalinkSponsorBlockContracts';
 export type { ExtensionOperation, ExtensionRoute, ExtensionRouteParameters } from './src/backends/ExtensionRoutes';
-export type { CommonPlayerUpdate, NodeLinkPlayerUpdate, PlayerUpdatePayload, PlayerTrackUpdate, PlayerVoiceUpdate, PlayerUpdateAcknowledgement, SessionUpdateResponse } from './src/backends/ProtocolContracts';
+export type { CommonPlayerUpdate, NodeLinkPlayerUpdate, PlayerUpdatePayload, NodeLinkExtendedPlayerUpdate, NodeLinkNextTrackUpdate, PlayerTrackUpdate, PlayerVoiceUpdate, PlayerUpdateAcknowledgement, SessionUpdateResponse } from './src/backends/ProtocolContracts';
 export { BackendDetector } from './src/backends/BackendDetector';
 export { LavalinkAdapter } from './src/backends/LavalinkAdapter';
 export { NodeLinkAdapter } from './src/backends/NodeLinkAdapter';
@@ -62,6 +69,7 @@ export type { CircuitBreakerOptions, CircuitState } from './src/nodes/NodeCircui
 export { CircuitOpenError } from './src/errors/CircuitOpenError';
 export { NodeFailover } from './src/nodes/NodeFailover';
 export type { NodeHealth } from './src/nodes/NodeHealthMonitor';
+export type { NodeLoadTrendSnapshot } from './src/nodes/NodeLoadTrend';
 export type { FailoverOptions, FailoverResult } from './src/nodes/NodeFailover';
 export { FeatureUnavailableError } from './src/errors/FeatureUnavailableError';
 export { NoEligibleNodeError } from './src/errors/NoEligibleNodeError';
@@ -159,7 +167,7 @@ export type { BackendPluginMethod, BackendPluginRoute, BackendPluginRequest, Bac
 
 export type { LavalinkYoutubeAdminOptions, LavalinkYoutubeConfig, LavalinkYoutubeConfigUpdate, LavalinkYoutubeOAuthToken, LavalinkYoutubeStream, LavalinkYoutubeStreamOptions } from './src/backends/LavalinkYoutubeContracts';
 
-export type { NodeLinkHlsOptions, NodeLinkHlsReadOptions, NodeLinkHlsManifest } from './src/backends/NodeLinkHlsContracts';
+export type { NodeLinkHlsOptions, NodeLinkHlsReadOptions, NodeLinkHlsManifest, NodeLinkHlsResource, NodeLinkHlsResourceInfo, NodeLinkHlsHeadCreateOptions, NodeLinkHlsCreatedResourceInfo } from './src/backends/NodeLinkHlsContracts';
 
 export type { NodeLinkProfilerScope, NodeLinkProfilerOptions, NodeLinkProcessMemory, NodeLinkProfilerProcess, NodeLinkProfilerSnapshot, NodeLinkWorkerSnapshot } from './src/backends/NodeLinkDiagnostics';
 
@@ -170,12 +178,25 @@ export type { LyricsKtTrack, LyricsKtLine, LyricsKtResult, LyricsKtSearchTrack, 
 export { BackendPluginEventRegistry } from './src/backends/BackendPluginEvents';
 export type { BackendPluginEventContext, BackendPluginEventDefinition, BackendPluginEventListener } from './src/backends/BackendPluginEvents';
 
-export type { BackendInfoSnapshot, BackendInfoOptions, NodeLinkTrackStreamOptions, NodeLinkTrackStreamInfo, NodeLinkMetricsAuthorization, NodeLinkMetricsOptions } from './src/backends/BackendRestContracts';
+export type { BackendInfoSnapshot, BackendInfoOptions, LavalinkMetricsOptions, NodeLinkTrackStreamOptions, NodeLinkTrackStreamInfo, NodeLinkMetricsAuthorization, NodeLinkMetricsOptions } from './src/backends/BackendRestContracts';
 
 export type { NodeLinkProfilerAction, NodeLinkProfilerCommandOptions, NodeLinkProfilerCommandProcess, NodeLinkProfilerCommandResult } from './src/backends/NodeLinkDiagnostics';
+export type { NodeLinkProfilerStreamOptions, NodeLinkProfilerStreamSample, NodeLinkProfilerWarning } from './src/backends/NodeLinkProfilerStream';
+export type { NodeLinkProfilerSequenceOptions, NodeLinkProfilerSequenceResult } from './src/backends/NodeLinkProfilerSequence';
 
 export type { NodeLinkConnectionQuality, NodeLinkConnectionSnapshot, NodeLinkTrackEncodeInput } from './src/backends/BackendRestContracts';
 
 export type { NodeLinkJsonValue, NodeLinkMeaningResult } from './src/backends/BackendRestContracts';
 
 export type { NodeLinkOAuthTokens } from './src/backends/BackendRestContracts';
+
+export type { RoutePlannerSnapshot, LavalinkRoutePlannerSnapshot, NodeLinkRoutePlannerSnapshot } from './src/backends/RoutePlannerContracts';
+
+export type { SessionPatchOptions } from './src/backends/ReleasedApiContracts';
+export type { BackendPlayerSnapshot, BackendPlayerTrackSnapshot } from './src/backends/BackendPlayerSnapshot';
+
+export type { NodeLinkDecodedStreamInfo, NodeLinkDecodedStreamOptions } from './src/backends/NodeLinkDecodedStream';
+export type { NodeLinkSourceStreamHeadInfo, NodeLinkSourceStreamHeadOptions } from './src/backends/NodeLinkSourceStreamHead';
+
+export { readNodeLinkControlEvent } from './src/backends/NodeLinkControlEvents';
+export type { NodeLinkControlObservation } from './src/backends/NodeLinkControlEvents';

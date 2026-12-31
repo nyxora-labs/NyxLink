@@ -1,4 +1,4 @@
-import { sourcePrefix, sourceProvider, requiresNodeLink, disabledSource } from './SourceRouting';
+import { sourcePrefix, sourceProvider, requiresNodeLink, disabledSource, isUrlOnlySource, assertNamedSourceRoute } from './SourceRouting';
 import type { Manager } from '../core/Manager';
 import { validateLoadResponse } from '../backends/ProtocolValidation';
 import type { Node } from '../entities/Node';
@@ -6,21 +6,33 @@ import type { SearchResult } from '../structures/SearchResult';
 import type { IRESTLoadTracks, ISearchQuery } from '../typings/Interfaces';
 import { Structure, nodeLinkSources } from '../Util';
 import { SharedSearchRequests } from './SharedSearchRequests';
+import { SearchAdmission, type BackendSearchStats } from './SearchAdmission';
+import { SearchCache, searchCachePolicy } from './SearchCache';
 
 /** Coordinates backend search policy; cache is opt-in, bounded and local to this manager. */
 export class SearchService {
-    private readonly cache = new Map<string, { expires: number; value: IRESTLoadTracks }>();
+    private readonly cache = new SearchCache();
     // Cache ownership is per Node instance, not host:port or a reusable
     // identifier. Nodes with the same endpoint can serve different sessions.
     private readonly cacheNodeIds = new WeakMap<Node, { id: number; session: Node['sessionId']; backend: Node['backend']; socket: Node['socket'] }>();
     private nextCacheNodeId = 0;
     private readonly pending = new Set<AbortController>();
     private readonly shared = new SharedSearchRequests<IRESTLoadTracks>();
-    constructor(private readonly manager: Manager, private readonly native: (query: ISearchQuery) => Promise<IRESTLoadTracks | null>) {}
+    private readonly backendAdmission?: SearchAdmission;
+    constructor(private readonly manager: Manager, private readonly native: (query: ISearchQuery) => Promise<IRESTLoadTracks | null>) {
+        const { backendConcurrency, backendQueueLimit } = manager.options.search ?? {};
+        if (backendConcurrency !== undefined) this.backendAdmission = new SearchAdmission(backendConcurrency, backendQueueLimit);
+        else if (backendQueueLimit !== undefined) throw new TypeError('Search backendQueueLimit requires backendConcurrency');
+    }
+
+    public getBackendSearchStats(): BackendSearchStats {
+        return this.backendAdmission?.snapshot() ?? { enabled: false };
+    }
 
     public close(): void {
         this.cache.clear();
         this.shared.close();
+        this.backendAdmission?.close();
         for (const operation of this.pending) operation.abort(new Error('Manager is shut down'));
         this.pending.clear();
     }
@@ -69,6 +81,10 @@ export class SearchService {
             if ((query.source !== undefined || !isUrl) && disabledSource(requested, disabled)) {
                 throw new Error('Requested search source is disabled');
             }
+            if (!isUrl && isUrlOnlySource(requested)) throw new TypeError('This source requires a URL, not a search prefix');
+            // Do not resolve an ambiguous native term when either potential
+            // provider was explicitly disabled, even for a named request.
+            if (!isUrl && disabledSource(sourcePrefix(requested), disabled)) throw new Error('Requested search source is disabled');
             // An explicit node is a backend routing instruction, not a suggestion to use a local provider.
             const native = query.node ? null : await this.wait(this.native({ ...query, signal }), signal);
             if (native) {
@@ -81,7 +97,7 @@ export class SearchService {
             const sourceHealth = options.sourceHealth;
             if (sourceHealth !== undefined && (typeof sourceHealth !== 'boolean')) throw new TypeError('Invalid search sourceHealth option');
             const source = sourcePrefix(requested);
-            const preferSource = sourceHealth && !isUrl ? sourceProvider(source) : undefined;
+            const preferSource = sourceHealth && !isUrl ? sourceProvider(requested) : undefined;
             const exclusive = !isUrl && requiresNodeLink(source);
             const node = query.node ? this.manager.nodes.nodes.get(query.node) :
                 this.manager.nodes.findNode({ preferSource, ...(exclusive ? { backend: 'nodelink' as const } : {}) });
@@ -92,8 +108,8 @@ export class SearchService {
             const searchSession = node.sessionId;
             const searchBackend = node.backend;
             const searchSocket = node.socket;
-            const assertCurrentNode = (): void => {
-                signal.throwIfAborted();
+            const assertCurrentNode = (activeSignal = signal): void => {
+                activeSignal.throwIfAborted();
                 if (this.manager.destroyed || node.destroyed || !node.connected ||
                     this.manager.nodes.nodes.get(node.identifier) !== node ||
                     node.sessionId !== searchSession || node.backend !== searchBackend || node.socket !== searchSocket) {
@@ -102,29 +118,36 @@ export class SearchService {
             };
             const fallback = options.fallbackPlatforms ?? [];
             if (!Array.isArray(fallback) || fallback.length > 3 || fallback.some(source => typeof source !== 'string' || !source)) throw new TypeError('Search fallbackPlatforms requires at most three source names');
-            const platforms = isUrl ? [''] : [...new Set([source, ...fallback.map(sourcePrefix)])].filter(platform => !disabledSource(platform, disabled));
-            const settings = options.cache;
-            const ttl = settings?.ttlMs ?? 0;
-            const capacity = settings?.maxEntries ?? 100;
-            if (settings && (!Number.isFinite(ttl) || ttl <= 0 || ttl > 3600000 || !Number.isInteger(capacity) || capacity < 1 || capacity > 1000)) throw new TypeError('Search cache requires ttlMs 1..3600000 and maxEntries 1..1000');
+            const requestedPlatforms = [requested, ...fallback];
+            const platforms = isUrl ? [''] : [...new Set(requestedPlatforms.filter(name => !isUrlOnlySource(name) && !disabledSource(name, disabled)).map(sourcePrefix))]
+                .filter(platform => !disabledSource(platform, disabled));
+            const assertRoute = (platform: string) => {
+                if (!isUrl && node.backend?.kind === 'nodelink') {
+                    const named = requestedPlatforms.find(name => sourcePrefix(name) === platform)!;
+                    assertNamedSourceRoute(named, provider => node.backend!.supports('source:' + provider));
+                }
+            };
+            if (!isUrl) assertRoute(source);
+            const policy = options.cache ? searchCachePolicy(options.cache) : undefined;
+            if (!policy || options.resolver) this.cache.clear();
             let identity = this.cacheNodeIds.get(node);
             if (!identity || identity.session !== searchSession || identity.backend !== searchBackend || identity.socket !== searchSocket) {
+                if (identity) this.cache.clearOwner(identity.id);
                 identity = { id: ++this.nextCacheNodeId, session: searchSession, backend: searchBackend, socket: searchSocket };
                 this.cacheNodeIds.set(node, identity);
             }
             const key = JSON.stringify([identity.id, query.query, platforms]);
-            const cached = this.cache.get(key);
-            if (ttl && !options.resolver && cached && cached.expires > Date.now()) {
+            const cached = policy && !options.resolver ? this.cache.get(key, policy) : undefined;
+            if (cached) {
                 assertCurrentNode();
-                this.cache.delete(key); this.cache.set(key, cached);
-                return this.present(structuredClone(cached.value), query, node);
+                return this.present(cached, query, node);
             }
-            this.cache.delete(key);
             const custom = options.resolver ? await this.wait(Promise.resolve().then(() => options.resolver!({ ...query, signal }, node)), signal) : null;
             const load = async (activeSignal: AbortSignal): Promise<IRESTLoadTracks> => {
                 let response: IRESTLoadTracks = { loadType: 'empty', data: {} };
                 for (const platform of platforms) {
-                    activeSignal.throwIfAborted();
+                    assertCurrentNode(activeSignal);
+                    assertRoute(platform);
                     if (nodeLinkSources.has(platform) || requiresNodeLink(platform) || platform === 'sprec') {
                         // LavaSrc advertises the same prefix for these sources. Keep the native
                         // NodeLink gate for every other extension and for unverified plugins.
@@ -136,7 +159,15 @@ export class SearchService {
                         if (!lavaSrc) node.assertFeature(`search:${platform}`);
                     }
                     const identifier = isUrl ? query.query : `${platform}:${query.query}`;
-                    response = await this.wait(node.rest.loadTracks(identifier, { timeoutMs, signal: activeSignal }), activeSignal);
+                    const dispatch = () => {
+                        assertCurrentNode(activeSignal);
+                        return node.rest.loadTracks(identifier, { timeoutMs, signal: activeSignal });
+                    };
+                    const operation = this.backendAdmission ? this.backendAdmission.run(activeSignal, dispatch) : dispatch();
+                    // Caller cancellation returns promptly, but an admitted transport
+                    // retains its slot until it actually settles (even if uncooperative).
+                    response = await this.wait(operation, activeSignal);
+                    assertCurrentNode(activeSignal);
                     validateLoadResponse(response);
                     // An upstream error is not an empty search. Never bypass provider rejection by falling back.
                     if (response.loadType !== 'empty' && !(response.loadType === 'search' && response.data.length === 0)) break;
@@ -147,19 +178,8 @@ export class SearchService {
                 ? structuredClone(await this.shared.run(key, signal, load)) : await load(signal));
             assertCurrentNode();
             validateLoadResponse(response);
-            if (ttl && !options.resolver && !['empty', 'error'].includes(response.loadType)) {
-                try {
-                    const value = structuredClone(response);
-                    const tracks = value.loadType === 'track' ? [value.data] : value.loadType === 'search' ? value.data : value.data.tracks;
-                    for (const track of tracks ?? []) if (track.userData) delete track.userData.requester;
-                    for (const [entry, cached] of this.cache) if (cached.expires <= Date.now()) this.cache.delete(entry);
-                    while (this.cache.size >= capacity) {
-                        const oldest = this.cache.keys().next();
-                        if (oldest.done) break;
-                        this.cache.delete(oldest.value);
-                    }
-                    this.cache.set(key, { expires: Date.now() + ttl, value });
-                } catch { /* Non-JSON custom plugin metadata is returned without caching. */ }
+            if (policy && !options.resolver && !['empty', 'error'].includes(response.loadType)) {
+                this.cache.set(key, identity.id, response, policy);
             }
             assertCurrentNode();
             this.manager.emit('debug', `NyxLink > Manager <- Search result. LoadType: ${response.loadType}`);

@@ -94,7 +94,10 @@ test('reject malformed ranges, invalid itags and PCM-trim of compressed data bef
     [{encodedTrack:'x',format:'raw',itag:2},{}],
     [{encodedTrack:'x',format:'passthrough'},{range:'bytes=1-2\\r\\nAuthorization: attacker'}],
     [{encodedTrack:'x',format:'passthrough'},{range:'bytes=1-2,3-4'}],
-    [{encodedTrack:'x',format:'raw'},{range:'bytes=2-'}],
+    [{encodedTrack:'x',format:'raw'},{range:'bytes=9-2'}],
+    [{encodedTrack:'x',format:'wav'},{range:'bytes=-0'}],
+    [{encodedTrack:'x',format:'raw'},{range:'bytes=9007199254740992-'}],
+    [{encodedTrack:'x',format:'raw'},{range:'bytes=2-',seekMode:'pcm-trim'}],
     [{encodedTrack:'x',format:'passthrough',position:100},{seekMode:'pcm-trim'}],
     [{encodedTrack:'x',format:'formats'},{}],
   ];
@@ -143,4 +146,32 @@ test('source passthrough requires modern NodeLink marker even with compressed au
     res.end(Buffer.from('ABCD'));
   });
   await assert.rejects(node.loadSourceStream('encoded',{range:'bytes=2-5'}),/passthrough confirmation header/);
+});
+
+test('decoded PCM and WAV ranges forward the native representation and retain partial response metadata',async t=>{
+  const {node,calls}=await setup(t,(_req,res)=>{
+    const {body}=calls.at(-1);
+    res.writeHead(206,{'content-type':body.format==='wav'?'audio/wav':'audio/l16;rate=48000;channels=2','content-range':'bytes 0-3/1920','content-length':'4'});
+    res.end(Buffer.from([1,2,3,4]));
+  });
+  for(const format of ['raw','pcm','wav',undefined]){
+    const out=await node.rest.loadStream({encodedTrack:'encoded',format,position:500},{range:'bytes=0-3'});
+    assert.equal(out.statusCode,206);
+    assert.equal(out.headers['content-range'],'bytes 0-3/1920');
+    const chunks=[];for await(const chunk of out.stream)chunks.push(chunk);
+    assert.deepEqual(Buffer.concat(chunks),Buffer.from([1,2,3,4]));
+  }
+  assert.deepEqual(calls.map(c=>c.body.format),['raw','raw','wav','raw']);
+  assert.ok(calls.every(c=>c.headers.range==='bytes=0-3' && c.body.position===500));
+});
+
+test('full open range may return 200 and default format is explicitly decoded raw',async t=>{
+  const {node,calls}=await setup(t,(_req,res)=>{
+    res.writeHead(200,{'content-type':'audio/l16;rate=48000;channels=2'});
+    res.end(Buffer.alloc(4));
+  });
+  const out=await node.rest.loadStream({encodedTrack:'encoded'},{range:'bytes=0-'});
+  for await(const _ of out.stream){}
+  assert.equal(out.statusCode,200);
+  assert.equal(calls[0].body.format,'raw');
 });

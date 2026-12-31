@@ -1,6 +1,7 @@
 import { BackendPluginEventRegistry } from '../backends/BackendPluginEvents';
 import { BackendPluginRouteRegistry } from '../backends/BackendPluginRoutes';
 import { SearchService } from '../search/SearchService';
+import type { BackendSearchStats } from '../search/SearchAdmission';
 import type { SearchResult } from '../structures/SearchResult';
 import { VoicePacketHandler } from '../entities/VoicePacketHandler';
 import {
@@ -207,6 +208,9 @@ export class Manager extends EventEmitter<IManagerEvents> {
     public detachLogger(): void {
         getManagerLogRoute(this)?.close();
     }
+
+    /** Detached manager-local backend search admission counters; no query or node identifiers. */
+    public getBackendSearchStats(): BackendSearchStats { return this.searches.getBackendSearchStats(); }
 
     /** Starts bounded, optional observations independently of logging level. */
     public startPerformanceMonitor(options?: PerformanceMonitorOptions): PerformanceMonitor {

@@ -124,7 +124,7 @@ test('a late response must not update the replacement plugin inventory',async t=
   await entered.promise;
   node.backend=backend();
   release.resolve();
-  assert.deepEqual(await pending,[]);
+  await assert.rejects(pending,{code:'NODE_REQUEST_CANCELLED'});
   assert.equal(node.backend.featureStatus('lavalink:sponsorblock'),'unknown');
   assert.equal(old.featureStatus('lavalink:sponsorblock'),'unknown');
 });

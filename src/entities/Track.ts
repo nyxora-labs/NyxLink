@@ -1,3 +1,4 @@
+import { readTrackMediaMetadata, type TrackMediaMetadata } from '../backends/TrackMediaMetadata';
 import { readNodeLinkMediaMetadata, type NodeLinkMediaMetadata } from '../backends/NodeLinkMediaMetadata';
 import { readLavaSrcTrackMetadata, type LavaSrcTrackMetadata } from '../backends/LavaSrcMetadata';
 import { readHoloTrackMetadata, type HoloTrackMetadata } from '../backends/HoloTrackMetadata';
@@ -145,6 +146,11 @@ export class Track {
     /** Optional rich media supplied by a compatible NodeLink server. */
     public getNodeLinkMediaMetadata(): NodeLinkMediaMetadata | undefined {
         return readNodeLinkMediaMetadata(this.pluginInfo);
+    }
+
+    /** Unified detached metadata from released and experimental backend payloads. */
+    public getMediaMetadata(): TrackMediaMetadata {
+        return readTrackMediaMetadata(this.getInfo(), this.pluginInfo);
     }
 
     public isPartialTrack(): boolean {

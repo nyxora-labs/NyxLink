@@ -2,7 +2,24 @@
 
 This changelog documents published releases and unreleased development changes.
 
-## [Unreleased — planned 5.4.0-rc.1]
+## [Unreleased — 5.4.0-dev.2 preparation]
+
+> Development channel only. This entry remains unreleased until the exact package is approved and visible in npm.
+
+### Audio engines and robustness
+
+- Add bounded search admission, request coalescing, cache isolation and a synthetic search resource benchmark under Node.js 22/24.
+- Validate the pinned release APIs, source metadata, streaming, recovery, routing, plugin contracts and resource stability independently from experimental upstream proposals.
+- Add the differential WAV seek harness: official NodeLink retains the fault; experimental fork candidate passed 17 checks, including native PCM/WAV offsets, finite ranges, EOF, active-origin cancellation and recovery. The SDK does not install that candidate and the fix is limited to 30 seconds.
+- Refresh English and Spanish documentation, npm channel indicators, canonical NYXORA LABS URLs, release inventory and the authorized development staging workflow. No stable/RC dist-tag changes are implied.
+
+### Previously accumulated changes
+
+- Add independent, digest-pinned Lavalink 4.3.0 and NodeLink 3.10.0 release protocol/extension checks alongside historical baselines; add official released NodeLink module interoperability checks for lyrics, visualization and collection metadata. The pinned release protocol and extension CI passed at `9b4ea6d`; no live voice acceptance is implied. See [the December refresh](docs/released-backends-2026-12.md).
+- Route Chzzk, Zing MP3 and QQ Music aliases to NodeLink and consistently enforce disabled-source and backend-selection policies.
+- Add opt-in migration target readback with bounded cancellation, rollback and partial native-state observations. Preserve the stable 5.3 failure reason codes and expose specific verification through an optional report field.
+- Add independent released-profile endurance lanes and exact version/image acceptance; require the release profile on the dedicated continuous soak runner. Both 600-second profiles passed at `fcdf80c`, including exact released image/version validation; continuous soak is still pending.
+- Expand the digest-pinned Lavalink plugin matrix to both 4.2.2 and 4.3.0, with verified server identity, exact advertised plugin versions, and distinct sanitized reports. Run primary LavaLyrics/SponsorBlock integration on both. At `79f841b`, all 12 released profiles passed including all three XM recognition probes; 9/12 legacy profiles passed with the known three native XM crashes. Both primary integrations passed. Add independent exact-source artifact verification for each profile; historical failures remain visible and voice/provider acceptance is not implied.
 
 - Revalidate the Advanced Lyrics and AudioVisualization modules against the official NodeLink dev revision after upstream merges, in addition to the six isolated proposal checks. All eight proposal/merged-module jobs passed at `a1ba25a2ab7362dd4f0a8db63b235c219dd870a8` ([CI evidence](https://github.com/SebasLoadJs/NyxLink/actions/runs/46238015695)), including the official NodeLink revision `e7a7b1644cfa5f97e08c48494a88d8ac544f0453`. This validates module interoperability, not live audio or a new npm release. No RC publication claimed.
 

@@ -6,8 +6,20 @@ const { withBackendLab } = require('../tests/helpers/backend-lab.cjs');
 const { streamAudio } = require('../tests/helpers/pcm-evidence.cjs');
 const { probeLoadStream } = require('../tests/helpers/stream-seek-probe.cjs');
 const checks = [];
+function fixtureFrequency(pcm) {
+  const frames=Math.min(12000,Math.floor(pcm.length/4));
+  assert.ok(frames>=4800,'Not enough fixture PCM to measure frequency');
+  let edges=0,previous=pcm.readInt16LE(0);
+  for(let i=1;i<frames;i++){
+    const sample=pcm.readInt16LE(i*4);
+    if(previous<=0&&sample>0)edges++;
+    previous=sample;
+  }
+  return edges/(frames/48000);
+}
 const guild = '923456789012345678';
 const other = '923456789012345679';
+const mixerGuild = '923456789012345680';
 let version;
 let image;
 let seekEvidence = { status: 'not-run' };
@@ -33,7 +45,26 @@ let seekMetadataProbe = { status: 'not-run' };
         assert.equal(typeof health.enabled, 'boolean');
         assert.equal(typeof health.summary.total, 'number');
         checks.push('validated source-health endpoint');
-        await node.rest.updatePlayer(guild, { volume: 35, paused: true });
+        if(version==='3.10.0'){
+          const {readNodeLinkControlEvent}=require('../dist');
+          const observations=new Map();let detach,timer;
+          const observed=new Promise((resolve,reject)=>{
+            detach=manager.on('nodeRaw',(_node,payload)=>{
+              if(payload.guildId!==guild)return;
+              const value=readNodeLinkControlEvent(payload);
+              if(value?.kind==='created'||value?.kind==='volume') observations.set(value.kind,value);
+              if(observations.has('created')&&observations.has('volume')) resolve();
+            });
+            timer=setTimeout(()=>reject(new Error('Native player creation/volume gateway observation not received')),8000);
+          });
+          try{
+            await Promise.all([node.rest.updatePlayer(guild,{volume:35,paused:true}),observed]);
+            assert.equal(observations.get('created').guildId,guild);
+            assert.equal(observations.get('volume').volume,35);
+            for(const value of observations.values())assert.equal(Object.hasOwn(value,'voice'),false);
+            checks.push('official 3.10 native created and volume WebSocket payloads projected without voice data');
+          }finally{clearTimeout(timer);detach?.();}
+        }else await node.rest.updatePlayer(guild, { volume: 35, paused: true });
         await node.rest.updatePlayer(other, { volume: 35, paused: true });
         const group = await node.rest.createGroup({id:'lab-radio',guildIds:[guild,other]});
         assert.deepEqual(new Set(group.guildIds),new Set([guild,other]));
@@ -43,6 +74,17 @@ let seekMetadataProbe = { status: 'not-run' };
         assert.equal(updated.errors?.length ?? 0,0);
         assert.equal(updated.players.length,2);
         assert.ok(updated.players.every(p=>p.volume===25));
+        if(version==='3.10.0'){
+          const removed=await node.rest.updateGroup('lab-radio',{players:{remove:[other]},volume:26});
+          assert.deepEqual(removed.guildIds,[guild]);
+          assert.deepEqual(removed.players.map(p=>p.guildId),[guild]);
+          const restored=await node.rest.updateGroup('lab-radio',{players:{add:[other]},volume:27});
+          assert.equal(restored.players.length,2);assert.equal(restored.errors?.length??0,0);
+          assert.ok(restored.players.every(p=>p.volume===27));
+          const empty=await node.rest.updateGroup('lab-radio',{players:{remove:[guild,other]}});
+          assert.deepEqual(empty.guildIds,[]);assert.deepEqual(empty.players,[]);
+          checks.push('official 3.10 group membership add/remove and empty group outcomes');
+        }
         await node.rest.deleteGroup('lab-radio');
         assert.ok(!(await node.rest.getGroups()).some(g=>g.id==='lab-radio'));
         assert.equal((await node.rest.getPlayers()).length,2);
@@ -57,6 +99,37 @@ let seekMetadataProbe = { status: 'not-run' };
         assert.ok(ack);
         await node.rest.updatePlayer(guild,{crossfade:{enabled:false}});
         checks.push('crossfade PATCH accepted (not audible mixing evidence)');
+        if (version === '3.10.0') {
+          const {projectFilterEvent}=require('../dist/src/backends/FilterEventProjection');
+          let detach, timer;
+          const observed=new Promise((resolve,reject)=>{
+            detach=manager.on('nodeRaw',(_node,payload)=>{
+              if(payload.op==='event'&&payload.type==='FiltersChangedEvent'&&payload.guildId===guild)resolve(payload.filters);
+            });
+            timer=setTimeout(()=>reject(new Error('Native FiltersChangedEvent was not received')),8000);
+          });
+          try{
+            const [,native]=await Promise.all([
+              node.rest.updatePlayer(guild,{filters:{equalizer:[{band:1,gain:0.2}],timescale:{speed:1.1},lowpass:{smoothing:20},echo:{delay:50,mix:0.2,transition:{durationMs:500,curve:'linear'}}}}),
+              observed,
+            ]);
+            const projected=projectFilterEvent(native);
+            assert.deepEqual(projected.equalizer,[{band:1,gain:0.2}]);
+            assert.equal(projected.timescale.speed,1.1);
+            assert.equal(projected.lowPass.smoothing,20);
+            assert.deepEqual(projected.echo,{delay:50,mix:0.2});
+            const remote=await node.rest.getPlayer(guild);
+            assert.equal(remote.filters.filters.lowpass.smoothing,20);
+            const {playbackStateReconciliation}=require('../dist/src/players/PlaybackStateReconciliation');
+            const local={track:null,volume:remote.volume,paused:remote.paused,connected:false,channel:'',filters:{lowPass:{smoothing:20},echo:{delay:50,mix:0.2}},native:{},suspended:false};
+            const readback=playbackStateReconciliation(node,local,'read',remote);
+            assert.equal(readback.filters.controls.lowPass,Object.hasOwn(remote.filters.filters.lowpass,'transition')?'unknown':'match');
+            assert.equal(remote.filters.filters.echo.delay,50);
+            assert.equal(readback.filters.nativeControls.echo,'unknown');
+            assert.deepEqual(readback.filters.transitions.echo,{state:'stored',transition:{durationMs:500,curve:'linear'}});
+            checks.push('official 3.10 native gateway filter event and lowpass/echo GET configuration and stored animation metadata projected (not audible DSP evidence)');
+          }finally{clearTimeout(timer);detach?.();}
+        }
         const loaded = await node.rest.loadTracks(lab.mediaUrl);
         assert.equal(loaded.loadType,'track');
         // These assertions process actual bytes streamed by a pinned NodeLink
@@ -96,6 +169,7 @@ let seekMetadataProbe = { status: 'not-run' };
         // explicit, independently inspectable probe; do not advertise seek as
         // verified, and do not hide regression in the supported PCM checks.
         let longerEncoded;
+        let knownRangeEncoded;
         let longerTrackInfo;
         let longerDurationMs;
         try {
@@ -161,6 +235,7 @@ let seekMetadataProbe = { status: 'not-run' };
                 },
               }]);
               assert.ok(Array.isArray(encodedKnown) && typeof encodedKnown[0] === 'string');
+              knownRangeEncoded = encodedKnown[0];
               const knownRange = await probeLoadStream(backend, node.sessionId, encodedKnown[0],
                 { name:'raw-range-known-duration', format:'raw', position:0, range:'bytes=96000-' });
               const knownPosition = await probeLoadStream(backend, node.sessionId, encodedKnown[0],
@@ -198,19 +273,163 @@ let seekMetadataProbe = { status: 'not-run' };
           'Client-seek tail must contain actual non-silent audio');
         const expected = baselinePcm.data.subarray(removed);
         assert.equal(trimmedPcm.data.length, expected.length, 'Client seek must preserve the remaining decoded frames');
+        const beforeHz=fixtureFrequency(baselinePcm.pcm),afterHz=fixtureFrequency(trimmedPcm.pcm);
+        assert.ok(beforeHz>410&&beforeHz<470,'Expected 440Hz before crop, got '+beforeHz);
+        assert.ok(afterHz>820&&afterHz<940,'Expected 880Hz after crop, got '+afterHz);
         // Do not conflate backend seekEvidence (still failed) with client mode.
-        checks.push('explicit client PCM seek: 500 ms removed, non-silent tail, backend native seek still unresolved');
+        checks.push('explicit client PCM seek: 500 ms removed, '+beforeHz+'Hz -> '+afterHz+'Hz fixture transition, backend native seek still unresolved');
+        if (version === '3.10.0') {
+          assert.equal(typeof knownRangeEncoded, 'string', 'Known finite-duration fixture required for Range checks');
+          const readRange = async (format, range) => {
+            const response = await node.rest.loadStream({encodedTrack:knownRangeEncoded,format},{range});
+            const chunks=[];let bytes=0;
+            for await(const chunk of response.stream){
+              bytes+=chunk.length;
+              if(bytes>1920) throw new Error('Range response exceeded test byte budget');
+              chunks.push(chunk);
+            }
+            assert.equal(response.statusCode,206);
+            return {data:Buffer.concat(chunks),headers:response.headers};
+          };
+          const head=await node.rest.getNodeLinkDecodedStreamInfo(knownRangeEncoded,{format:'wav',range:'bytes=0-43'});
+          assert.equal(head.statusCode,206);assert.equal(head.contentLength,44);
+          assert.equal(head.contentRange.start,0);assert.equal(head.contentRange.end,43);
+          const rawHead=await node.rest.getNodeLinkDecodedStreamInfo(knownRangeEncoded,{format:'raw',range:'bytes=0-1919'});
+          assert.equal(rawHead.statusCode,206);assert.equal(rawHead.contentLength,1920);
+          checks.push('official NodeLink 3.10 decoded HEAD metadata range without client audio stream');
+          const formatsHead=await node.rest.getNodeLinkSourceStreamInfo(knownRangeEncoded,{format:'formats',allowSourceResolution:true});
+          assert.equal(formatsHead.contentType,'application/json');assert.ok(formatsHead.contentLength>0);
+          const passthroughHead=await node.rest.getNodeLinkSourceStreamInfo(knownRangeEncoded,{format:'passthrough',allowSourceResolution:true,range:'bytes=0-43'});
+          assert.equal(passthroughHead.statusCode,206);assert.equal(passthroughHead.rangeApplied,true);
+          assert.equal(passthroughHead.contentLength,44);assert.equal(passthroughHead.contentRange.start,0);assert.equal(passthroughHead.contentRange.end,43);
+          checks.push('official NodeLink 3.10 source formats HEAD and original HTTP bytes 0-43 HEAD metadata');
+          const wavHeader=await readRange('wav','bytes=0-43');
+          assert.equal(wavHeader.data.length,44);
+          assert.equal(wavHeader.data.toString('ascii',0,4),'RIFF');
+          assert.equal(wavHeader.data.toString('ascii',8,12),'WAVE');
+          assert.match(wavHeader.headers['content-range'],/^bytes 0-43\/\d+$/);
+          const rawRange=await readRange('raw','bytes=0-1919');
+          assert.equal(rawRange.data.length,1920);
+          assert.match(rawRange.headers['content-range'],/^bytes 0-1919\/\d+$/);
+          checks.push('official 3.10 decoded WAV header and raw PCM byte ranges with actual 206 responses');
+        }
+        if (version === '3.10.0') {
+          // The local WAV is the generated three-second fixture mounted read-only
+          // inside the isolated container. Local WAV metadata is unknown length;
+          // create a separate finite test-only encoding, not a production rewrite.
+          const local = await node.rest.loadTracks('/fixtures/seek-tone.wav');
+          assert.equal(local.loadType,'track');
+          assert.equal(local.data.info.sourceName,'local');
+          const open = await node.rest.createHlsSession(local.data.encoded,{segmentDuration:1});
+          assert.equal(open.complete,false);assert.equal(open.segmentCount,0);
+          const finite = await node.rest.encodeTracksRemote([{encoded:local.data.encoded,info:{
+            ...local.data.info,length:3000,isStream:false,position:0,details:[]
+          }}]);
+          assert.ok(Array.isArray(finite)&&typeof finite[0]==='string');
+          const vod=await node.rest.createHlsSession(finite[0],{segmentDuration:1});
+          assert.equal(vod.complete,true);assert.equal(vod.segmentCount,3);assert.equal(vod.durationMs,3000);
+          assert.notEqual(vod.sessionId,open.sessionId);
+          assert.deepEqual(await node.rest.getHlsPlaylist(vod.sessionId),vod);
+          const init=await node.rest.getHlsInitSegment(vod.sessionId);
+          assert.equal(init.toString('ascii',4,8),'ftyp');
+          const first=await node.rest.getHlsSegment(vod.sessionId,0);
+          const second=await node.rest.getHlsSegment(vod.sessionId,1);
+          const third=await node.rest.getHlsSegment(vod.sessionId,2);
+          // The native muxer may emit one synthetic Opus silence packet after EOF.
+          // Require substantial mdat content on each advertised fixture fragment;
+          // this measures transport and packetization, not audible codec quality.
+          function mediaPayloadBytes(value){
+            let offset=0;
+            while(offset<value.length){
+              const size=value.readUInt32BE(offset);
+              if(value.toString('ascii',offset+4,offset+8)==='mdat')return size-8;
+              offset+=size;
+            }
+            return 0;
+          }
+          for(const fragment of [first,second,third]){
+            assert.equal(fragment.toString('ascii',4,8),'styp');
+            assert.ok(mediaPayloadBytes(fragment)>300,'Expected populated media payload, not single silence packet');
+          }
+          assert.notDeepEqual(first,second);
+          const playlistHead=await node.rest.getHlsResourceInfo(vod.sessionId,{kind:'playlist'});
+          assert.equal(playlistHead.contentLength,Buffer.byteLength(vod.playlist));
+          const initHead=await node.rest.getHlsResourceInfo(vod.sessionId,{kind:'init'});
+          assert.equal(initHead.contentLength,init.length);
+          const mediaHead=await node.rest.getHlsResourceInfo(vod.sessionId,{kind:'segment',index:2,allowPreparation:true});
+          assert.equal(mediaHead.contentLength,third.length);
+          checks.push('official NodeLink 3.10 HLS HEAD playlist, init and cached media length');
+          const headOptions={allowSessionCreation:true,segmentDuration:1};
+          const createdPlaylist=await node.rest.createHlsSessionResourceInfo(finite[0],{kind:'playlist'},headOptions);
+          assert.equal(createdPlaylist.contentLength,Buffer.byteLength((await node.rest.getHlsPlaylist(createdPlaylist.sessionId)).playlist));
+          const createdInit=await node.rest.createHlsSessionResourceInfo(finite[0],{kind:'init'},headOptions);
+          assert.equal(createdInit.contentLength,(await node.rest.getHlsInitSegment(createdInit.sessionId)).length);
+          const createdSegment=await node.rest.createHlsSessionResourceInfo(finite[0],{kind:'segment',index:0,allowPreparation:true},headOptions);
+          const createdBytes=await node.rest.getHlsSegment(createdSegment.sessionId,0);
+          assert.equal(createdSegment.contentLength,createdBytes.length);
+          assert.ok(mediaPayloadBytes(createdBytes)>300);
+          assert.equal(new Set([vod.sessionId,createdPlaylist.sessionId,createdInit.sessionId,createdSegment.sessionId]).size,4);
+          checks.push('official NodeLink 3.10 explicit HLS HEAD creation for playlist, init and populated media');
+          await assert.rejects(node.rest.getHlsInitSegment('missing-fixture-session'),{statusCode:404});
+          await assert.rejects(node.rest.getHlsPlaylist('missing-fixture-session'),{statusCode:400});
+          assert.equal(node.backend.featureStatus('hls'),'available');
+          assert.deepEqual(await node.rest.getHlsInitSegment(vod.sessionId),init);
+          checks.push('official 3.10 open/VOD HLS manifests, fMP4 init and three populated media fragments, missing session isolation');
+        }
         const lyrics = await node.rest.loadLyrics(loaded.data.encoded,{type:'onlyCaptions',source:'youtube',lang:'es'});
         assert.ok(lyrics && ['empty','error','lyrics'].includes(lyrics.loadType));
         checks.push('captions request with disabled providers');
+        if(version==='3.10.0'){
+          const withoutProvider=await node.rest.loadLyrics(encoded,{type:'captions'});
+          assert.equal(withoutProvider.loadType,'empty');
+          assert.deepEqual(withoutProvider.data,{});
+          assert.deepEqual(await node.rest.getNodeLinkChapters(encoded),[]);
+          const legacyChapters=await node.rest.loadChapters(encoded);
+          assert.deepEqual(legacyChapters,{loadType:'chapters',data:[]});
+          await node.rest.subscribeLyrics(other,false);
+          await node.rest.unsubscribeLyrics(other);
+          checks.push('official 3.10 local fixture empty captions/chapters and idle lyrics subscription lifecycle');
+        }
+        if(version==='3.10.0'){
+          const duck=await node.rest.updatePlayer(mixerGuild,{ducking:false,paused:true});
+          assert.ok(duck);
+          assert.deepEqual(await node.rest.getMixLayers(mixerGuild),{mixes:[]});
+          await assert.rejects(node.rest.updateMixLayerVolume(mixerGuild,'missing-layer',0.5),{statusCode:404});
+          await assert.rejects(node.rest.removeMixLayer(mixerGuild,'missing-layer'),{statusCode:404});
+          await assert.rejects(node.rest.addMixLayer(mixerGuild,{track:{encoded},volume:0.5}),{statusCode:500});
+          assert.deepEqual(await node.rest.getMixLayers(mixerGuild),{mixes:[]});
+          checks.push('official 3.10 ducking PATCH and mixer empty/missing/inactive-player contracts (no active mixing)');
+          assert.deepEqual(await node.rest.getNodeLinkWorkerSnapshots(),[]);
+          assert.deepEqual(await node.rest.getWorkers(),{loadType:'workers',data:[]});
+          const connection=await node.rest.getNodeLinkConnectionSnapshot();
+          assert.ok(['disabled','unknown','good','average','bad','disconnected'].includes(connection.status));
+          const metrics=await node.rest.getNodeLinkMetrics({allowLoopbackHttp:true});
+          assert.match(metrics,/^# HELP nodelink_/m);
+          await assert.rejects(node.rest.getNodeLinkMetrics({allowLoopbackHttp:true,authorization:{type:'bearer',token:'invalid-fixture-metrics-credential'}}),{statusCode:401});
+          assert.equal(node.backend.featureStatus('metrics'),'available');
+          assert.equal(node.circuit.state,'closed');
+          checks.push('official 3.10 empty noncluster workers, connection projection and authenticated Prometheus metrics (invalid auth rejected)');
+          const snapshots=await node.rest.collectNodeLinkProfilerSnapshots({code:backend.password,scope:'master',allowLoopbackHttp:true,allowStreaming:true,sampleCount:2,intervalMs:700,timeoutMs:10000});
+          assert.equal(snapshots.length,2);
+          for(const sample of snapshots){assert.equal(sample.snapshot.scope,'master');assert.equal(sample.snapshot.master.success,true);assert.ok(Number.isSafeInteger(sample.snapshot.master.memory.rss));assert.ok(Array.isArray(sample.warnings));}
+          checks.push('official NodeLink 3.10 bounded native profiler master SSE snapshots');
+          assert.equal(snapshots.at(-1).snapshot.master.heapSamplingActive,false);
+          const sequence=await node.rest.runNodeLinkProfilerSequence({code:backend.password,scope:'master',allowLoopbackHttp:true,action:'allocTop',confirm:true,allowResourceImpact:true,allowExistingSamplingStop:true,durationMs:1000,timeoutMs:15000});
+          assert.equal(sequence.durationMs,1000);
+          const started=sequence.steps.started.master,stopped=sequence.steps.stopped.master;
+          assert.equal(typeof started.success,'boolean');assert.equal(typeof stopped.success,'boolean');
+          if(started.success){assert.equal(stopped.success,true);assert.equal(stopped.artifactCreated,true);}
+          else assert.equal(stopped.success,false);
+          checks.push('official NodeLink 3.10 allocation sequence acknowledgement: '+(started.success?'sampling executed and artifact reported':'runtime refused sampling; no success claimed'));
+        }
       } finally {
         try {
           if(node?.connected){
-            for(const id of [guild,other]) await node.rest.destroyPlayer(id).catch(()=>{});
+            for(const id of version==='3.10.0'?[guild,other,mixerGuild]:[guild,other]) await node.rest.destroyPlayer(id).catch(()=>{});
           }
         } finally {await manager.shutdown();}
       }
-    },{streaming:true,mix:true});
+    },{streaming:true,mix:true,hls:process.env.NYXLINK_NODELINK_PROFILE==='release',metrics:process.env.NYXLINK_NODELINK_PROFILE==='release',profiler:process.env.NYXLINK_NODELINK_PROFILE==='release'});
   } catch(error) {failure=error instanceof Error?error.message:String(error);}
   const report={scope:'modern NodeLink isolated API; no Discord audio',version,image,checks,seekEvidence,seekWireProbes,seekMetadataProbe,passed:!failure,...(failure?{error:failure}:{})};
   await fs.mkdir('.runtime/extensions',{recursive:true});

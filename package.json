@@ -1,6 +1,6 @@
 {
   "name": "nyxlink",
-  "version": "5.4.0-dev.1",
+  "version": "5.4.0-dev.2",
   "description": "NyxLink — Lavalink v4 and NodeLink client for Discord bots",
   "keywords": [
     "nyxlink",
@@ -33,6 +33,7 @@
     "release:check-voice-evidence": "node scripts/check-live-voice-evidence.cjs",
     "release:check-registry": "node scripts/check-npm-registry.cjs",
     "release:check-endurance-evidence": "node scripts/check-endurance-evidence.cjs",
+    "bench:search": "pnpm run build && node --expose-gc --max-old-space-size=512 scripts/benchmark-search.cjs",
     "bench:logging": "pnpm run build && node --expose-gc scripts/benchmark-logging.cjs",
     "test:live": "node scripts/test-live-suite.cjs",
     "test:soak": "node scripts/test-soak.cjs",
@@ -40,9 +41,9 @@
     "docs:api": "pnpm run build && node scripts/generate-api-reference.cjs",
     "pack:release": "pnpm run build && node scripts/pack-distribution.cjs"
   },
-  "homepage": "https://github.com/SebasLoadJs/NyxLink#readme",
+  "homepage": "https://github.com/nyxora-labs/NyxLink#readme",
   "bugs": {
-    "url": "https://github.com/SebasLoadJs/NyxLink/issues"
+    "url": "https://github.com/nyxora-labs/NyxLink/issues"
   },
   "license": "OSL-3.0",
   "contributors": [
@@ -50,7 +51,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/SebasLoadJs/NyxLink.git"
+    "url": "https://github.com/nyxora-labs/NyxLink.git"
   },
   "engines": {
     "node": ">=22.12.0"

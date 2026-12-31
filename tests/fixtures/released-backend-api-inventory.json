@@ -1,0 +1,1087 @@
+{
+  "schemaVersion": 1,
+  "backends": {
+    "lavalink": {
+      "repository": "lavalink-devs/Lavalink",
+      "version": "4.3.0",
+      "commit": "cb2b3b4ad3a302f2c0f511d5ec04788657e2d133",
+      "modules": [
+        {
+          "source": "LavalinkServer/src/main/java/lavalink/server/info/InfoRestHandler.kt",
+          "blob": "156ce5ae67786d3e8836481efbe546f66625b8db",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/info",
+              "disposition": "sdk",
+              "sdk": [
+                "getBackendInfo"
+              ]
+            },
+            {
+              "method": "GET",
+              "path": "/version",
+              "disposition": "sdk",
+              "sdk": [
+                "getVersion"
+              ]
+            }
+          ]
+        },
+        {
+          "source": "LavalinkServer/src/main/java/lavalink/server/io/RoutePlannerRestHandler.kt",
+          "blob": "228015bc533b1e877f925cc9e4912c8bd347338f",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/routeplanner/status",
+              "disposition": "sdk",
+              "sdk": [
+                "getRoutePlannerSnapshot"
+              ]
+            },
+            {
+              "method": "POST",
+              "path": "/v4/routeplanner/free/address",
+              "disposition": "sdk",
+              "sdk": [
+                "freeRoutePlannerAddress"
+              ]
+            },
+            {
+              "method": "POST",
+              "path": "/v4/routeplanner/free/all",
+              "disposition": "sdk",
+              "sdk": [
+                "freeAllRoutePlannerAddresses"
+              ]
+            }
+          ]
+        },
+        {
+          "source": "LavalinkServer/src/main/java/lavalink/server/io/SessionRestHandler.kt",
+          "blob": "4ae034a99afdbb1685f2bb3bb70988c8264bbe71",
+          "routes": [
+            {
+              "method": "PATCH",
+              "path": "/v4/sessions/:sessionId",
+              "disposition": "sdk",
+              "sdk": [
+                "patchSession"
+              ]
+            }
+          ]
+        },
+        {
+          "source": "LavalinkServer/src/main/java/lavalink/server/io/StatsCollector.kt",
+          "blob": "5951557c3c78d5e104b9c0db2baad81d7a439ea5",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/stats",
+              "disposition": "sdk",
+              "sdk": [
+                "getStats"
+              ]
+            }
+          ]
+        },
+        {
+          "source": "LavalinkServer/src/main/java/lavalink/server/metrics/PrometheusMetricsController.java",
+          "blob": "05906980bc7a757e841501f96e72606a19be97a8",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/metrics",
+              "disposition": "sdk",
+              "sdk": [
+                "getLavalinkMetrics"
+              ],
+              "note": "Default endpoint; explicit operator-configured literal path also supported (no URLs, traversal, queries or wildcards)."
+            }
+          ]
+        },
+        {
+          "source": "LavalinkServer/src/main/java/lavalink/server/player/AudioLoaderRestHandler.kt",
+          "blob": "0d4d220d7e1dad03bbc2cc006cebe6c275cb58dd",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/loadtracks",
+              "disposition": "sdk",
+              "sdk": [
+                "loadTracks"
+              ]
+            },
+            {
+              "method": "GET",
+              "path": "/v4/decodetrack",
+              "disposition": "sdk",
+              "sdk": [
+                "decodeTrack"
+              ]
+            },
+            {
+              "method": "POST",
+              "path": "/v4/decodetracks",
+              "disposition": "sdk",
+              "sdk": [
+                "decodeTracks"
+              ]
+            }
+          ]
+        },
+        {
+          "source": "LavalinkServer/src/main/java/lavalink/server/player/PlayerRestHandler.kt",
+          "blob": "8aa204627ecad9d405555c982fc9ccf855647203",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/sessions/:sessionId/players",
+              "disposition": "sdk",
+              "sdk": [
+                "getPlayers"
+              ]
+            },
+            {
+              "method": "GET",
+              "path": "/v4/sessions/:sessionId/players/:guildId",
+              "disposition": "sdk",
+              "sdk": [
+                "getPlayer"
+              ]
+            },
+            {
+              "method": "PATCH",
+              "path": "/v4/sessions/:sessionId/players/:guildId",
+              "disposition": "sdk",
+              "sdk": [
+                "updatePlayer"
+              ]
+            },
+            {
+              "method": "DELETE",
+              "path": "/v4/sessions/:sessionId/players/:guildId",
+              "disposition": "sdk",
+              "sdk": [
+                "destroyPlayer"
+              ]
+            }
+          ]
+        }
+      ],
+      "gateway": {
+        "source": "protocol/src/commonMain/kotlin/dev/arbjerg/lavalink/protocol/v4/messages.kt",
+        "blob": "b498920797fbebc78dada914883ad2b0e2f8eb22",
+        "declaredEvents": [
+          "ready",
+          "stats",
+          "playerUpdate",
+          "TrackStartEvent",
+          "TrackEndEvent",
+          "TrackExceptionEvent",
+          "TrackStuckEvent",
+          "WebSocketClosedEvent"
+        ]
+      }
+    },
+    "nodelink": {
+      "repository": "PerformanC/NodeLink",
+      "version": "3.10.0",
+      "commit": "c7769333e72a57d287de7fe7c3e7a9b98cd7ab10",
+      "router": {
+        "source": "src/api/index.ts",
+        "blob": "eba4011bc7b94a800f632e87a9d8abadce0d17e9"
+      },
+      "modules": [
+        {
+          "source": "src/api/connection.ts",
+          "blob": "cd89db564128c359bd27ff8e5c5bd1663b0dc569",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/connection",
+              "disposition": "sdk",
+              "sdk": [
+                "getNodeLinkConnectionSnapshot"
+              ],
+              "operation": "connection"
+            }
+          ]
+        },
+        {
+          "source": "src/api/decodeTrack.ts",
+          "blob": "a3e39990372fce2ea2bb9a7e29e4782f941b6a22",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/decodetrack",
+              "disposition": "sdk",
+              "sdk": [
+                "decodeTrack"
+              ]
+            }
+          ]
+        },
+        {
+          "source": "src/api/decodeTracks.ts",
+          "blob": "74c16f3a4d6d8e3cfa053d72593ffbf20166cbdb",
+          "routes": [
+            {
+              "method": "POST",
+              "path": "/v4/decodetracks",
+              "disposition": "sdk",
+              "sdk": [
+                "decodeTracks"
+              ]
+            }
+          ]
+        },
+        {
+          "source": "src/api/encodedTracks.ts",
+          "blob": "be4e8640d2d437fcdb1205dc2b8c6acaf79b2f70",
+          "routes": [
+            {
+              "method": "POST",
+              "path": "/v4/encodedtracks",
+              "disposition": "sdk",
+              "sdk": [
+                "encodeNodeLinkTracks"
+              ],
+              "operation": "encodedtracks"
+            }
+          ]
+        },
+        {
+          "source": "src/api/encodeTrack.ts",
+          "blob": "8f9b086b410802de927ab388611eb92ccc2de0a8",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/encodetrack",
+              "disposition": "sdk",
+              "sdk": [
+                "encodeNodeLinkTrack"
+              ],
+              "operation": "encodetrack"
+            }
+          ]
+        },
+        {
+          "source": "src/api/hls.ts",
+          "blob": "2df066ee21cec4c28d1ac05b46c981b05521a6d6",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/hls/playlist.m3u8",
+              "disposition": "sdk",
+              "sdk": [
+                "createHlsSession",
+                "getHlsPlaylist"
+              ],
+              "operation": "hls:playlist"
+            },
+            {
+              "method": "GET",
+              "path": "/v4/hls/init.mp4",
+              "disposition": "sdk",
+              "sdk": [
+                "getHlsInitSegment"
+              ],
+              "operation": "hls:init"
+            },
+            {
+              "method": "GET",
+              "path": "/v4/hls/segment.m4s",
+              "disposition": "sdk",
+              "sdk": [
+                "getHlsSegment"
+              ],
+              "operation": "hls:segment"
+            },
+            {
+              "method": "HEAD",
+              "path": "/v4/hls/playlist.m3u8",
+              "disposition": "sdk",
+              "sdk": [
+                "getHlsResourceInfo",
+                "createHlsSessionResourceInfo"
+              ],
+              "operation": "hls:playlist:head",
+              "note": "Existing-session probe or explicit fresh session creation. Segment preparation requires permission; no client media body."
+            },
+            {
+              "method": "HEAD",
+              "path": "/v4/hls/init.mp4",
+              "disposition": "sdk",
+              "sdk": [
+                "getHlsResourceInfo",
+                "createHlsSessionResourceInfo"
+              ],
+              "operation": "hls:init:head",
+              "note": "Existing-session probe or explicit fresh session creation. Segment preparation requires permission; no client media body."
+            },
+            {
+              "method": "HEAD",
+              "path": "/v4/hls/segment.m4s",
+              "disposition": "sdk",
+              "sdk": [
+                "getHlsResourceInfo",
+                "createHlsSessionResourceInfo"
+              ],
+              "operation": "hls:segment:head",
+              "note": "Existing-session probe or explicit fresh session creation. Segment preparation requires permission; no client media body."
+            },
+            {
+              "method": "GET",
+              "path": "/v4/hls",
+              "disposition": "alias",
+              "canonicalMethod": "GET",
+              "canonicalPath": "/v4/hls/playlist.m3u8",
+              "note": "Native equivalent playlist alias."
+            },
+            {
+              "method": "GET",
+              "path": "/v4/hls/segment",
+              "disposition": "alias",
+              "canonicalMethod": "GET",
+              "canonicalPath": "/v4/hls/segment.m4s",
+              "note": "Native equivalent segment alias."
+            },
+            {
+              "method": "HEAD",
+              "path": "/v4/hls",
+              "disposition": "alias",
+              "canonicalMethod": "HEAD",
+              "canonicalPath": "/v4/hls/playlist.m3u8",
+              "note": "Native equivalent playlist alias."
+            },
+            {
+              "method": "HEAD",
+              "path": "/v4/hls/segment",
+              "disposition": "alias",
+              "canonicalMethod": "HEAD",
+              "canonicalPath": "/v4/hls/segment.m4s",
+              "note": "Native equivalent segment alias."
+            },
+            {
+              "method": "OPTIONS",
+              "path": "/v4/hls",
+              "disposition": "excluded",
+              "note": "CORS negotiation belongs to HTTP transport."
+            },
+            {
+              "method": "OPTIONS",
+              "path": "/v4/hls/playlist.m3u8",
+              "disposition": "excluded",
+              "note": "CORS negotiation belongs to HTTP transport."
+            },
+            {
+              "method": "OPTIONS",
+              "path": "/v4/hls/init.mp4",
+              "disposition": "excluded",
+              "note": "CORS negotiation belongs to HTTP transport."
+            },
+            {
+              "method": "OPTIONS",
+              "path": "/v4/hls/segment.m4s",
+              "disposition": "excluded",
+              "note": "CORS negotiation belongs to HTTP transport."
+            },
+            {
+              "method": "OPTIONS",
+              "path": "/v4/hls/segment",
+              "disposition": "excluded",
+              "note": "CORS negotiation belongs to HTTP transport."
+            }
+          ]
+        },
+        {
+          "source": "src/api/info.ts",
+          "blob": "cebc70a7711f21658f249619e7398f330399ec49",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/info",
+              "disposition": "sdk",
+              "sdk": [
+                "getBackendInfo"
+              ]
+            }
+          ]
+        },
+        {
+          "source": "src/api/loadChapters.ts",
+          "blob": "9fb2d1c8c99c707022f34c9631d340276b775e34",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/loadchapters",
+              "disposition": "sdk",
+              "sdk": [
+                "getNodeLinkChapters"
+              ],
+              "operation": "chapters"
+            }
+          ]
+        },
+        {
+          "source": "src/api/loadLyrics.ts",
+          "blob": "3859ef92dbea01680f67b562bf666fe49dd774c9",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/loadlyrics",
+              "disposition": "sdk",
+              "sdk": [
+                "loadLyrics"
+              ],
+              "operation": "lyrics"
+            }
+          ]
+        },
+        {
+          "source": "src/api/loadStream.ts",
+          "blob": "68fa667d0d6fc2a1bfe4957ce705b2153e7ccc21",
+          "routes": [
+            {
+              "method": "POST",
+              "path": "/v4/loadstream",
+              "disposition": "sdk",
+              "sdk": [
+                "loadStream",
+                "getStreamFormats"
+              ],
+              "operation": "loadstream"
+            },
+            {
+              "method": "GET",
+              "path": "/v4/loadstream",
+              "disposition": "alias",
+              "canonicalMethod": "POST",
+              "canonicalPath": "/v4/loadstream",
+              "note": "SDK uses POST; equivalent audio/formats intent."
+            },
+            {
+              "method": "HEAD",
+              "path": "/v4/loadstream",
+              "disposition": "sdk",
+              "sdk": [
+                "getNodeLinkDecodedStreamInfo",
+                "getNodeLinkSourceStreamInfo"
+              ],
+              "operation": "loadstream:head",
+              "note": "Decoded raw/WAV and explicit source formats/passthrough selected HEAD metadata. No body or URL; provider resolution opt-in."
+            },
+            {
+              "method": "OPTIONS",
+              "path": "/v4/loadstream",
+              "disposition": "excluded",
+              "note": "CORS negotiation belongs to HTTP transport."
+            }
+          ]
+        },
+        {
+          "source": "src/api/loadTracks.ts",
+          "blob": "819ccffd2f882952bb79c476f826b8c46ad29a1f",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/loadtracks",
+              "disposition": "sdk",
+              "sdk": [
+                "loadTracks"
+              ]
+            }
+          ]
+        },
+        {
+          "source": "src/api/meaning.ts",
+          "blob": "98fd824193e33366c04ca327a7cbb05dbcd7146f",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/meaning",
+              "disposition": "sdk",
+              "sdk": [
+                "getNodeLinkMeaning"
+              ],
+              "operation": "meaning"
+            }
+          ]
+        },
+        {
+          "source": "src/api/metrics.ts",
+          "blob": "db44c02386bf50a5adf96b4cccae0980cd0dcd7a",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/metrics",
+              "disposition": "sdk",
+              "sdk": [
+                "getNodeLinkMetrics"
+              ],
+              "operation": "metrics"
+            }
+          ]
+        },
+        {
+          "source": "src/api/profiler.ts",
+          "blob": "3887164bdcc74eb4dd05dc6771f30fc2f24bad28",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/profiler",
+              "disposition": "sdk",
+              "sdk": [
+                "getNodeLinkProfilerStatus",
+                "collectNodeLinkProfilerSnapshots"
+              ],
+              "operation": "profiler:status",
+              "note": "Non-streaming status and bounded native SSE collection; allocation sampling excluded."
+            },
+            {
+              "method": "POST",
+              "path": "/v4/profiler",
+              "disposition": "partial",
+              "sdk": [
+                "runNodeLinkProfilerCommand",
+                "runNodeLinkProfilerSequence"
+              ],
+              "operation": "profiler:command",
+              "note": "Six bounded individual actions and both composite sequences. POST status has a GET equivalent. Inspector open/close and unsafe worker-selector fallback intentionally excluded."
+            },
+            {
+              "method": "GET",
+              "path": "/v4/profiler?stream=true",
+              "disposition": "sdk",
+              "note": "Explicit bounded read-only status streaming; no remote allocation sampling, raw messages or inspector.",
+              "sdk": [
+                "collectNodeLinkProfilerSnapshots"
+              ]
+            }
+          ]
+        },
+        {
+          "source": "src/api/profiler.file.ts",
+          "blob": "397a8676e9bd3bfb38ee15f0eb5c40f94324b43d",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/profiler/file",
+              "disposition": "excluded",
+              "note": "Raw diagnostic file access is intentionally not exposed."
+            }
+          ]
+        },
+        {
+          "source": "src/api/profiler.socket.ts",
+          "blob": "b9e989b3e2a0bac80fda914ad5e2eebe154f2fc5",
+          "routes": [
+            {
+              "method": "WS",
+              "path": "/v4/profiler/socket",
+              "disposition": "excluded",
+              "note": "Remote diagnostic inspector socket is intentionally not exposed."
+            }
+          ]
+        },
+        {
+          "source": "src/api/profiler.ui.ts",
+          "blob": "48ef7b2f5e7cf05340b7e17f385a7742c1716fff",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/profiler/ui",
+              "disposition": "excluded",
+              "note": "Server-owned administrative UI, not an SDK operation."
+            }
+          ]
+        },
+        {
+          "source": "src/api/routeplanner.ts",
+          "blob": "9087ce323c405db595350dec926014f4752b8b61",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/routeplanner/status",
+              "disposition": "sdk",
+              "sdk": [
+                "getRoutePlannerSnapshot"
+              ]
+            },
+            {
+              "method": "POST",
+              "path": "/v4/routeplanner/free/address",
+              "disposition": "sdk",
+              "sdk": [
+                "freeRoutePlannerAddress"
+              ]
+            },
+            {
+              "method": "POST",
+              "path": "/v4/routeplanner/free/all",
+              "disposition": "sdk",
+              "sdk": [
+                "freeAllRoutePlannerAddresses"
+              ]
+            }
+          ]
+        },
+        {
+          "source": "src/api/sessions.id.ts",
+          "blob": "87fe38413564f1174751acb15f858919dea7ebf6",
+          "routes": [
+            {
+              "method": "PATCH",
+              "path": "/v4/sessions/:sessionId",
+              "disposition": "sdk",
+              "sdk": [
+                "patchSession"
+              ]
+            }
+          ]
+        },
+        {
+          "source": "src/api/sessions.id.groups.ts",
+          "blob": "062ee4b6aa609dc0159f10e817d7ba7b6255ddb7",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/sessions/:sessionId/groups",
+              "disposition": "sdk",
+              "sdk": [
+                "getGroups"
+              ],
+              "operation": "groups:list"
+            },
+            {
+              "method": "GET",
+              "path": "/v4/sessions/:sessionId/groups/:groupId",
+              "disposition": "sdk",
+              "sdk": [
+                "getGroup"
+              ],
+              "operation": "groups:get"
+            },
+            {
+              "method": "POST",
+              "path": "/v4/sessions/:sessionId/groups",
+              "disposition": "sdk",
+              "sdk": [
+                "createGroup"
+              ],
+              "operation": "groups:create"
+            },
+            {
+              "method": "PATCH",
+              "path": "/v4/sessions/:sessionId/groups/:groupId",
+              "disposition": "sdk",
+              "sdk": [
+                "updateGroup"
+              ],
+              "operation": "groups:update"
+            },
+            {
+              "method": "DELETE",
+              "path": "/v4/sessions/:sessionId/groups/:groupId",
+              "disposition": "sdk",
+              "sdk": [
+                "deleteGroup"
+              ],
+              "operation": "groups:delete"
+            }
+          ]
+        },
+        {
+          "source": "src/api/sessions.id.players.ts",
+          "blob": "3ae372e42c014efb03774164c2143f9ae9ea06f9",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/sessions/:sessionId/players",
+              "disposition": "sdk",
+              "sdk": [
+                "getPlayers"
+              ]
+            },
+            {
+              "method": "GET",
+              "path": "/v4/sessions/:sessionId/players/:guildId",
+              "disposition": "sdk",
+              "sdk": [
+                "getPlayer"
+              ]
+            },
+            {
+              "method": "PATCH",
+              "path": "/v4/sessions/:sessionId/players/:guildId",
+              "disposition": "sdk",
+              "sdk": [
+                "updatePlayer"
+              ]
+            },
+            {
+              "method": "DELETE",
+              "path": "/v4/sessions/:sessionId/players/:guildId",
+              "disposition": "sdk",
+              "sdk": [
+                "destroyPlayer"
+              ]
+            }
+          ]
+        },
+        {
+          "source": "src/api/sessions.id.players.id.lyrics.subscribe.ts",
+          "blob": "fb2234ce8f7bfb918704378b41d0f62b5f7140b9",
+          "routes": [
+            {
+              "method": "POST",
+              "path": "/v4/sessions/:sessionId/players/:guildId/lyrics/subscribe",
+              "disposition": "sdk",
+              "sdk": [
+                "subscribeLyrics"
+              ],
+              "operation": "lyrics:subscribe"
+            },
+            {
+              "method": "DELETE",
+              "path": "/v4/sessions/:sessionId/players/:guildId/lyrics/subscribe",
+              "disposition": "sdk",
+              "sdk": [
+                "unsubscribeLyrics"
+              ],
+              "operation": "lyrics:unsubscribe"
+            }
+          ]
+        },
+        {
+          "source": "src/api/sessions.id.players.id.mix.ts",
+          "blob": "bd7b572dca0b096aeb8e9f85086d8d7cdf04694c",
+          "routes": [
+            {
+              "method": "POST",
+              "path": "/v4/sessions/:sessionId/players/:guildId/mix",
+              "disposition": "sdk",
+              "sdk": [
+                "addMixLayer"
+              ],
+              "operation": "mix:add"
+            },
+            {
+              "method": "GET",
+              "path": "/v4/sessions/:sessionId/players/:guildId/mix",
+              "disposition": "sdk",
+              "sdk": [
+                "getMixLayers"
+              ],
+              "operation": "mix:list"
+            }
+          ]
+        },
+        {
+          "source": "src/api/sessions.id.players.id.mix.id.ts",
+          "blob": "f5148c08a814fbdb3411aff2eaab77c0f68f757e",
+          "routes": [
+            {
+              "method": "PATCH",
+              "path": "/v4/sessions/:sessionId/players/:guildId/mix/:mixId",
+              "disposition": "sdk",
+              "sdk": [
+                "updateMixLayerVolume"
+              ],
+              "operation": "mix:update"
+            },
+            {
+              "method": "DELETE",
+              "path": "/v4/sessions/:sessionId/players/:guildId/mix/:mixId",
+              "disposition": "sdk",
+              "sdk": [
+                "removeMixLayer"
+              ],
+              "operation": "mix:remove"
+            }
+          ]
+        },
+        {
+          "source": "src/api/sessions.id.players.id.sponsorblock.ts",
+          "blob": "829540bb8f9b0e33b2b73237610d09f46c45a2ad",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/sessions/:sessionId/players/:guildId/sponsorblock",
+              "disposition": "sdk",
+              "sdk": [
+                "getSponsorBlock"
+              ],
+              "operation": "sponsorblock:get"
+            },
+            {
+              "method": "PATCH",
+              "path": "/v4/sessions/:sessionId/players/:guildId/sponsorblock",
+              "disposition": "sdk",
+              "sdk": [
+                "updateSponsorBlock"
+              ],
+              "operation": "sponsorblock:update"
+            },
+            {
+              "method": "POST",
+              "path": "/v4/sessions/:sessionId/players/:guildId/sponsorblock",
+              "disposition": "sdk",
+              "sdk": [
+                "setSponsorBlockSegments"
+              ],
+              "operation": "sponsorblock:segments"
+            },
+            {
+              "method": "DELETE",
+              "path": "/v4/sessions/:sessionId/players/:guildId/sponsorblock",
+              "disposition": "sdk",
+              "sdk": [
+                "clearSponsorBlock"
+              ],
+              "operation": "sponsorblock:clear"
+            }
+          ]
+        },
+        {
+          "source": "src/api/sources.health.ts",
+          "blob": "e86e00e7b5458e29a697d346849cc6b243a9215c",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/sources/health",
+              "disposition": "sdk",
+              "sdk": [
+                "getSourceHealth"
+              ],
+              "operation": "source-health"
+            }
+          ]
+        },
+        {
+          "source": "src/api/stats.ts",
+          "blob": "d8af94f905fb68966032f7bdac0e22a343cfc3fc",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/stats",
+              "disposition": "sdk",
+              "sdk": [
+                "getStats"
+              ]
+            }
+          ]
+        },
+        {
+          "source": "src/api/trackstream.ts",
+          "blob": "c7a7e19b8267d2a169668eb94b273c107d1351c5",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/trackstream",
+              "disposition": "sdk",
+              "sdk": [
+                "getNodeLinkTrackStreamInfo"
+              ],
+              "operation": "trackstream"
+            }
+          ]
+        },
+        {
+          "source": "src/api/version.ts",
+          "blob": "0f6f979105f7bee07ad94ee04196ac689f12a097",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/version",
+              "disposition": "sdk",
+              "sdk": [
+                "getVersion"
+              ]
+            }
+          ]
+        },
+        {
+          "source": "src/api/workers.ts",
+          "blob": "dd9e976db6d6538e039232985323a1fbccb1ab46",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/workers",
+              "disposition": "sdk",
+              "sdk": [
+                "getNodeLinkWorkerSnapshots"
+              ],
+              "operation": "workers:get"
+            },
+            {
+              "method": "PATCH",
+              "path": "/v4/workers",
+              "disposition": "sdk",
+              "sdk": [
+                "terminateNodeLinkWorker"
+              ],
+              "operation": "workers:patch"
+            }
+          ]
+        },
+        {
+          "source": "src/api/youtube.config.ts",
+          "blob": "b9add0c662ad1dd715cd1b704d1ebaf0eddd426e",
+          "routes": [
+            {
+              "method": "GET",
+              "path": "/v4/youtube/config",
+              "disposition": "sdk",
+              "sdk": [
+                "getNodeLinkYoutubeConfig"
+              ],
+              "operation": "youtube:config:get"
+            },
+            {
+              "method": "PATCH",
+              "path": "/v4/youtube/config",
+              "disposition": "sdk",
+              "sdk": [
+                "updateNodeLinkYoutubeConfig"
+              ],
+              "operation": "youtube:config:update"
+            }
+          ]
+        },
+        {
+          "source": "src/api/youtube.oauth.ts",
+          "blob": "4780da8a32761a5f4be3915621a4244ba26e4672",
+          "routes": [
+            {
+              "method": "POST",
+              "path": "/v4/youtube/oauth",
+              "disposition": "sdk",
+              "sdk": [
+                "exchangeNodeLinkYoutubeOAuth"
+              ],
+              "operation": "youtube:oauth"
+            },
+            {
+              "method": "GET",
+              "path": "/v4/youtube/oauth",
+              "disposition": "excluded",
+              "note": "Prefer POST to avoid credentials in query strings."
+            }
+          ]
+        }
+      ],
+      "gateway": {
+        "source": "src/constants.ts",
+        "blob": "d606153d6cbdaae71f258d2fd07b0937c9a4c714",
+        "declaredEvents": [
+          "WebSocketClosedEvent",
+          "TrackEndEvent",
+          "TrackStartEvent",
+          "TrackStuckEvent",
+          "TrackExceptionEvent",
+          "SponsorBlockSegmentsLoadedEvent",
+          "SponsorBlockSegmentSkippedEvent",
+          "playerUpdate",
+          "ConnectionStatusEvent",
+          "VolumeChangedEvent",
+          "FiltersChangedEvent",
+          "SeekEvent",
+          "PauseEvent",
+          "PlayerCreatedEvent",
+          "PlayerDestroyedEvent",
+          "PlayerReconnectingEvent",
+          "PlayerConnectedEvent",
+          "MixStartedEvent",
+          "MixEndedEvent",
+          "EternalBoxInfoEvent",
+          "EternalBoxJumpEvent",
+          "StreamMetadataEvent",
+          "SourceHealthSnapshotEvent",
+          "SourceHealthChangeEvent"
+        ],
+        "additionalProtocolOperations": [
+          "ready",
+          "stats"
+        ],
+        "additionalAuditedEvents": [
+          "LyricsFoundEvent",
+          "LyricsLineEvent",
+          "LyricsNotFoundEvent"
+        ]
+      },
+      "profilerPostActions": [
+        {
+          "action": "forceGc",
+          "disposition": "sdk",
+          "sdk": "runNodeLinkProfilerCommand"
+        },
+        {
+          "action": "cpuStart",
+          "disposition": "sdk",
+          "sdk": "runNodeLinkProfilerCommand"
+        },
+        {
+          "action": "cpuStop",
+          "disposition": "sdk",
+          "sdk": "runNodeLinkProfilerCommand"
+        },
+        {
+          "action": "heapSamplingStart",
+          "disposition": "sdk",
+          "sdk": "runNodeLinkProfilerCommand"
+        },
+        {
+          "action": "heapSamplingStop",
+          "disposition": "sdk",
+          "sdk": "runNodeLinkProfilerCommand"
+        },
+        {
+          "action": "heapSnapshot",
+          "disposition": "sdk",
+          "sdk": "runNodeLinkProfilerCommand"
+        },
+        {
+          "action": "all",
+          "disposition": "sdk",
+          "sdk": "runNodeLinkProfilerSequence"
+        },
+        {
+          "action": "allocTop",
+          "disposition": "sdk",
+          "sdk": "runNodeLinkProfilerSequence"
+        },
+        {
+          "action": "status",
+          "disposition": "alias",
+          "sdk": "getNodeLinkProfilerStatus",
+          "note": "SDK chooses read-only GET status."
+        },
+        {
+          "action": "openInspector",
+          "disposition": "excluded",
+          "note": "Remote inspector listener and arbitrary host/port are outside SDK scope."
+        },
+        {
+          "action": "closeInspector",
+          "disposition": "excluded",
+          "note": "Inspector ownership is server/operator controlled; no remote inspector lifecycle."
+        }
+      ]
+    }
+  },
+  "experimental": [
+    {
+      "backend": "nodelink",
+      "method": "GET",
+      "path": "/v4/loadmedia",
+      "operation": "loadmedia",
+      "sdk": [
+        "loadMedia"
+      ],
+      "note": "Optional extension, absent from the pinned 3.10.0 route tree; never counted as released coverage."
+    }
+  ]
+}

@@ -17,6 +17,18 @@ on:
       - 'src/entities/Player.ts'
       - 'src/typings/Interfaces.ts'
       - 'index.ts'
+  pull_request:
+    branches: [dev]
+    paths:
+      - '.github/workflows/nodelink-proposals.yml'
+      - 'scripts/test-nodelink-proposal.cjs'
+      - 'src/backends/NodeLink*'
+      - 'src/entities/Track.ts'
+      - 'src/entities/Node.ts'
+      - 'src/entities/Rest.ts'
+      - 'src/entities/Player.ts'
+      - 'src/typings/Interfaces.ts'
+      - 'index.ts'
 permissions:
   contents: read
 jobs:
@@ -52,6 +64,18 @@ jobs:
           - proposal: '267-merged'
             repository: PerformanC/NodeLink
             revision: e7a7b1644cfa5f97e08c48494a88d8ac544f0453
+          - proposal: '266-release'
+            repository: PerformanC/NodeLink
+            revision: c7769333e72a57d287de7fe7c3e7a9b98cd7ab10
+            use_release_dist: true
+          - proposal: '267-release'
+            repository: PerformanC/NodeLink
+            revision: c7769333e72a57d287de7fe7c3e7a9b98cd7ab10
+            use_release_dist: true
+          - proposal: 'collection-release'
+            repository: PerformanC/NodeLink
+            revision: c7769333e72a57d287de7fe7c3e7a9b98cd7ab10
+            use_release_dist: true
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,6 +99,7 @@ jobs:
           EXPECTED_REVISION: ${{ matrix.revision }}
         run: test "$(git rev-parse HEAD)" = "$EXPECTED_REVISION"
       - name: Install and compile independent NodeLink checkout
+        if: ${{ !matrix.use_release_dist }}
         working-directory: .runtime/nodelink-proposal
         run: |
           npm install --ignore-scripts --no-audit --no-fund

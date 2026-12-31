@@ -1,4 +1,6 @@
 import type { Node } from '../entities/Node';
+import { systemLoadPressure } from './NodeLoadMetrics';
+import { recoveryPressure } from './RecoveryPressure';
 
 /** Costs use players, CPU/memory ratios, milliseconds and configured priority respectively. */
 export type NodeScoreWeights = Partial<Record<'players' | 'cpu' | 'memory' | 'latency' | 'priority', number>>;
@@ -13,8 +15,8 @@ export function validateScoreWeights(weights: NodeScoreWeights): void {
     }
 }
 
-/** No timers, network probes, retained nodes or inferred measurements. */
-export function weightedNodeScore(node: Node, weights: NodeScoreWeights, maxAgeMs: number, now: number): number {
+/** No timers or network probes; player costs include a separate local scheduling hint. */
+export function weightedNodeScore(node: Node, weights: NodeScoreWeights, maxAgeMs: number, now: number, maxLatencyAgeMs = 65000): number {
     let cost = 0;
     for (const key of keys) {
         const weight = weights[key] ?? 0;
@@ -25,15 +27,28 @@ export function weightedNodeScore(node: Node, weights: NodeScoreWeights, maxAgeM
         const stats = node.stats;
         let value: number | undefined;
         switch (key) {
-            case 'players': value = stats?.players; break;
-            case 'cpu': value = stats?.cpu?.systemLoad; break;
+            case 'players': {
+                const players = stats?.players;
+                value = typeof players === 'number' && Number.isFinite(players) && players >= 0 ? players + recoveryPressure(node, now) : undefined;
+                break;
+            }
+            case 'cpu': value = systemLoadPressure(node); break;
             case 'memory': {
                 const memory = stats?.memory;
                 value = memory && Number.isFinite(memory.allocated) && memory.allocated > 0 &&
                     Number.isFinite(memory.used) && memory.used >= 0 ? memory.used / memory.allocated : undefined;
                 break;
             }
-            case 'latency': value = node.latency; break;
+            case 'latency': {
+                // Core Node exposes measurement provenance. Preserve the historical
+                // structural node contract when a caller only supplies latency.
+                if ('latencyMeasuredAt' in node) {
+                    const at = node.latencyMeasuredAt;
+                    if (typeof at !== 'number' || !Number.isFinite(at) || at < 0 || at > now || now - at > maxLatencyAgeMs) return Infinity;
+                }
+                value = node.latency;
+                break;
+            }
             case 'priority': value = node.priority ?? 0; break;
         }
         if (typeof value !== 'number' || !Number.isFinite(value) || key !== 'priority' && value < 0) return Infinity;

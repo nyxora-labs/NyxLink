@@ -1,12 +1,13 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/SebasLoadJs/NyxLink/dev/assets/nyxlink_banner.png" alt="NyxLink — A modern Lavalink &amp; NodeLink client for Discord bots" width="100%">
+  <img src="../assets/nyxlink_banner.png" alt="NyxLink — A modern Lavalink &amp; NodeLink client for Discord bots" width="100%">
 </p>
 
-<h1 align="center">NyxLink</h1>
+<h1 align="center">✦ NyxLink</h1>
+<p align="center"><sub>ＮＹＸＯＲＡ　ＬＡＢＳ · Audio SDK</sub></p>
 <p align="center"><a href="../README.md">English · Main README</a></p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/SebasLoadJs/NyxLink/dev/assets/nyxlink-wave.svg" alt="NyxLink · Audio client for Discord" width="600">
+  <img src="../assets/nyxlink-wave.svg" alt="NyxLink · Audio client for Discord" width="600">
 </p>
 
 <p align="center">
@@ -16,8 +17,10 @@
 
 <p align="center">
   <a href="https://www.npmjs.com/package/nyxlink"><img src="https://img.shields.io/npm/v/nyxlink?style=flat-square&amp;color=818cf8&amp;label=npm" alt="Versión publicada en npm"></a>
+  <a href="https://www.npmjs.com/package/nyxlink?activeTab=versions"><img src="https://img.shields.io/npm/v/nyxlink/next?style=flat-square&amp;label=next&amp;color=6366f1" alt="Canal next"></a>
+  <a href="https://www.npmjs.com/package/nyxlink?activeTab=versions"><img src="https://img.shields.io/npm/v/nyxlink/dev?style=flat-square&amp;label=dev&amp;color=c4b5fd" alt="Canal dev"></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%3E%3D22.12.0-43853d?style=flat-square" alt="Node.js 22.12 o superior"></a>
-  <a href="https://github.com/SebasLoadJs/NyxLink/actions/workflows/pr.yml"><img src="https://github.com/SebasLoadJs/NyxLink/actions/workflows/pr.yml/badge.svg?branch=dev" alt="Estado de CI"></a>
+  <a href="https://github.com/nyxora-labs/NyxLink/actions/workflows/pr.yml"><img src="https://github.com/nyxora-labs/NyxLink/actions/workflows/pr.yml/badge.svg?branch=dev" alt="Estado de CI"></a>
   <a href="../docs/api-generated.md"><img src="https://img.shields.io/badge/TypeScript-types%20included-3178c6?style=flat-square" alt="Declaraciones TypeScript incluidas"></a>
   <a href="../LICENSE"><img src="https://img.shields.io/badge/license-OSL--3.0-a78bfa?style=flat-square" alt="Licencia OSL-3.0"></a>
 </p>
@@ -28,7 +31,7 @@
   <a href="#reproduccion">Reproducción</a> ·
   <a href="#aurora">Aurora</a> ·
   <a href="#documentacion">Documentación</a> ·
-  <a href="https://github.com/SebasLoadJs/NyxLink/releases">Releases</a>
+  <a href="https://github.com/nyxora-labs/NyxLink/releases">Releases</a>
 </p>
 
 ---
@@ -73,13 +76,31 @@ Para integrar Discord.js:
 npm install discord.js@14
 ```
 
-Consulta las [versiones publicadas en npm](https://www.npmjs.com/package/nyxlink) y los [releases de GitHub](https://github.com/SebasLoadJs/NyxLink/releases). La rama `v5.3` conserva la versión estable 5.3; `dev` desarrolla NyxLink 5.4. La versión de desarrollo del repositorio no implica que ese paquete ya esté publicado en npm. Un tag Git no equivale a una publicación en npm.
+Consulta las [versiones publicadas en npm](https://www.npmjs.com/package/nyxlink) y los [releases de GitHub](https://github.com/nyxora-labs/NyxLink/releases). La rama `v5.3` conserva la versión estable 5.3; `dev` desarrolla NyxLink 5.4. La versión de desarrollo del repositorio no implica que ese paquete ya esté publicado en npm. Un tag Git no equivale a una publicación en npm.
+
+### ✦ Estado de 5.4
+
+| Canal | Instalación |
+| --- | --- |
+| Estable | `npm install nyxlink` |
+| Release candidate | `npm install nyxlink@next` |
+| Desarrollo | `npm install nyxlink@dev` |
+
+Esta revisión prepara **5.4.0-dev.2**, sin afirmar que ya se publicó. Consultar los indicadores del registro para conocer las versiones reales.
+
+| Backend | Evidencia |
+| --- | --- |
+| Lavalink 4.3.0 | `████████████` 12/12 perfiles de plugins del runtime publicado |
+| NodeLink 3.10.0 | Integración REST/WS, extensiones y streaming |
+| Fork experimental WAV | 17/17 pruebas aisladas; no es una corrección oficial del servidor |
+
+La versión histórica de Lavalink 4.2.2 conserva una incompatibilidad nativa XM. En NodeLink oficial persiste el defecto WAV; la corrección experimental está acotada a 30 segundos. Las pruebas de voz real, proveedores y soak continuo siguen separadas. [Inventario y versiones exactas](released-backends-2026-12.md) · [Incidente seek](nodelink-seek-incident.md) · [CI](https://github.com/nyxora-labs/NyxLink/actions).
 
 ### Desarrollo de 5.4
 
 La línea 5.4 incorpora contratos opcionales de metadata multimedia, consultas MusicBrainz/Fanart.tv, visualización y análisis musical, telemetría de procesamiento de audio y eventos de letras avanzados. Son compatibles con las propuestas de NodeLink en revisión; no presuponen soporte en nodos antiguos. Consulta el [estado de integración](../docs/nodelink-5.4-upstream-audit.md).
 
-También incorpora diagnósticos, codificación, streaming y métricas nativas tipadas; operaciones administrativas con autorización explícita; y un registro de rutas, respuestas binarias y eventos personalizados vinculado al ciclo de vida de las extensiones. La [matriz de plugins reales](https://github.com/SebasLoadJs/NyxLink/actions/workflows/lavalink-plugin-matrix.yml) separa instalación/protocolo de disponibilidad real de proveedores y escucha en Discord. Consulta el [inventario de API](backend-api-coverage.md) y la [guía de plugins personalizados](custom-backend-plugins.md).
+También incorpora diagnósticos, codificación, streaming y métricas nativas tipadas; operaciones administrativas con autorización explícita; y un registro de rutas, respuestas binarias y eventos personalizados vinculado al ciclo de vida de las extensiones. La [matriz de plugins reales](https://github.com/nyxora-labs/NyxLink/actions/workflows/lavalink-plugin-matrix.yml) separa instalación/protocolo de disponibilidad real de proveedores y escucha en Discord. Consulta el [inventario de API](backend-api-coverage.md) y la [guía de plugins personalizados](custom-backend-plugins.md).
 
 <a name="inicio-rapido"></a>
 
@@ -333,7 +354,7 @@ Todos los eventos y argumentos se definen en [IManagerEvents](../src/typings/Int
 ## 🛠️ Desarrollo
 
 ```sh
-git clone https://github.com/SebasLoadJs/NyxLink.git
+git clone https://github.com/nyxora-labs/NyxLink.git
 cd NyxLink
 corepack pnpm install --frozen-lockfile
 pnpm run build
@@ -343,7 +364,7 @@ pnpm run test:package
 pnpm run pack:check
 ```
 
-Los tests de integración de backends y plugins requieren Linux y Docker o Podman. Consulta los [resultados de CI de dev](https://github.com/SebasLoadJs/NyxLink/actions?query=branch%3Adev), la [matriz de compatibilidad](../docs/backend-compatibility.md) y la [aceptación de audio real](../docs/pending-real-world-acceptance.md). Los contratos implementados en desarrollo no implican que todos los proveedores estén operativos ni que las nuevas funciones estén publicadas en npm.
+Los tests de integración de backends y plugins requieren Linux y Docker o Podman. Consulta los [resultados de CI de dev](https://github.com/nyxora-labs/NyxLink/actions?query=branch%3Adev), la [matriz de compatibilidad](../docs/backend-compatibility.md) y la [aceptación de audio real](../docs/pending-real-world-acceptance.md). Los contratos implementados en desarrollo no implican que todos los proveedores estén operativos ni que las nuevas funciones estén publicadas en npm.
 
 ## 📄 Licencia
 
@@ -352,7 +373,7 @@ Mantenido por [SebasLoadJs](https://github.com/SebasLoadJs), bajo la licencia [O
 Derivado de [Moonlink.js](https://github.com/Ecliptia/moonlink.js), de 1Lucas1apk y sus colaboradores. Las atribuciones y modificaciones se conservan en [NOTICE.md](../NOTICE.md).
 
 <p align="center">
-  <a href="https://github.com/SebasLoadJs/NyxLink/issues">Issues</a> ·
-  <a href="https://github.com/SebasLoadJs/NyxLink/releases">Releases</a> ·
+  <a href="https://github.com/nyxora-labs/NyxLink/issues">Issues</a> ·
+  <a href="https://github.com/nyxora-labs/NyxLink/releases">Releases</a> ·
   <a href="https://www.npmjs.com/package/nyxlink">npm</a>
 </p>

@@ -1,33 +1,44 @@
-import { readNodeLinkOAuthTokens, type NodeLinkOAuthTokens, nodeLinkMediaQuery, readNodeLinkMeaningResult, readNodeLinkChapters, type NodeLinkMeaningResult, readNodeLinkConnectionSnapshot, nodeLinkEncodeInput, readNodeLinkEncodedTrack, readNodeLinkEncodedTracks, type NodeLinkConnectionSnapshot, type NodeLinkTrackEncodeInput, nodeLinkMetricsHeader, type NodeLinkMetricsOptions, backendRestTimeout, readBackendInfoSnapshot, nodeLinkTrackStreamParameters, readNodeLinkTrackStreamInfo, type BackendInfoSnapshot, type BackendInfoOptions, type NodeLinkTrackStreamOptions, type NodeLinkTrackStreamInfo } from '../backends/BackendRestContracts';
+import { profilerSequenceRequest, readProfilerSequenceResult, type NodeLinkProfilerSequenceOptions, type NodeLinkProfilerSequenceResult } from '../backends/NodeLinkProfilerSequence';
+import { profilerStreamQuery, collectProfilerStream, type NodeLinkProfilerStreamOptions, type NodeLinkProfilerStreamSample } from '../backends/NodeLinkProfilerStream';
+import { sourceStreamHeadQuery, readSourceStreamHeadInfo, type NodeLinkSourceStreamHeadOptions, type NodeLinkSourceStreamHeadInfo } from '../backends/NodeLinkSourceStreamHead';
+import { decodedStreamQuery, readDecodedStreamInfo, type NodeLinkDecodedStreamOptions, type NodeLinkDecodedStreamInfo } from '../backends/NodeLinkDecodedStream';
+import { readBackendPlayerSnapshot, type BackendPlayerSnapshot } from '../backends/BackendPlayerSnapshot';
+import { readRoutePlannerSnapshot, routePlannerAddress, type RoutePlannerSnapshot } from '../backends/RoutePlannerContracts';
+import { readNodeLinkOAuthTokens, type NodeLinkOAuthTokens, nodeLinkMediaQuery, readNodeLinkMeaningResult, readNodeLinkChapters, type NodeLinkMeaningResult, readNodeLinkConnectionSnapshot, nodeLinkEncodeInput, readNodeLinkEncodedTrack, readNodeLinkEncodedTracks, type NodeLinkConnectionSnapshot, type NodeLinkTrackEncodeInput, nodeLinkMetricsHeader, type NodeLinkMetricsOptions, lavalinkMetricsEndpoint, type LavalinkMetricsOptions, backendRestTimeout, readBackendInfoSnapshot, nodeLinkTrackStreamParameters, readNodeLinkTrackStreamInfo, type BackendInfoSnapshot, type BackendInfoOptions, type NodeLinkTrackStreamOptions, type NodeLinkTrackStreamInfo } from '../backends/BackendRestContracts';
 import { javaTimedLyricsSearchPath, lyricsKtVideoPath, lyricsKtSearchPath, lyricsKtTimeout, readLyricsKtResult, readLyricsKtSearch, type LyricsKtOptions, type LyricsKtResult, type LyricsKtSearchTrack } from '../backends/LyricsKtContracts';
 import { assertNodeLinkAdmin, readNodeLinkYoutubeConfig, nodeLinkYoutubeConfigBody, readNodeLinkYoutubeConfigAcknowledgement, nodeLinkWorkerTerminationBody, readNodeLinkWorkerTermination, type NodeLinkAdminOptions, type NodeLinkYoutubeConfig, type NodeLinkYoutubeConfigUpdate, type NodeLinkYoutubeConfigAcknowledgement, type NodeLinkWorkerTarget, type NodeLinkWorkerTerminationOptions, type NodeLinkWorkerTermination } from '../backends/NodeLinkAdminContracts';
 import { profilerCommandBody, readProfilerCommandResult, type NodeLinkProfilerCommandOptions, type NodeLinkProfilerCommandResult, profilerQuery, diagnosticsTimeout, readNodeLinkProfilerSnapshot, readNodeLinkWorkerSnapshots, type NodeLinkProfilerOptions, type NodeLinkProfilerSnapshot, type NodeLinkWorkerSnapshot } from '../backends/NodeLinkDiagnostics';
-import { hlsCreateQuery, hlsReadQuery, hlsTimeout, validateHlsManifest, type NodeLinkHlsOptions, type NodeLinkHlsReadOptions, type NodeLinkHlsManifest } from '../backends/NodeLinkHlsContracts';
+import { hlsCreateQuery, hlsReadQuery, hlsHeadQuery, hlsCreateHeadQuery, readHlsResourceInfo, type NodeLinkHlsResource, type NodeLinkHlsResourceInfo, type NodeLinkHlsHeadCreateOptions, type NodeLinkHlsCreatedResourceInfo, hlsTimeout, validateHlsManifest, validateHlsFragment, type NodeLinkHlsOptions, type NodeLinkHlsReadOptions, type NodeLinkHlsManifest } from '../backends/NodeLinkHlsContracts';
 import { assertYoutubeAdmin, youtubeTimeout, youtubeConfig, youtubeConfigBody, youtubeOAuthPath, youtubeOAuthToken, youtubeStreamPath, type LavalinkYoutubeAdminOptions, type LavalinkYoutubeConfig, type LavalinkYoutubeConfigUpdate, type LavalinkYoutubeOAuthToken, type LavalinkYoutubeStreamOptions, type LavalinkYoutubeStream } from '../backends/LavalinkYoutubeContracts';
 import { renderBackendPluginPath, type BackendPluginRoute, type BackendPluginRequest, type BackendPluginBinaryResponse } from '../backends/BackendPluginRoutes';
 import { mediaLookupQuery, validateMediaLookup, type NodeLinkMediaLookup, type NodeLinkMediaLookupResult } from '../backends/NodeLinkMediaLookup';
 import { sessionPath, playerPath } from '../backends/SessionPath';
+import { validatePlaybackRepairPatch, type PlaybackRepairPatch } from '../players/PlaybackRepair';
 import { nodeLinkDiscoveryIdentifier, type NodeLinkDiscoveryOptions } from '../backends/NodeLinkSearchContracts';
 import { hasLavaSearchPlugin, lavaSearchParameters, validateLavaSearch, type LavaSearchOptions, type LavaSearchResult } from '../backends/LavaSearchContracts';
 import { observeOperation } from '../observability/OpenTelemetry';
 import { getManagerLogRoute } from '../logging/ManagerLogRoute';
 import { requireGroupId, requireGuildId, groupCreateBody, groupPatchBody, validateGroup, validateGroups, validateGroupPatch, sponsorOptionsBody, sponsorSegmentsBody, validateSponsorState, type PlayerGroup, type GroupCreate, type GroupPatch, type GroupPatchResult, type SponsorBlockOptions, type SponsorBlockSegment, type SponsorBlockState } from '../backends/NodeLinkOrchestration';
-import { lyricsParameters, validateSourceHealth, validateNodeLinkStreamFormats, type LyricsRequestOptions, type SourceHealthResponse, type NodeLinkStreamFormats } from '../backends/NodeLinkContracts';
+import { lyricsParameters, validateNodeLinkLyrics, validateSourceHealth, validateNodeLinkStreamFormats, type LyricsRequestOptions, type SourceHealthResponse, type NodeLinkStreamFormats } from '../backends/NodeLinkContracts';
 import { hasLavaLyricsPlugin, lavaLyricsParameters, lavaLyricsPlayerParameters, validateLavaLyrics, type LavaLyricsData, type LavaLyricsOptions } from '../backends/LavaLyricsContracts';
 import { hasLavalinkSponsorBlockPlugin, lavalinkSponsorBlockPath, sponsorBlockCategoryBody, validateSponsorBlockCategories, type LavalinkSponsorBlockCategory } from '../backends/LavalinkSponsorBlockContracts';
 import type http from "node:http";
-import { validateLoadResponse, validateTrackResponse, validatePlayerRead, validatePlayerAcknowledgement, validateSessionResponse, ProtocolResponseError } from "../backends/ProtocolValidation";
+import { validateLoadResponse, validateTrackResponse, validatePlayerRead, validatePlayerAcknowledgement, validateSessionResponse, validateStatsResponse, ProtocolResponseError } from "../backends/ProtocolValidation";
 import { HttpError } from "../errors/HttpError";
 import type { BackendAdapter } from "../backends/BackendAdapter";
 import { resolveExtensionRoute, type ExtensionOperation, type ExtensionRouteParameters } from "../backends/ExtensionRoutes";
-import { preparePlayerUpdate, type PlayerUpdatePayload, type PlayerUpdateAcknowledgement, type SessionUpdateResponse } from "../backends/ProtocolContracts";
+import { preparePlayerUpdate, type PlayerUpdatePayload, type NodeLinkExtendedPlayerUpdate, type PlayerUpdateAcknowledgement, type SessionUpdateResponse } from "../backends/ProtocolContracts";
 import { FeatureUnavailableError } from "../errors/FeatureUnavailableError";
+import { PlayerOperationCancelledError } from "../errors/PlayerOperationCancelledError";
+import { readNodeLinkPlayerTelemetry, type NodeLinkPlayerTelemetry } from "../backends/NodeLinkPlayerTelemetry";
 import { makeRequest, makeStreamRequest, normalizeNodeLinkResponse, type NodeLinkResponse, type ResponseWithHeaders, nodeLinkOnlyError } from "../Util";
-import type { IChapter, IFilters, ILyricsData, ILyricsResponse, IMeaningResponse, INodeConnectionStatus } from "../typings/Interfaces";
+import type { IChapter, IFilters, ILyricsData, IMeaningResponse, INodeConnectionStatus } from "../typings/Interfaces";
 import { Node } from "./Node";
 import type { Player } from "./Player";
 import { IRESTLoadTracks, IRESTGetLyrics, IRESTGetPlayers, ITrack, INodeStats, IRoutePlannerStatus } from "../typings/Interfaces";
 import { playbackGuard } from '../players/PlaybackGuard';
+import { observeGuildAdmission } from '../backends/NodeLinkAdmission';
+import { prepareSessionPatch, preparePartialSessionPatch, type SessionPatchOptions, validateLoadStreamRange, normalizeBackendStats } from '../backends/ReleasedApiContracts';
 import { validateNodeLinkStreamResponse } from '../backends/NodeLinkStreamResponse';
 import { assertClientPcmSeekPosition, createClientPcmSeekStream } from '../backends/ClientPCMSeek';
 import { mixCreateBody, requireMixId, requireMixVolume, validateMixCreated, validateMixLayers, type MixLayerCreated, type MixLayersResponse } from '../backends/NodeLinkMixContracts';
@@ -139,13 +150,22 @@ export class Rest {
         return this.runFeatureRequest<T>(operation, params, options, validate);
     }
 
+    private circuitContext(): () => boolean {
+        const node = this.node, backend = node.backend, socket = node.socket, session = node.sessionId;
+        const registered = node.manager.nodes?.nodes?.get(node.identifier);
+        return () => !node.destroyed && !node.manager.destroyed && node.backend === backend &&
+            node.socket === socket && node.sessionId === session &&
+            node.manager.nodes?.nodes?.get(node.identifier) === registered;
+    }
+
     private async runFeatureRequest<T>(operation: ExtensionOperation, params: ExtensionRouteParameters, options: http.RequestOptions & { body?: any }, validate?: (response: unknown) => void): Promise<T> {
         const backend = this.node.backend, socket = this.node.socket, session = this.node.sessionId;
         const current = () => !this.node.destroyed && !this.node.manager.destroyed &&
             this.node.backend === backend && this.node.socket === socket && this.node.sessionId === session;
+        const attached = this.circuitContext();
         const route = this.extensionRoute(operation, params);
         const feature = route.feature;
-        if (!current()) throw new Error('Backend extension context changed');
+        if (!current() || !attached()) throw new Error('Backend extension context changed');
         // Ownership must win over capability checks for a stale guild writer.
         // Keep the captured context across the asynchronous lease check.
         if (params.guildId && route.method !== 'GET') {
@@ -157,18 +177,20 @@ export class Rest {
         const result = await this.node.circuit.run(async () => {
             if (!current()) throw new Error('Backend extension context changed');
             try {
-                return await this.request<T>(this.url + route.path, {
+                const response = await this.request<T>(this.url + route.path, {
                     ...options, method: route.method, throwOnError: true,
                     allowedOrigins: [new URL(this.url).origin],
                 }, 10000, 0, 1000, 0);
+                if (response === undefined) throw new Error('Backend did not acknowledge feature request');
+                validate?.(response);
+                return response;
             } catch (error) {
                 if (!current()) throw new Error('Backend extension context changed');
-                this.featureError(feature, error, backend, current);
+                observeGuildAdmission(error, backend, params.guildId, new URL(this.url + route.path).pathname);
+                this.featureError(feature, error, backend, () => current() && attached());
             }
-        });
-        if (!current()) throw new Error('Backend extension context changed');
-        if (result === undefined) throw new Error('Backend did not acknowledge feature request');
-        validate?.(result);
+        }, () => current() && attached());
+        if (!current() || !attached()) throw new Error('Backend extension context changed');
         backend?.recordFeature(feature, 'available');
         return result;
     }
@@ -315,7 +337,9 @@ export class Rest {
         guildId: string,
         categories?: LavalinkSponsorBlockCategory[]
     ): Promise<LavalinkSponsorBlockCategory[] | void> {
+        const attached = this.circuitContext();
         if (method !== 'GET') await this.node.manager.guildOwnership?.assertCurrent(guildId);
+        if (!attached()) throw new Error('Lavalink SponsorBlock context changed');
         const path = lavalinkSponsorBlockPath(this.node.sessionId, guildId);
         const body = method === 'PUT' ? sponsorBlockCategoryBody(categories!) : undefined;
         const backend = this.node.backend;
@@ -329,17 +353,18 @@ export class Rest {
             this.node.socket === socket && this.node.sessionId === session;
         const result = await this.node.circuit.run(async () => {
             try {
-                return await this.request<unknown>(this.url + path, {
+                const response = await this.request<unknown>(this.url + path, {
                     method, headers: method === 'PUT' ? this.jsonHeaders : this.authHeaders,
                     ...(method === 'PUT' ? { body } : {}), throwOnError: true
                 }, 10000, 0);
+                if (method === 'GET') validateSponsorBlockCategories(response);
+                if (response === undefined) throw new ProtocolResponseError('Lavalink SponsorBlock', 'response');
+                return response;
             } catch (error) {
-                this.featureError('lavalink:sponsorblock', error, backend, current);
+                this.featureError('lavalink:sponsorblock', error, backend, () => current() && attached());
             }
-        });
-        if (method === 'GET') validateSponsorBlockCategories(result);
-        if (result === undefined) throw new ProtocolResponseError('Lavalink SponsorBlock', 'response');
-        if (current()) backend.recordFeature('lavalink:sponsorblock', 'available');
+        }, () => current() && attached());
+        if (current() && attached()) backend.recordFeature('lavalink:sponsorblock', 'available');
         return method === 'GET' ? [...(result as LavalinkSponsorBlockCategory[])] : undefined;
     }
 
@@ -370,11 +395,28 @@ export class Rest {
         await this.featureRequest('sponsorblock:clear', { guildId }, { headers: this.authHeaders });
     }
 
+    private sessionReadContext(operation: string): { session: string; current: () => void } {
+        const node = this.node, session = node.sessionId, socket = node.socket, backend = node.backend;
+        const registered = node.manager.nodes.nodes.get(node.identifier);
+        // Validate session path immediately, including for legacy reads.
+        sessionPath(session);
+        const current = () => {
+            if (node.destroyed || node.manager.destroyed || node.sessionId !== session || node.socket !== socket ||
+                node.backend !== backend || node.manager.nodes.nodes.get(node.identifier) !== registered) {
+                throw new PlayerOperationCancelledError(operation);
+            }
+        };
+        current();
+        return { session: session!, current };
+    }
+
     public async getPlayers(): Promise<IRESTGetPlayers[] | null> {
-        const res = await this.request<unknown>(`${this.url}${sessionPath(this.node.sessionId)}/players`, {
+        const context = this.sessionReadContext('getPlayers');
+        const res = await this.request<unknown>(`${this.url}${sessionPath(context.session)}/players`, {
             method: "GET",
             headers: this.authHeaders
         });
+        context.current();
         if (res === undefined || res === null) return null;
         if (!Array.isArray(res)) throw new ProtocolResponseError('get players', 'player array');
         const players: IRESTGetPlayers[] = [];
@@ -385,29 +427,159 @@ export class Rest {
         return players;
     }
 
-    public async getPlayer(guildId: string): Promise<IRESTGetPlayers | null> {
-        const res = await this.request<unknown>(`${this.url}${playerPath(this.node.sessionId, guildId)}`, {
+    public getPlayer(guildId: string): Promise<IRESTGetPlayers | null>;
+    public getPlayer(guildId: string, options: BackendInfoOptions): Promise<IRESTGetPlayers | null>;
+    public async getPlayer(guildId: string, options?: BackendInfoOptions): Promise<IRESTGetPlayers | null> {
+        if (options !== undefined) {
+            requireGuildId(guildId);
+            const raw = await this.strictSessionRequest('GET', guildId, options);
+            validatePlayerRead(raw, guildId);
+            return raw;
+        }
+        const context = this.sessionReadContext('getPlayer');
+        const res = await this.request<unknown>(`${this.url}${playerPath(context.session, guildId)}`, {
             method: "GET",
             headers: this.authHeaders
         });
+        context.current();
         if (res === undefined || res === null) return null;
         validatePlayerRead(res, guildId);
         return res;
     }
 
-    public async updatePlayer(guildId: string, data: PlayerUpdatePayload, noReplace: boolean = false): Promise<PlayerUpdateAcknowledgement | null> {
+    /** Strict observation of one remote player without exposing voice credentials. */
+    public async getPlayerSnapshot(guildId: string, options: BackendInfoOptions = {}): Promise<BackendPlayerSnapshot> {
+        requireGuildId(guildId);
+        const backend = this.node.backend?.kind;
+        if (!backend) throw new FeatureUnavailableError('player:snapshot', 'unknown');
+        const context = this.sessionReadContext('getPlayerSnapshot');
+        const raw = await this.strictSessionRequest('GET', guildId, options);
+        context.current();
+        return readBackendPlayerSnapshot(backend, raw, guildId);
+    }
+
+    /** Strict, detached observations; duplicate guild identities are not ambiguous snapshots. */
+    public async getPlayerSnapshots(options: BackendInfoOptions = {}): Promise<BackendPlayerSnapshot[]> {
+        const backend = this.node.backend?.kind;
+        if (!backend) throw new FeatureUnavailableError('player:snapshot', 'unknown');
+        const context = this.sessionReadContext('getPlayerSnapshots');
+        const raw = await this.strictSessionRequest('GET', undefined, options);
+        context.current();
+        if (!Array.isArray(raw)) throw new ProtocolResponseError('player snapshots', 'player array');
+        const seen = new Set<string>();
+        return raw.map(row => {
+            const snapshot = readBackendPlayerSnapshot(backend, row);
+            if (seen.has(snapshot.guildId)) throw new ProtocolResponseError('player snapshots', 'duplicate guild identity');
+            seen.add(snapshot.guildId);
+            return snapshot;
+        });
+    }
+
+    /** Update only supplied fields. Empty patches read the native session configuration. */
+    public async patchSession(patch: SessionPatchOptions, options: BackendInfoOptions = {}): Promise<SessionUpdateResponse> {
+        const backend = this.node.backend?.kind;
+        if (!backend) throw new FeatureUnavailableError('session:patch', 'unknown');
+        const body = preparePartialSessionPatch(backend, patch);
+        const context = this.sessionReadContext('patchSession');
+        const raw = await this.strictSessionRequest('PATCH', undefined, options, body);
+        context.current();
+        validateSessionResponse(raw);
+        if (backend === 'lavalink' && !Number.isSafeInteger(raw.timeout)) throw new ProtocolResponseError('patch session', 'timeout');
+        if (body.resuming !== undefined && raw.resuming !== body.resuming ||
+            body.timeout !== undefined && raw.timeout !== body.timeout) throw new ProtocolResponseError('patch session', 'configuration acknowledgement');
+        return { resuming: raw.resuming, timeout: raw.timeout };
+    }
+
+    private async strictSessionRequest(method: 'GET' | 'PATCH', guildId: string | undefined, options: BackendInfoOptions,
+        body?: SessionPatchOptions): Promise<unknown> {
+        const context = this.sessionReadContext('session REST');
+        const path = method === 'PATCH' ? sessionPath(context.session) :
+            guildId === undefined ? sessionPath(context.session) + '/players' : playerPath(context.session, guildId);
+        const timeout = backendRestTimeout(options.timeoutMs);
+        options.signal?.throwIfAborted();
+        const response = await this.request<unknown>(this.url + path, {
+            method, headers: body === undefined ? this.authHeaders : this.jsonHeaders,
+            ...(body === undefined ? {} : { body }), signal: options.signal,
+            returnHeaders: true, includeStatusCode: true, throwOnError: true, allowedOrigins: [new URL(this.url).origin]
+        }, timeout, 0, 1000, 0);
+        options.signal?.throwIfAborted();
+        context.current();
+        if (!response || response.statusCode !== 200) throw new ProtocolResponseError('session REST', 'HTTP 200 acknowledgement');
+        return response.data;
+    }
+
+    /** Read optional native audio snapshots through the existing v4 player GET, not a new route. */
+    public async getPlayerTelemetry(guildId: string): Promise<NodeLinkPlayerTelemetry | undefined> {
+        const feature = 'player:telemetry';
+        this.node.assertFeature(feature);
+        requireGuildId(guildId);
+        const node = this.node, session = node.sessionId, backend = node.backend, socket = node.socket;
+        const registered = node.manager.nodes.nodes.get(node.identifier);
+        const active = () => !node.destroyed && !node.manager.destroyed && node.sessionId === session &&
+            node.backend === backend && node.socket === socket && node.manager.nodes.nodes.get(node.identifier) === registered;
+        const assertActive = () => { if (!active()) throw new PlayerOperationCancelledError(feature); };
+        assertActive();
+        let raw: IRESTGetPlayers | null;
+        try { raw = await this.getPlayer(guildId); }
+        catch (error) { assertActive(); throw error; }
+        assertActive();
+        const telemetry = readNodeLinkPlayerTelemetry(raw);
+        // A paused player or incompatible pipeline may not have a fresh sample.
+        // Missing or malformed data is not evidence that the endpoint is unavailable.
+        if (telemetry) {
+            backend?.recordFeature(feature, 'available');
+            if (telemetry.visualization) backend?.recordFeature('player:visualization', 'available');
+            if (telemetry.musicAnalysis) backend?.recordFeature('player:music-analysis', 'available');
+            if (telemetry.audioProcessing) backend?.recordFeature('player:audio-processing', 'available');
+        }
+        return telemetry;
+    }
+
+    public updatePlayer(guildId: string, data: PlayerUpdatePayload, noReplace?: boolean): Promise<PlayerUpdateAcknowledgement | null>;
+    public updatePlayer(guildId: string, data: NodeLinkExtendedPlayerUpdate, noReplace?: boolean): Promise<PlayerUpdateAcknowledgement | null>;
+    public async updatePlayer(guildId: string, data: NodeLinkExtendedPlayerUpdate, noReplace: boolean = false): Promise<PlayerUpdateAcknowledgement | null> {
         return this.updatePlayerRequest(guildId, data, noReplace);
     }
 
-    private async updatePlayerRequest(guildId: string, data: PlayerUpdatePayload, noReplace: boolean): Promise<PlayerUpdateAcknowledgement | null> {
+    /** @internal Strict, bounded repair PATCH: no retry or automatic 404 recovery. */
+    public async repairPlaybackSettings(guildId: string, patch: PlaybackRepairPatch,
+        options: { signal: AbortSignal; authorize: () => boolean; onDispatch: () => void }): Promise<PlayerUpdateAcknowledgement> {
         requireGuildId(guildId);
+        const node = this.node, attached = this.circuitContext(), session = node.sessionId;
+        const path = playerPath(session, guildId);
+        const active = () => attached() && node.connected && !options.signal.aborted && options.authorize();
+        const assertActive = () => { if (!active()) throw new PlayerOperationCancelledError('playback repair'); };
+        assertActive();
+        validatePlaybackRepairPatch(node, patch);
+        const frozen = structuredClone(patch);
+        await node.manager.guildOwnership?.assertCurrent(guildId);
+        assertActive();
+        const payload = node.backend ? node.backend.preparePlayerUpdate(frozen) : preparePlayerUpdate('unknown', frozen);
+        const response = await node.circuit.run(async () => {
+            assertActive();
+            options.onDispatch();
+            const result = await this.request<unknown>(this.url + path, {
+                method: 'PATCH', headers: this.jsonHeaders, body: payload, signal: options.signal,
+                returnHeaders: true, includeStatusCode: true, throwOnError: true, allowedOrigins: [new URL(this.url).origin]
+            }, 2000, 0, 1000, 0);
+            if (!result || result.statusCode !== 200) throw new ProtocolResponseError('playback repair', 'HTTP 200 acknowledgement');
+            validatePlayerAcknowledgement(result.data, guildId);
+            return result.data;
+        }, active);
+        assertActive();
+        return response;
+    }
+
+    private async updatePlayerRequest(guildId: string, data: NodeLinkExtendedPlayerUpdate, noReplace: boolean): Promise<PlayerUpdateAcknowledgement | null> {
+        requireGuildId(guildId);
+        if (typeof noReplace !== 'boolean') throw new TypeError('Invalid noReplace query flag');
         const requestSession = this.node.sessionId;
         const requestBackend = this.node.backend;
         const requestSocket = this.node.socket;
+        const attached = this.circuitContext();
         playerPath(requestSession, guildId);
         await this.node.manager.guildOwnership?.assertCurrent(guildId);
-        if (this.node.destroyed || this.node.sessionId !== requestSession ||
-            this.node.backend !== requestBackend || this.node.socket !== requestSocket) throw new Error('Player update session changed');
+        if (!attached()) throw new Error('Player update session changed');
         const payload = this.node.backend ? this.node.backend.preparePlayerUpdate(data) : preparePlayerUpdate(this.node.isNodeLink ? 'nodelink' : 'unknown', data);
         const params = new URLSearchParams();
         if (noReplace) {
@@ -418,19 +590,31 @@ export class Rest {
         const session = this.node.sessionId;
 
         try {
-            const res = await this.node.circuit.run(() => this.request<unknown>(`${this.url}${playerPath(session, guildId)}?${params.toString()}`, {
-                method: "PATCH",
-                headers: this.jsonHeaders,
-                body: payload,
-                throwOnError: true
-            }, undefined, 0));
-            if (this.node.destroyed || this.node.sessionId !== requestSession ||
-                this.node.backend !== requestBackend || this.node.socket !== requestSocket) throw new Error('Player update session changed');
+            const pathname = playerPath(session, guildId);
+            const res = await this.node.circuit.run(async () => {
+                try {
+                    const response = await this.request<unknown>(`${this.url}${pathname}?${params.toString()}`, {
+                        method: "PATCH",
+                        headers: this.jsonHeaders,
+                        body: payload,
+                        throwOnError: true
+                    }, undefined, 0);
+                    if (response !== undefined && response !== null) validatePlayerAcknowledgement(response, guildId);
+                    else if (this.node.circuit.enabled) throw new ProtocolResponseError('update player', 'acknowledgement');
+                    return response;
+                } catch (error) {
+                    if (!this.node.destroyed && this.node.sessionId === requestSession &&
+                        this.node.backend === requestBackend && this.node.socket === requestSocket) {
+                        observeGuildAdmission(error, requestBackend, guildId, pathname);
+                    }
+                    throw error;
+                }
+            }, attached);
+            if (!attached()) throw new Error('Player update session changed');
             if (res === undefined || res === null) return null;
-            validatePlayerAcknowledgement(res, guildId);
-            return res;
+            return res as PlayerUpdateAcknowledgement;
         } catch (error) {
-            if (error instanceof HttpError && error.statusCode === 404 &&
+            if (error instanceof HttpError && error.statusCode === 404 && attached() &&
                 owner && !owner.destroyed && !this.node.destroyed && owner.node === this.node &&
                 this.node.manager.players.get(guildId) === owner && this.node.sessionId === session &&
                 this.node.backend === requestBackend && this.node.socket === requestSocket &&
@@ -485,6 +669,7 @@ export class Rest {
         params.append("identifier", identifier);
 
         const protectedRequest = this.node.circuit.enabled;
+        const attached = this.circuitContext();
         return this.node.circuit.run(async () => {
             const res = await this.request<unknown>(`${this.url}/v4/loadtracks?${params}`, {
                 method: "GET",
@@ -492,10 +677,13 @@ export class Rest {
                 throwOnError: protectedRequest || options !== undefined,
                 signal: options?.signal
             }, options?.timeoutMs ?? 10000, protectedRequest || options ? 0 : 3);
-            if (res === undefined || res === null) return { loadType: "empty", data: {} };
+            if (res === undefined || res === null) {
+                if (protectedRequest) throw new ProtocolResponseError('search', 'envelope');
+                return { loadType: "empty", data: {} };
+            }
             validateLoadResponse(res);
             return res;
-        });
+        }, attached);
     }
 
     public async decodeTrack(encodedTrack: string): Promise<ITrack | null> {
@@ -570,19 +758,59 @@ export class Rest {
 
     public async getStats(): Promise<INodeStats | null> {
         const protectedRequest = this.node.circuit.enabled;
+        const attached = this.circuitContext();
+        const kind = this.node.backend?.kind ?? (this.node.isNodeLink ? 'nodelink' : undefined);
         const res = await this.node.circuit.run(async () => {
             const stats = await this.request<INodeStats>(`${this.url}/v4/stats`, {
                 method: "GET", headers: this.authHeaders, throwOnError: protectedRequest
             }, protectedRequest ? 10000 : undefined, protectedRequest ? 0 : undefined);
-            if (protectedRequest) {
-                const measurements = [stats?.players, stats?.cpu?.systemLoad, stats?.memory?.used, stats?.memory?.allocated];
-                if (!stats?.memory?.allocated || !measurements.every(value => typeof value === 'number' && Number.isFinite(value) && value >= 0)) {
-                    throw new TypeError('Invalid node statistics');
-                }
-            }
-            return stats;
-        });
+            if (stats == null && !protectedRequest) return null;
+            validateStatsResponse(stats);
+            if (protectedRequest && !stats.memory.allocated) throw new ProtocolResponseError('node stats', 'memory allocation');
+            return normalizeBackendStats(kind, stats);
+        }, attached);
         return res || null;
+    }
+
+    /** A typed snapshot distinguishes native IP block semantics and disabled Lavalink state. */
+    public async getRoutePlannerSnapshot(options: BackendInfoOptions = {}): Promise<RoutePlannerSnapshot> {
+        const backend = this.node.backend?.kind;
+        if (!backend) throw new FeatureUnavailableError('routeplanner', 'unknown');
+        const response = await this.strictRoutePlannerRequest('status', options);
+        return readRoutePlannerSnapshot(backend, response.statusCode ?? 0, response.data);
+    }
+
+    /** Strict acknowledged variant of the legacy freeFailedAddress helper. */
+    public async freeRoutePlannerAddress(address: string, options: BackendInfoOptions = {}): Promise<void> {
+        const response = await this.strictRoutePlannerRequest('free/address', options, { address: routePlannerAddress(address) });
+        if (response.statusCode !== 204 || response.data !== null) throw new ProtocolResponseError('route planner', 'free address acknowledgement');
+    }
+
+    /** Strict acknowledged variant of the legacy freeAllFailedAddresses helper. */
+    public async freeAllRoutePlannerAddresses(options: BackendInfoOptions = {}): Promise<void> {
+        const response = await this.strictRoutePlannerRequest('free/all', options);
+        if (response.statusCode !== 204 || response.data !== null) throw new ProtocolResponseError('route planner', 'free all acknowledgement');
+    }
+
+    private async strictRoutePlannerRequest(path: 'status' | 'free/address' | 'free/all', options: BackendInfoOptions,
+        body?: { address: string }): Promise<ResponseWithHeaders<unknown>> {
+        const backend = this.node.backend, socket = this.node.socket, session = this.node.sessionId;
+        if (!backend) throw new FeatureUnavailableError('routeplanner', 'unknown');
+        const current = () => !this.node.destroyed && !this.node.manager.destroyed &&
+            this.node.backend === backend && this.node.socket === socket && this.node.sessionId === session;
+        const timeout = backendRestTimeout(options.timeoutMs);
+        options.signal?.throwIfAborted();
+        if (!current()) throw new Error('Route planner context changed');
+        const response = await this.request<unknown>(this.url + '/v4/routeplanner/' + path, {
+            method: path === 'status' ? 'GET' : 'POST', headers: body === undefined ? this.authHeaders : this.jsonHeaders,
+            ...(body === undefined ? {} : { body }), signal: options.signal,
+            returnHeaders: true, includeStatusCode: true, noContentAsNull: true,
+            throwOnError: true, allowedOrigins: [new URL(this.url).origin]
+        }, timeout, 0, 1000, 0);
+        options.signal?.throwIfAborted();
+        if (!current()) throw new Error('Route planner context changed');
+        if (!response) throw new ProtocolResponseError('route planner', 'missing response');
+        return response;
     }
 
     public async getRoutePlannerStatus(): Promise<IRoutePlannerStatus | null> {
@@ -609,14 +837,13 @@ export class Rest {
     }
 
     public async updateSession(resuming: boolean, timeout: number): Promise<SessionUpdateResponse | null> {
-        const res = await this.request<unknown>(`${this.url}${sessionPath(this.node.sessionId)}`, {
+        const context = this.sessionReadContext('updateSession');
+        const res = await this.request<unknown>(`${this.url}${sessionPath(context.session)}`, {
             method: "PATCH",
             headers: this.jsonHeaders,
-            body: {
-                resuming,
-                timeout
-            }
-        });
+            body: prepareSessionPatch(this.node.backend?.kind, this.node.backend?.version, resuming, timeout)
+        }, undefined, 0);
+        context.current();
         if (res === undefined || res === null) return null;
         validateSessionResponse(res);
         return res;
@@ -638,12 +865,19 @@ export class Rest {
     }
 
     /** NodeLink-only feature. See https://github.com/PerformanC/NodeLink */
-    public async getMixLayers(guildId: string): Promise<MixLayersResponse | null> {
+    public getMixLayers(guildId: string): Promise<MixLayersResponse | null>;
+    public getMixLayers(guildId: string, options: BackendInfoOptions): Promise<MixLayersResponse | null>;
+    public async getMixLayers(guildId: string, options?: BackendInfoOptions): Promise<MixLayersResponse | null> {
         this.node.assertFeature("mix:list");
         requireGuildId(guildId);
+        const signal = options === undefined ? undefined : AbortSignal.any([
+            ...(options.signal ? [options.signal] : []), AbortSignal.timeout(backendRestTimeout(options.timeoutMs))
+        ]);
+        signal?.throwIfAborted();
         const res = await this.featureRequest<unknown>("mix:list", { guildId }, {
-            headers: this.authHeaders
+            headers: this.authHeaders, ...(signal ? { signal } : {})
         }, validateMixLayers);
+        signal?.throwIfAborted();
         return res == null ? null : res as MixLayersResponse;
     }
 
@@ -692,21 +926,23 @@ export class Rest {
         options.signal?.throwIfAborted();
         const timeout = backendRestTimeout(options.timeoutMs);
         if (!current()) throw new Error('LavaSearch backend session changed');
+        const attached = this.circuitContext();
         const result = await this.node.circuit.run(async () => {
             try {
-                return await this.request<unknown>(this.url + '/v4/loadsearch?' + params.toString(), {
+                const response = await this.request<unknown>(this.url + '/v4/loadsearch?' + params.toString(), {
                     method: 'GET', headers: this.authHeaders, throwOnError: true,
                     noContentAsNull: true, signal: options.signal, allowedOrigins: [new URL(this.url).origin],
                 }, timeout, 0, 1000, 0);
+                if (response !== null) validateLavaSearch(response);
+                return response;
             } catch (error) {
                 this.featureError('lavasearch', error, backend, current);
             }
-        });
+        }, () => current() && attached());
         options.signal?.throwIfAborted();
-        if (!current()) throw new Error('LavaSearch backend session changed');
-        if (result !== null) validateLavaSearch(result);
+        if (!current() || !attached()) throw new Error('LavaSearch backend session changed');
         backend.recordFeature('lavasearch', 'available');
-        return result;
+        return result as LavaSearchResult | null;
     }
 
     private async lyricsKtRequest<T>(feature: string, path: string, options: LyricsKtOptions,
@@ -796,26 +1032,28 @@ export class Rest {
         const current = () => !this.node.destroyed && !this.node.manager.destroyed && this.node.backend === backend &&
             this.node.socket === socket && this.node.sessionId === session;
         if (!current()) throw new Error('LavaLyrics context changed');
+        const attached = this.circuitContext();
         const result = await this.node.circuit.run(async () => {
             try {
-                return await this.request<unknown>(this.url + '/v4/lyrics?' + params.toString(), {
+                const response = await this.request<unknown>(this.url + '/v4/lyrics?' + params.toString(), {
                     method: 'GET', headers: this.authHeaders, throwOnError: true,
                     noContentAsNull: true, allowedOrigins: [new URL(this.url).origin],
                 }, 10000, 0, 1000, 0);
+                if (response !== null) validateLavaLyrics(response);
+                return response;
             } catch (error) {
                 this.featureError('lavalyrics', error, backend, current);
             }
-        });
-        if (!current()) throw new Error('LavaLyrics context changed');
+        }, () => current() && attached());
+        if (!current() || !attached()) throw new Error('LavaLyrics context changed');
         // HTTP 204 is null even if the server labels the empty body JSON.
         // Malformed 200 responses (including {}) still fail validation.
         if (result === null) {
             backend.recordFeature('lavalyrics', 'available');
             return null;
         }
-        validateLavaLyrics(result);
         backend.recordFeature('lavalyrics', 'available');
-        return result;
+        return result as LavaLyricsData;
     }
 
     private async lavaLyricsPlayerRequest(method: 'GET' | 'POST' | 'DELETE', guildId: string, options?: LavaLyricsOptions): Promise<LavaLyricsData | null> {
@@ -884,16 +1122,19 @@ export class Rest {
 
         const params = lyricsParameters(encodedTrack, options);
 
-        const res = await this.featureRequest<ILyricsResponse>("lyrics", { query: params }, {
+        const res = await this.featureRequest<{loadType: string; data: ILyricsData | Record<string, any>}>("lyrics", { query: params }, {
             headers: this.authHeaders
-        });
+        }, validateNodeLinkLyrics);
 
         return res ? normalizeNodeLinkResponse(res, res.loadType) : null;
     }
 
     /** Monitoring may be disabled even when the diagnostic endpoint is available. */
     public async getSourceHealth(): Promise<SourceHealthResponse> {
-        return this.featureRequest<SourceHealthResponse>('source-health', {}, { headers: this.authHeaders }, validateSourceHealth);
+        return this.readNativeDiagnostic('source-health', {}, {}, value => {
+            validateSourceHealth(value);
+            return value;
+        }, undefined, true);
     }
 
     /** NodeLink-only feature. See https://github.com/PerformanC/NodeLink */
@@ -942,7 +1183,7 @@ export class Rest {
     }
 
     private async readNativeDiagnostic<T>(operation: ExtensionOperation, params: ExtensionRouteParameters,
-        options: BackendInfoOptions, decode: (value: unknown) => T, body?: unknown): Promise<T> {
+        options: BackendInfoOptions, decode: (value: unknown) => T, body?: unknown, preserveHttpError = false): Promise<T> {
         const timeout = backendRestTimeout(options.timeoutMs);
         const route = this.extensionRoute(operation, params);
         this.node.assertFeature(route.feature);
@@ -965,7 +1206,8 @@ export class Rest {
                     if (current()) backend?.recordFeature(route.feature,'unavailable');
                     throw new FeatureUnavailableError(route.feature,backend?.kind ?? 'unknown',error.statusCode);
                 }
-                throw new HttpError(error.statusCode);
+                // Source-health kept its original bounded HTTP error contract, including Retry-After.
+                throw preserveHttpError ? error : new HttpError(error.statusCode);
             }
             throw new Error('NodeLink diagnostic request failed');
         }
@@ -989,9 +1231,10 @@ export class Rest {
     /**
      * Lavalink Prometheus endpoint (default /metrics). This is an optional
      * operational endpoint, distinct from NodeLink's /v4/metrics.
-     * The node operator must enable Prometheus in Lavalink.
+     * The node operator must enable Prometheus in Lavalink. Pass endpoint only
+     * when the operator has configured a different literal same-origin path.
      */
-    public async getLavalinkMetrics(names: readonly string[] = [], options: BackendInfoOptions = {}): Promise<string | null> {
+    public async getLavalinkMetrics(names: readonly string[] = [], options: LavalinkMetricsOptions = {}): Promise<string | null> {
         const backend = this.node.backend;
         if (backend?.kind !== 'lavalink') {
             throw new FeatureUnavailableError('lavalink:metrics', backend?.kind ?? 'unknown');
@@ -1009,9 +1252,10 @@ export class Rest {
         for (const name of names) params.append('name[]', name);
         const query = params.toString();
         if (query.length > 16384) throw new TypeError('Prometheus query too large');
+        const endpoint = lavalinkMetricsEndpoint(options.endpoint);
         let result;
         try {
-            result = await this.request<unknown>(this.url + '/metrics' + (query ? '?' + query : ''), {
+            result = await this.request<unknown>(this.url + endpoint + (query ? '?' + query : ''), {
                 method: 'GET', headers: { ...this.authHeaders, Accept: 'text/plain, application/openmetrics-text' }, throwOnError: true,
                 returnHeaders: true, allowedOrigins: [new URL(this.url).origin], signal: options.signal,
             }, timeout, 0, 1000, 0);
@@ -1108,6 +1352,45 @@ export class Rest {
         return result;
     }
 
+    /** Collect a bounded number of native SSE status snapshots, without allocation profiling. */
+    public async collectNodeLinkProfilerSnapshots(options: NodeLinkProfilerStreamOptions): Promise<NodeLinkProfilerStreamSample[]> {
+        const { query, sampleCount, timeout } = profilerStreamQuery(this.url, options);
+        const backend = this.node.backend;
+        if (backend?.kind !== 'nodelink' || backend.version !== '3.10.0' || !this.node.isNodeLink) throw new FeatureUnavailableError('profiler:status', backend?.kind ?? 'unknown');
+        const route = this.extensionRoute('profiler:status', { query });
+        this.node.assertFeature(route.feature);
+        const current = this.circuitContext();
+        const signal = options.signal ? AbortSignal.any([options.signal,AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
+        signal.throwIfAborted();
+        if (!current()) throw new Error('NodeLink profiler stream context changed');
+        try {
+            const response = await this.streamRequest(this.url + route.path, {
+                method: route.method, headers: {...this.authHeaders,'X-NodeLink-Code':options.code,
+                    Accept:'text/event-stream','Accept-Encoding':'identity'}, signal
+            },timeout);
+            const abort = () => response.stream.destroy();
+            signal.addEventListener('abort',abort,{once:true});
+            try {
+                signal.throwIfAborted();
+                if (!current()) throw new Error('NodeLink profiler stream context changed');
+                const mime = response.headers['content-type'];
+                if (response.statusCode !== 200 || typeof mime !== 'string' || mime.split(';',1)[0].trim().toLowerCase() !== 'text/event-stream' ||
+                    (response.headers['content-encoding'] !== undefined && response.headers['content-encoding'] !== 'identity')) throw new ProtocolResponseError('NodeLink profiler SSE','representation');
+                const result = await collectProfilerStream(response.stream,options.scope ?? 'all',sampleCount,signal,current);
+                signal.throwIfAborted();
+                if (!current()) throw new Error('NodeLink profiler stream context changed');
+                backend.recordFeature(route.feature,'available');
+                return result;
+            } finally { signal.removeEventListener('abort',abort); response.stream.destroy(); }
+        } catch(error) {
+            signal.throwIfAborted();
+            if (!current()) throw new Error('NodeLink profiler stream context changed');
+            if (error instanceof HttpError) throw new HttpError(error.statusCode);
+            if (error instanceof ProtocolResponseError) throw error;
+            throw new Error('NodeLink profiler stream failed');
+        }
+    }
+
     /** Explicit administrative action. A timeout does not imply rollback on the remote node. */
     public async runNodeLinkProfilerCommand(options: NodeLinkProfilerCommandOptions): Promise<NodeLinkProfilerCommandResult> {
         const body = profilerCommandBody(this.url, options);
@@ -1132,6 +1415,36 @@ export class Rest {
         const result = readProfilerCommandResult(raw, body.action, body.scope);
         backend?.recordFeature(route.feature, 'available');
         return result;
+    }
+
+    /** Explicit native composite diagnostic action; client timeout never implies server rollback. */
+    public async runNodeLinkProfilerSequence(options: NodeLinkProfilerSequenceOptions): Promise<NodeLinkProfilerSequenceResult> {
+        const {body,timeout}=profilerSequenceRequest(this.url,options);
+        const backend=this.node.backend;
+        if (backend?.kind !== 'nodelink' || backend.version !== '3.10.0' || !this.node.isNodeLink) throw new FeatureUnavailableError('profiler:command',backend?.kind ?? 'unknown');
+        const route=this.extensionRoute('profiler:command');
+        this.node.assertFeature(route.feature);
+        const current=this.circuitContext();
+        const signal=options.signal ? AbortSignal.any([options.signal,AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
+        signal.throwIfAborted();
+        if (!current()) throw new Error('NodeLink profiler sequence context changed');
+        try {
+            const raw=await this.request<unknown>(this.url+route.path,{
+                method:route.method,headers:{...this.jsonHeaders,'X-NodeLink-Code':options.code},body,
+                signal,allowedOrigins:[new URL(this.url).origin],throwOnError:true,
+            },timeout,0,1000,0);
+            signal.throwIfAborted();
+            if (!current()) throw new Error('NodeLink profiler sequence context changed');
+            const result=readProfilerSequenceResult(raw,body);
+            backend.recordFeature(route.feature,'available');
+            return result;
+        } catch(error) {
+            signal.throwIfAborted();
+            if (!current()) throw new Error('NodeLink profiler sequence context changed');
+            if (error instanceof HttpError) throw new HttpError(error.statusCode);
+            if (error instanceof ProtocolResponseError) throw error;
+            throw new Error('NodeLink profiler sequence failed');
+        }
     }
 
     /** Validated, detached worker metrics; legacy getWorkers remains compatible. */
@@ -1495,9 +1808,10 @@ export class Rest {
                 }
                 signal.throwIfAborted();
                 if (!current()) throw new Error('HLS session changed');
-                if (!size) throw new ProtocolResponseError('NodeLink HLS', 'empty response');
+                if (!size || !stream.complete || (Number.isFinite(length) && length !== size)) throw new ProtocolResponseError('NodeLink HLS', 'incomplete response');
                 const result = Buffer.concat(chunks);
                 if (operation === 'hls:playlist') validateHlsManifest(result.toString('utf8'), query.get('sessionId')!);
+                else validateHlsFragment(result, operation === 'hls:init' ? 'init' : 'segment');
                 backend?.recordFeature(route.feature, 'available');
                 return result;
             } finally {
@@ -1511,12 +1825,12 @@ export class Rest {
     public async createHlsSession(encodedTrack: string, options: NodeLinkHlsOptions = {}): Promise<NodeLinkHlsManifest> {
         const { sessionId, query } = hlsCreateQuery(encodedTrack, options);
         const bytes = await this.hlsBytes('hls:playlist', query, options);
-        return { sessionId, playlist: bytes.toString('utf8') };
+        return validateHlsManifest(bytes.toString('utf8'), sessionId);
     }
 
     public async getHlsPlaylist(sessionId: string, options: NodeLinkHlsReadOptions = {}): Promise<NodeLinkHlsManifest> {
         const bytes = await this.hlsBytes('hls:playlist', hlsReadQuery(sessionId), options);
-        return { sessionId, playlist: bytes.toString('utf8') };
+        return validateHlsManifest(bytes.toString('utf8'), sessionId);
     }
 
     public getHlsInitSegment(sessionId: string, options: NodeLinkHlsReadOptions = {}): Promise<Buffer> {
@@ -1526,6 +1840,100 @@ export class Rest {
     public getHlsSegment(sessionId: string, index: number, options: NodeLinkHlsReadOptions = {}): Promise<Buffer> {
         if (index === undefined) throw new TypeError('HLS segment index is required');
         return this.hlsBytes('hls:segment', hlsReadQuery(sessionId, index), options);
+    }
+
+    /** HEAD an existing HLS resource. Segment preparation is explicit; no client body is read. */
+    public async getHlsResourceInfo(sessionId: string, resource: NodeLinkHlsResource, options: NodeLinkHlsReadOptions = {}): Promise<NodeLinkHlsResourceInfo> {
+        const request = hlsHeadQuery(sessionId, resource);
+        if (!options || typeof options !== 'object' || Array.isArray(options) ||
+            Object.keys(options).some(key => key !== 'signal' && key !== 'timeoutMs')) throw new TypeError('Invalid HLS HEAD options');
+        return this.hlsResourceHead(request, options);
+    }
+
+    /** Explicit server-side HLS session creation via HEAD; no manifest or media bytes are consumed. */
+    public async createHlsSessionResourceInfo(encodedTrack: string, resource: NodeLinkHlsResource, options: NodeLinkHlsHeadCreateOptions): Promise<NodeLinkHlsCreatedResourceInfo> {
+        const request = hlsCreateHeadQuery(encodedTrack, resource, options);
+        const info = await this.hlsResourceHead(request, options);
+        return { ...info, sessionId: request.sessionId };
+    }
+
+    private async hlsResourceHead({ operation, query, kind, index }: ReturnType<typeof hlsHeadQuery>, options: NodeLinkHlsReadOptions): Promise<NodeLinkHlsResourceInfo> {
+        const timeout = hlsTimeout(options.timeoutMs);
+        const node = this.node, backend = node.backend;
+        if (!node.isNodeLink || backend?.kind !== 'nodelink' || backend.version !== '3.10.0') throw new FeatureUnavailableError('hls:head', backend?.kind ?? 'unknown');
+        const route = this.extensionRoute(operation, { query });
+        node.assertFeature(route.feature);
+        const current = this.circuitContext();
+        const signal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
+        signal.throwIfAborted();
+        if (!current()) throw new Error('NodeLink HLS HEAD context changed');
+        try {
+            const response = await this.streamRequest(this.url + route.path, {
+                method: route.method, headers: { ...this.authHeaders, 'Accept-Encoding': 'identity' }, signal
+            }, timeout);
+            try {
+                signal.throwIfAborted();
+                if (!current()) throw new Error('NodeLink HLS HEAD context changed');
+                const result = readHlsResourceInfo(response.headers, response.statusCode, kind, index);
+                backend.recordFeature(route.feature, 'available');
+                return result;
+            } finally { response.stream.destroy(); }
+        } catch (error) {
+            signal.throwIfAborted();
+            if (!current()) throw new Error('NodeLink HLS HEAD context changed');
+            // HEAD has no response error body: missing session and disabled endpoint cannot be distinguished.
+            if (error instanceof HttpError) throw new HttpError(error.statusCode, undefined,
+                error.retryAfterMs === undefined ? undefined : String(Math.ceil(error.retryAfterMs / 1000)));
+            if (error instanceof ProtocolResponseError) throw error;
+            throw new Error('NodeLink HLS resource probe failed');
+        }
+    }
+
+    /** Metadata-only HEAD for the pinned released decoded representation; never opens a client audio stream. */
+    public async getNodeLinkDecodedStreamInfo(encodedTrack: string, options: NodeLinkDecodedStreamOptions = {}): Promise<NodeLinkDecodedStreamInfo> {
+        const { query, format, timeout } = decodedStreamQuery(encodedTrack, options);
+        const range = options.range;
+        return this.nodeLinkStreamHead(query, timeout, range, options.signal, 'decoded stream',
+            (headers, status) => readDecodedStreamInfo(headers, status, format, range));
+    }
+
+    /** HEAD source metadata may resolve remote providers; explicit permission is required. */
+    public async getNodeLinkSourceStreamInfo(encodedTrack: string, options: NodeLinkSourceStreamHeadOptions): Promise<NodeLinkSourceStreamHeadInfo> {
+        const { query, format, timeout, range } = sourceStreamHeadQuery(encodedTrack, options);
+        return this.nodeLinkStreamHead(query, timeout, range, options.signal, 'source stream',
+            (headers, status) => readSourceStreamHeadInfo(headers, status, format, range));
+    }
+
+    private async nodeLinkStreamHead<T>(query: URLSearchParams, timeout: number, range: string | undefined,
+        callerSignal: AbortSignal | undefined, context: 'decoded stream' | 'source stream',
+        decode: (headers: Record<string, unknown>, status: number) => T): Promise<T> {
+        const node = this.node, backend = node.backend;
+        if (!node.isNodeLink || backend?.kind !== 'nodelink' || backend.version !== '3.10.0') throw new FeatureUnavailableError('loadstream:head', backend?.kind ?? 'unknown');
+        const route = this.extensionRoute('loadstream:head', { query });
+        node.assertFeature(route.feature);
+        const current = this.circuitContext();
+        const signal = callerSignal ? AbortSignal.any([callerSignal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
+        signal.throwIfAborted();
+        if (!current()) throw new Error('NodeLink ' + context + ' context changed');
+        try {
+            const response = await this.streamRequest(this.url + route.path, {
+                method: route.method, headers: { ...this.authHeaders, 'Accept-Encoding': 'identity', ...(range ? { Range: range } : {}) }, signal
+            }, timeout);
+            try {
+                signal.throwIfAborted();
+                if (!current()) throw new Error('NodeLink ' + context + ' context changed');
+                const result = decode(response.headers, response.statusCode);
+                backend.recordFeature(route.feature, 'available');
+                return result;
+            } finally { response.stream.destroy(); }
+        } catch (error) {
+            signal.throwIfAborted();
+            if (!current()) throw new Error('NodeLink ' + context + ' context changed');
+            if (error instanceof HttpError) throw new HttpError(error.statusCode, undefined,
+                error.retryAfterMs === undefined ? undefined : String(Math.ceil(error.retryAfterMs / 1000)));
+            if (error instanceof ProtocolResponseError) throw error;
+            throw new Error('NodeLink ' + context + ' probe failed');
+        }
     }
 
     public async getStreamFormats(encodedTrack: string, options: { itag?: number; signal?: AbortSignal; timeoutMs?: number } = {}): Promise<NodeLinkStreamFormats> {
@@ -1577,10 +1985,6 @@ export class Rest {
         if (payload.itag !== undefined && (!passthrough || !Number.isSafeInteger(payload.itag) || payload.itag <= 0)) {
             throw new TypeError('itag is only valid for passthrough and must be positive');
         }
-        if (options.range !== undefined && (!passthrough ||
-            !/^bytes=(?:\d+-\d*|-\d+)$/.test(options.range) || options.range.length > 64)) {
-            throw new TypeError('HTTP Range requires passthrough and a valid single byte range');
-        }
         if (payload.volume !== undefined && (!Number.isFinite(payload.volume) || payload.volume < 0 || payload.volume > 1000) ||
             payload.position !== undefined && (!Number.isFinite(payload.position) || payload.position < 0) ||
             payload.filters !== undefined && (!payload.filters || typeof payload.filters !== 'object' || Array.isArray(payload.filters))) {
@@ -1590,13 +1994,14 @@ export class Rest {
             throw new TypeError('LoadStream seekMode must be server or pcm-trim');
         }
         const clientTrim = options.seekMode === 'pcm-trim';
+        validateLoadStreamRange(options.range, clientTrim);
         if (clientTrim) {
             if (payload.format !== undefined && !['raw', 'pcm'].includes(payload.format)) throw new TypeError('Client PCM seeking supports raw/pcm only; original bytes cannot be trimmed as PCM');
             assertClientPcmSeekPosition(payload.position ?? 0);
         }
         const requestPayload = clientTrim
             ? { ...payload, position: 0, format: 'raw' as const }
-            : payload.format === 'pcm' ? { ...payload, format: 'raw' as const }
+            : payload.format === 'pcm' || payload.format === undefined ? { ...payload, format: 'raw' as const }
             : passthrough ? { ...payload, format: 'passthrough' as const } : payload;
         const route = this.extensionRoute('loadstream');
         const backend = this.node.backend;
@@ -1645,7 +2050,10 @@ export class Rest {
         this.node.assertFeature("lyrics:subscribe");
 
         const params = new URLSearchParams();
-        if (skipTrackSource) params.append("skipTrackSource", "true");
+        if (skipTrackSource !== undefined) {
+            if (typeof skipTrackSource !== 'boolean') throw new TypeError('Invalid skipTrackSource');
+            params.set("skipTrackSource", String(skipTrackSource));
+        }
         await this.featureRequest("lyrics:subscribe", { guildId, query: params }, {
             headers: this.authHeaders
         });
@@ -1660,3 +2068,4 @@ export class Rest {
         });
     }
 }
+

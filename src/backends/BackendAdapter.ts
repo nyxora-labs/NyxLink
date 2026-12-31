@@ -1,5 +1,5 @@
 import { CapabilityRegistry, type CapabilityDescription, type CapabilityState } from './CapabilityRegistry';
-import { nodeLinkPlayerFeatures, preparePlayerUpdate, type PlayerUpdatePayload } from './ProtocolContracts';
+import { nodeLinkPlayerFeatures, preparePlayerUpdate, type PlayerUpdatePayload, type NodeLinkExtendedPlayerUpdate } from './ProtocolContracts';
 import { nodeLinkExtensionFeatures, resolveExtensionRoute, type ExtensionOperation, type ExtensionRouteParameters, type ExtensionRoute } from './ExtensionRoutes';
 export type { CapabilityState } from './CapabilityRegistry';
 export type BackendKind = 'lavalink' | 'nodelink';
@@ -16,7 +16,8 @@ export abstract class BackendAdapter {
         const native = new Set<string>([
             ...nodeLinkPlayerFeatures, ...nodeLinkExtensionFeatures,
             'nodelink:discovery', 'voiceReceiver', 'youtubeLiveChat',
-            'filter:echo', 'filter:chorus', 'filter:compressor', 'filter:highpass', 'filter:phaser', 'filter:spatial'
+            'player:telemetry', 'player:visualization', 'player:music-analysis', 'player:audio-processing',
+            'filter:transition', 'filter:echo', 'filter:chorus', 'filter:compressor', 'filter:highpass', 'filter:phaser', 'filter:spatial', 'filter:reverb', 'filter:flanger', 'filter:phonograph', 'filter:tesseract'
         ]);
         const pluginsOnly = new Set(['lavasearch', 'lyricskt:video', 'lyricskt:current', 'lyricskt:search', 'java-lyrics:video', 'java-lyrics:current', 'java-lyrics:search:youtube', 'java-lyrics:search:genius', 'lavalyrics', 'lavalyrics:current', 'lavalyrics:subscribe', 'lavalyrics:unsubscribe', 'lavalink:sponsorblock', 'lavadspx', 'lavasrc', 'lavalink:youtube:config:get', 'lavalink:youtube:config:update', 'lavalink:youtube:oauth', 'lavalink:youtube:stream']);
         const known = new Set([...native, ...pluginsOnly]);
@@ -38,7 +39,9 @@ export abstract class BackendAdapter {
         return this.plugins.find(plugin => plugin.name.toLowerCase() === name.toLowerCase());
     }
 
-    public preparePlayerUpdate(payload: PlayerUpdatePayload, channelId?: string): PlayerUpdatePayload {
+    public preparePlayerUpdate(payload: PlayerUpdatePayload, channelId?: string): PlayerUpdatePayload;
+    public preparePlayerUpdate<T extends NodeLinkExtendedPlayerUpdate>(payload: T, channelId?: string): T;
+    public preparePlayerUpdate(payload: NodeLinkExtendedPlayerUpdate, channelId?: string): NodeLinkExtendedPlayerUpdate {
         return preparePlayerUpdate(this.kind, payload, channelId, feature => this.featureStatus(feature) === 'unavailable');
     }
 

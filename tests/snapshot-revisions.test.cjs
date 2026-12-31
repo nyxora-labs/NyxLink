@@ -362,3 +362,15 @@ test('a provider CAS rejection surfaces a conflict without replacing the current
   assert.equal((await db.exportPlayer(guild)).data.volume, before.data.volume);
   assert.equal((await db.exportPlayer(guild)).revision, before.revision);
 });
+
+
+test('Local storage reopens a v1 snapshot with its active native selection intact',async t=>{
+  const {db,adapter,directory,manager,extra}=await localDatabase(t);
+  const input=snapshot();input.data.current={...TrackCodec.serialize(createTrack('disk-selection')),audioTrackSelection:{id:'es.4'}};
+  const imported=await db.importPlayer(input,null);
+  await adapter.shutdown();
+  const reopened=new Local();await reopened.init(manager,{path:directory});extra.add(reopened);
+  const restored=PlayerSnapshotCodec.fromRecord(await reopened.get(key));
+  assert.equal(restored.revision,imported.revision);
+  assert.deepEqual(restored.data.current.audioTrackSelection,{id:'es.4'});
+});

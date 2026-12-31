@@ -31,7 +31,13 @@ export class WebSocket extends EventEmitter {
     private readonly PING_INTERVAL = 30000;
     private readonly PONG_TIMEOUT = 5000;
     private pingTimestamps: Map<string, number> = new Map();
+    private lastLatencyAt?: number;
     public latency: number = 0;
+
+    /** Last correlated pong on the current connection; undefined until measured. */
+    public get latencyMeasuredAt(): number | undefined {
+        return this.connected ? this.lastLatencyAt : undefined;
+    }
 
     constructor(url: string, options?: { headers?: Record<string, string> }) {
         super();
@@ -61,6 +67,7 @@ export class WebSocket extends EventEmitter {
         ws.addEventListener("message", (msg) => { return this.emit("message", { data: msg.data }); });
         ws.addEventListener("close", (ev) => { 
             this.connected = false;
+            this.lastLatencyAt = undefined;
             return this.emit("close", { code: ev.code, reason: ev.reason }); 
         });
         ws.addEventListener("error", (err) => { return this.emit("error", { error: err }); });
@@ -355,7 +362,9 @@ export class WebSocket extends EventEmitter {
                 const key = payload.toString('hex');
                 const sentAt = this.pingTimestamps.get(key);
                 if (sentAt !== undefined) {
-                    this.latency = Date.now() - sentAt;
+                    const receivedAt = Date.now();
+                    this.latency = receivedAt - sentAt;
+                    this.lastLatencyAt = Number.isFinite(this.latency) && this.latency >= 0 ? receivedAt : undefined;
                     this.pingTimestamps.delete(key);
                     if (this.heartbeatKey === key) {
                         if (this.heartbeatTimeout) clearTimeout(this.heartbeatTimeout);
@@ -383,6 +392,7 @@ export class WebSocket extends EventEmitter {
         if (this.closeNotified) return;
         this.closeNotified = true;
         this.connected = false;
+        this.lastLatencyAt = undefined;
         this.stopHeartbeat();
         this.pingTimestamps.clear();
         for (const pending of this.pendingPings.values()) {
