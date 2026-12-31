@@ -96,9 +96,9 @@ test('npm OIDC staging is explicit, development-only and isolated from validatio
  assert.match(manual,/if: inputs\.stage == true/);
  assert.match(manual,/needs: validate/);
  assert.match(manual,/id-token: write/);
- assert.equal((manual.match(/id-token: write/g)||[]).length,1);
+ assert.equal((manual.match(/id-token: write/g)||[]).length,2);
  assert.doesNotMatch(manual.split('\n  stage:\n')[0],/id-token: write/);
- assert.doesNotMatch(manual,/\bnpm publish\b|\bnpm dist-tag (?:add|rm)\b/);
+ assert.doesNotMatch(manual.split('\n  publish_direct:\n')[0],/\bnpm publish\b|\bnpm dist-tag (?:add|rm)\b/);
  assert.doesNotMatch(manual.split('\n  stage_token:\n')[0],/NODE_AUTH_TOKEN|NPM_TOKEN/);
  assert.match(manual,/npm stage publish "\.\/\$archive" --tag dev/);
  assert.match(manual,/sha256sum -c -/);
@@ -122,9 +122,9 @@ test('long release soak keeps dedicated runner and immutable trusted repository 
  assert.match(data,/startsWith\(github\.ref, 'refs\/tags\/v'\)/);
  assert.match(data,/NYXLINK_NODELINK_PROFILE: release/);
  assert.match(data,/check-endurance-evidence\.cjs --release-profile --soak/);
- // Validation and both staging routes must bind the new canonical repository and immutable ID.
+ // Validation and all release routes must bind the new canonical repository and immutable ID.
  const trustedDev = /github\.repository == 'nyxora-labs\/NyxLink' && github\.repository_id == '1442377085' && github\.ref == 'refs\/heads\/dev'/g;
- assert.equal((manual.match(trustedDev)||[]).length,3);
+ assert.equal((manual.match(trustedDev)||[]).length,4);
  assert.doesNotMatch(manual,/github\.repository == 'SebasLoadJs\/NyxLink'/);
 });
 
@@ -158,11 +158,11 @@ test('plugin matrix evidence is independently aggregated for both servers withou
 });
 
 test('temporary token staging is explicit, isolated and cannot publish directly',()=>{
- const [withoutToken, token] = manual.split('\n  stage_token:\n');
+ const [withoutToken, token] = manual.split('\n  publish_direct:\n')[0].split('\n  stage_token:\n');
  assert.match(withoutToken,/authentication:\s*\n[\s\S]*?default: oidc/);
- assert.match(withoutToken,/inputs\.stage == true && inputs\.authentication == 'oidc'/);
+ assert.match(withoutToken,/inputs\.stage == true && inputs\.publish_direct == false && inputs\.authentication == 'oidc'/);
  assert.doesNotMatch(withoutToken,/NODE_AUTH_TOKEN|NYXLINK_NPM_TOKEN/);
- assert.match(token,/inputs\.stage == true && inputs\.authentication == 'token'/);
+ assert.match(token,/inputs\.stage == true && inputs\.publish_direct == false && inputs\.authentication == 'token'/);
  assert.match(token,/needs: validate/);
  assert.match(token,/permissions:\s*\n\s*contents: read/);
  assert.doesNotMatch(token,/id-token: write|actions\/checkout|pnpm install|npm stage approve|continue-on-error/);
@@ -172,4 +172,21 @@ test('temporary token staging is explicit, isolated and cannot publish directly'
  assert.ok(token.indexOf('p.publishConfig?.tag!=="dev"') < token.indexOf('NODE_AUTH_TOKEN:'));
  assert.match(token,/npm stage publish "\.\/\$archive" --tag dev --access public --ignore-scripts --registry=https:\/\/registry\.npmjs\.org\//);
  assert.doesNotMatch(token,/\bnpm publish\b|\bnpm dist-tag\b/);
+});
+
+test('OIDC direct publish is opt-in, mutually exclusive, exact-archive and development-only',()=>{
+ const [beforeDirect, direct] = manual.split('\n  publish_direct:\n');
+ assert.match(beforeDirect,/publish_direct:\s*\n[\s\S]*?default: false/);
+ assert.match(beforeDirect,/STAGE_REQUESTED: \$\{\{ inputs\.stage \|\| inputs\.publish_direct \}\}/);
+ assert.match(beforeDirect,/\[\[ "\$STAGE_REQUESTED" == false && "\$AUTHENTICATION" == oidc \]\]/);
+ assert.match(direct,/inputs\.publish_direct == true && inputs\.stage == false && inputs\.authentication == 'oidc'/);
+ assert.match(direct,/needs: validate/);
+ assert.match(direct,/id-token: write/);
+ assert.doesNotMatch(direct,/secrets\.|NODE_AUTH_TOKEN|NPM_TOKEN|actions\/checkout|npm stage approve|continue-on-error: true/);
+ assert.match(direct,/test "\$VERSION" = "\$CONFIRM_VERSION"/);
+ assert.match(direct,/p\.publishConfig\?\.tag!=="dev"/);
+ assert.ok(direct.indexOf('sha256sum -c -') < direct.indexOf('npm publish "./$archive"'));
+ assert.equal((direct.match(/\bnpm publish\b/g)||[]).length,1);
+ assert.match(direct,/npm publish "\.\/\$archive" --tag dev --access public --ignore-scripts --registry=https:\/\/registry\.npmjs\.org\//);
+ assert.doesNotMatch(manual,/\bnpm dist-tag (?:add|rm)\b/);
 });
