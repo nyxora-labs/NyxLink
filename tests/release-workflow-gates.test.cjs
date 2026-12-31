@@ -98,7 +98,8 @@ test('npm OIDC staging is explicit, development-only and isolated from validatio
  assert.match(manual,/id-token: write/);
  assert.equal((manual.match(/id-token: write/g)||[]).length,1);
  assert.doesNotMatch(manual.split('\n  stage:\n')[0],/id-token: write/);
- assert.doesNotMatch(manual,/NODE_AUTH_TOKEN|NPM_TOKEN|\bnpm publish\b|\bnpm dist-tag (?:add|rm)\b/);
+ assert.doesNotMatch(manual,/\bnpm publish\b|\bnpm dist-tag (?:add|rm)\b/);
+ assert.doesNotMatch(manual.split('\n  stage_token:\n')[0],/NODE_AUTH_TOKEN|NPM_TOKEN/);
  assert.match(manual,/npm stage publish "\.\/\$archive" --tag dev/);
  assert.match(manual,/sha256sum -c -/);
  assert.match(manual,/verify-stage-artifact\.cjs/);
@@ -121,9 +122,9 @@ test('long release soak keeps dedicated runner and immutable trusted repository 
  assert.match(data,/startsWith\(github\.ref, 'refs\/tags\/v'\)/);
  assert.match(data,/NYXLINK_NODELINK_PROFILE: release/);
  assert.match(data,/check-endurance-evidence\.cjs --release-profile --soak/);
- // Both validation and OIDC staging must bind the new canonical repository and immutable ID.
+ // Validation and both staging routes must bind the new canonical repository and immutable ID.
  const trustedDev = /github\.repository == 'nyxora-labs\/NyxLink' && github\.repository_id == '1442377085' && github\.ref == 'refs\/heads\/dev'/g;
- assert.equal((manual.match(trustedDev)||[]).length,2);
+ assert.equal((manual.match(trustedDev)||[]).length,3);
  assert.doesNotMatch(manual,/github\.repository == 'SebasLoadJs\/NyxLink'/);
 });
 
@@ -154,4 +155,21 @@ test('plugin matrix evidence is independently aggregated for both servers withou
  assert.match(data,/check-plugin-matrix-evidence\.cjs "\$SERVER_PROFILE"/);
  assert.match(data,/verified-lavalink-plugin-matrix-\$\{\{ matrix\.server \}\}/);
  assert.doesNotMatch(data,/continue-on-error:\s*true/);
+});
+
+test('temporary token staging is explicit, isolated and cannot publish directly',()=>{
+ const [withoutToken, token] = manual.split('\n  stage_token:\n');
+ assert.match(withoutToken,/authentication:\s*\n[\s\S]*?default: oidc/);
+ assert.match(withoutToken,/inputs\.stage == true && inputs\.authentication == 'oidc'/);
+ assert.doesNotMatch(withoutToken,/NODE_AUTH_TOKEN|NYXLINK_NPM_TOKEN/);
+ assert.match(token,/inputs\.stage == true && inputs\.authentication == 'token'/);
+ assert.match(token,/needs: validate/);
+ assert.match(token,/permissions:\s*\n\s*contents: read/);
+ assert.doesNotMatch(token,/id-token: write|actions\/checkout|pnpm install|npm stage approve|continue-on-error/);
+ assert.equal((token.match(/\$\{\{ secrets\.NYXLINK_NPM_TOKEN \}\}/g)||[]).length,1);
+ assert.match(token,/NODE_AUTH_TOKEN: \$\{\{ secrets\.NYXLINK_NPM_TOKEN \}\}/);
+ assert.ok(token.indexOf('sha256sum -c -') < token.indexOf('NODE_AUTH_TOKEN:'));
+ assert.ok(token.indexOf('p.publishConfig?.tag!=="dev"') < token.indexOf('NODE_AUTH_TOKEN:'));
+ assert.match(token,/npm stage publish "\.\/\$archive" --tag dev --access public --ignore-scripts --registry=https:\/\/registry\.npmjs\.org\//);
+ assert.doesNotMatch(token,/\bnpm publish\b|\bnpm dist-tag\b/);
 });

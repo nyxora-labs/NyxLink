@@ -1,4 +1,4 @@
-name: Validate and stage npm development package (OIDC)
+name: Validate and stage npm development package
 
 on:
   workflow_dispatch:
@@ -12,6 +12,14 @@ on:
         required: true
         type: boolean
         default: false
+      authentication:
+        description: 'Staging authentication (OIDC preferred; token is temporary)'
+        required: true
+        type: choice
+        default: oidc
+        options:
+          - oidc
+          - token
       confirm_version:
         description: 'Exact dev version; required when staging'
         required: false
@@ -72,7 +80,7 @@ jobs:
           retention-days: 30
 
   stage:
-    if: inputs.stage == true && github.repository == 'nyxora-labs/NyxLink' && github.repository_id == '1442377085' && github.ref == 'refs/heads/dev'
+    if: inputs.stage == true && inputs.authentication == 'oidc' && github.repository == 'nyxora-labs/NyxLink' && github.repository_id == '1442377085' && github.ref == 'refs/heads/dev'
     needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -107,4 +115,54 @@ jobs:
           test -f "$archive"
           printf '%s  %s\n' "$EXPECTED_SHA256" "$archive" | sha256sum -c -
           tar -xOf "$archive" package/package.json | node -e 'const p=JSON.parse(require("fs").readFileSync(0,"utf8"));if(p.name!=="nyxlink"||p.version!==process.env.VERSION||p.private!==false||p.publishConfig?.tag!=="dev"||p.publishConfig?.registry!=="https://registry.npmjs.org/")process.exit(1)'
+          npm stage publish "./$archive" --tag dev --access public --ignore-scripts --registry=https://registry.npmjs.org/
+
+  stage_token:
+    if: inputs.stage == true && inputs.authentication == 'token' && github.repository == 'nyxora-labs/NyxLink' && github.repository_id == '1442377085' && github.ref == 'refs/heads/dev'
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+      - name: Install pinned staging-capable npm CLI
+        run: npm install --global npm@11.21.0 --ignore-scripts --registry=https://registry.npmjs.org/
+      - uses: actions/download-artifact@v4
+        with:
+          name: validated-manual-distribution
+          path: .runtime/validated-distribution
+      - name: Verify exact tested archive before exposing the staging credential
+        working-directory: .runtime/validated-distribution
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          EXPECTED_SHA256: ${{ needs.validate.outputs.sha256 }}
+          CONFIRM_VERSION: ${{ inputs.confirm_version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$ ]]
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test "$VERSION" = "$CONFIRM_VERSION"
+          archive="nyxlink-$VERSION.tgz"
+          test -f "$archive"
+          printf '%s  %s\n' "$EXPECTED_SHA256" "$archive" | sha256sum -c -
+          tar -xOf "$archive" package/package.json | node -e 'const p=JSON.parse(require("fs").readFileSync(0,"utf8"));if(p.name!=="nyxlink"||p.version!==process.env.VERSION||p.private!==false||p.publishConfig?.tag!=="dev"||p.publishConfig?.registry!=="https://registry.npmjs.org/")process.exit(1)'
+      - name: Stage exact development archive with scoped npm token
+        working-directory: .runtime/validated-distribution
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          NODE_AUTH_TOKEN: ${{ secrets.NYXLINK_NPM_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${NODE_AUTH_TOKEN:-}" ]]; then
+            echo "NYXLINK_NPM_TOKEN is missing; use OIDC or configure a scoped staging token."
+            exit 1
+          fi
+          archive="nyxlink-$VERSION.tgz"
           npm stage publish "./$archive" --tag dev --access public --ignore-scripts --registry=https://registry.npmjs.org/
