@@ -4,6 +4,58 @@ Generated from the built `dist/index.d.ts` export graph with `pnpm run docs:api`
 
 For behavior, lifecycle, compatibility and examples, see [the API guide](api-reference.md).
 
+## AcousticProfile
+
+[Source declaration](../src/autoplay/AcousticProfile.ts)
+
+```ts
+export interface AcousticProfile {
+    readonly durationMs: number;
+    readonly rms: number;
+    readonly peak: number;
+    readonly silenceRatio: number;
+    readonly brightness: number;
+    readonly bands: readonly number[];
+    readonly chroma: readonly number[];
+    readonly bpm: number | null;
+    readonly bpmConfidence: number;
+}
+```
+
+## AcousticRecommendationOptions
+
+[Source declaration](../src/autoplay/AcousticRecommendation.ts)
+
+```ts
+export interface AcousticRecommendationOptions {
+    source?: 'nodelink' | 'custom';
+    fallback?: 'traditional' | 'none';
+    loadPcm?: (track: Readonly<{
+        encoded: string;
+        identifier: string;
+        source: string;
+    }>, context: Readonly<{
+        guildId: string;
+        nodeId: string;
+        signal: AbortSignal;
+        maxDurationMs: number;
+    }>) => Readable | undefined | Promise<Readable | undefined>;
+    sampleMs?: number;
+    maxCandidates?: number;
+    timeoutMs?: number;
+    cacheEntries?: number;
+    cacheTtlMs?: number;
+}
+```
+
+## analyzePcm
+
+[Source declaration](../src/autoplay/AcousticProfile.ts)
+
+```ts
+export declare function analyzePcm(pcm: Buffer): AcousticProfile | undefined;
+```
+
 ## AudioNodeStatus
 
 [Source declaration](../src/logging/LogFormatter.ts)
@@ -1040,6 +1092,14 @@ export interface CommonPlayerUpdate {
 }
 ```
 
+## compareAcousticProfiles
+
+[Source declaration](../src/autoplay/AcousticProfile.ts)
+
+```ts
+export declare function compareAcousticProfiles(a: AcousticProfile, b: AcousticProfile): number;
+```
+
 ## Connectors
 
 [Source declaration](../src/connectors/index.ts)
@@ -2064,6 +2124,7 @@ export interface IManagerNodeConfig {
 export interface IManagerOptionsConfig {
     recommendations?: import('../autoplay/RecommendationPreference').RecommendationPreferences;
     recommendationDiscovery?: import('../autoplay/RecommendationDiscovery').RecommendationDiscoveryOptions;
+    acousticRecommendations?: import('../autoplay/AcousticRecommendation').AcousticRecommendationOptions | false;
     logging?: AuroraEventOptions;
     telemetry?: OpenTelemetryOptions;
     clientName?: string;
@@ -3343,6 +3404,14 @@ export declare class Manager extends EventEmitter<IManagerEvents> {
     decodeTrack(encoded: string): ITrack;
     encodeTrack(track: ITrackInfo): string;
 }
+```
+
+## MAX_ACOUSTIC_SAMPLE_MS
+
+[Source declaration](../src/autoplay/AcousticProfile.ts)
+
+```ts
+export declare const MAX_ACOUSTIC_SAMPLE_MS = 12000;
 ```
 
 ## Memory

@@ -24,6 +24,9 @@ export type { PerformanceMetric, PerformanceMonitorOptions, PerformanceSnapshot,
 export { recommendationProviders } from './src/autoplay/RecommendationDiscovery';
 export type { RecommendationProvider, RecommendationDiscoveryOptions } from './src/autoplay/RecommendationDiscovery';
 export type { RecommendationCandidate, RecommendationPreferences } from './src/autoplay/RecommendationPreference';
+export type { AcousticRecommendationOptions } from './src/autoplay/AcousticRecommendation';
+export { analyzePcm, compareAcousticProfiles, MAX_ACOUSTIC_SAMPLE_MS } from './src/autoplay/AcousticProfile';
+export type { AcousticProfile } from './src/autoplay/AcousticProfile';
 export type { MetadataResolutionOptions } from './src/tracks/MetadataTrackResolver';
 export { diagnoseError } from './src/logging';
 export type { MixRecoveryOptions, MixRecoveryReport } from './src/players/MixRecovery';

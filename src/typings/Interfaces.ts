@@ -179,6 +179,7 @@ export interface IManagerNodeConfig {
 export interface IManagerOptionsConfig {
     recommendations?: import('../autoplay/RecommendationPreference').RecommendationPreferences;
     recommendationDiscovery?: import('../autoplay/RecommendationDiscovery').RecommendationDiscoveryOptions;
+    acousticRecommendations?: import('../autoplay/AcousticRecommendation').AcousticRecommendationOptions | false;
     /** Canonical Aurora logging; absent or silent means no output. */
     logging?: AuroraEventOptions;
     telemetry?: OpenTelemetryOptions;
