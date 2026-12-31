@@ -178,3 +178,33 @@ Read `manager.getBackendSearchStats()` for a detached, manager-local admission s
 ### Bounded search cache bytes
 
 Opt-in `options.search.cache: { ttlMs: 60000, maxEntries: 100, maxBytes: 16777216 }` now bounds retained serialized UTF-8 keys and values as well as entry count. `maxBytes` accepts 1–134,217,728 bytes (default 16 MiB). Oversized results bypass caching without displacing smaller entries; the result still reaches the caller. Cached wire results are parsed independently per caller, requester metadata is removed, and non-JSON metadata bypasses the cache. Expired entries and reduced limits are pruned on lookup/insertion, with no background timer. Selecting a new session/backend/socket for an existing node removes the prior owner's entries. Replaced node instances use independent keys; inaccessible old entries remain bounded and expire or are evicted normally. The budget is serialized bytes, not an exact process RSS/heap bound, and transient serialization and request/result processing are outside it.
+
+
+## Acoustic autoplay (opt-in)
+
+Ordinary autoplay remains the default, using supported provider recommendations and the existing synchronous metadata preference callback. Acoustic ranking runs only for at least two metadata-preferred candidates. It never adds candidates or overrides explicit user preference scores, a manual queue entry, stop or player destruction.
+
+```ts
+const manager = new Manager({
+  nodes,
+  send,
+  options: {
+    acousticRecommendations: {
+      source: 'nodelink',
+      sampleMs: 6000,
+      maxCandidates: 3,
+      timeoutMs: 7500,
+      cacheEntries: 128,
+      cacheTtlMs: 300000
+    }
+  }
+});
+```
+
+This explicitly opens independent raw PCM reads on a capable NodeLink node; enable it only for authorized sources and trusted nodes. No streams are opened on Lavalink in this mode. To use Lavalink or an application-controlled local/authorized audio source, choose `source: 'custom'` and supply `loadPcm(track, { guildId, nodeId, signal, maxDurationMs })`. The callback receives a frozen track identity view, must return a Node.js Readable of 48 kHz stereo S16LE PCM (or undefined), and should cooperate with the abort signal. The SDK consumes and closes each returned stream. No URLs or provider credentials are invented by NyxLink. Livestream tracks and disabled sources are skipped.
+
+The CPU-only analyzer uses a bounded prefix, stereo RMS/peak, fraction of quiet sample frames, FFT band powers (50–250, 250–1000, 1000–3000, 3000–6000 Hz), normalized spectral centroid, approximate pitch-class chroma and an optional envelope-periodicity BPM estimate. Chroma is not a musical-key estimate; the short-window tempo can be octave-ambiguous or unknown. The box-filter downsampling and simple signal descriptors are heuristics, not a certified LUFS, mood, genre, vocal, fingerprint or full-song analysis. `analyzePcm(buffer)` and `compareAcousticProfiles(a,b)` can also be used independently on authorized, decoded samples. The SDK retains no PCM after analysis.
+
+`maxCandidates` is 2–6 (default 3); `sampleMs` is 1000–12000 (6000 default), so a collector allocates at most 2,304,000 bytes per active sample. At most two acoustic ranking operations run concurrently per Manager; each samples the seed and candidates sequentially. A single 100–15000 ms deadline (7500 ms default) covers the ranking. There is no waiting queue when the ranking budget is exhausted. Cancellation returns promptly even for an uncooperative async custom callback; its slot stays occupied until it settles, and any late stream is closed. A synchronous blocking callback is application code and cannot be interrupted. NodeLink may download more data internally than the client sample limit; the SDK does not promise an end-to-end bandwidth limit.
+
+Only successful immutable profiles are cached, scoped by manager, guild, node identifier and encoded track hash. The in-memory LRU is capped at 256 entries (128 default), with configurable TTL (5 minutes default); zero entries disables caching. No per-listener learning, persisted listening history, raw samples or external recommendation service are added. At least two scored candidates are needed to change the original selection, otherwise metadata-only autoplay continues. Scores within 0.015 remain tied. Playback uses the existing acknowledgement-based guard. This is an opt-in recommendation ranker, not beat-matched AutoMix/Crossfade scheduling. Native analysis telemetry, harmonic transition tuning, whole-song accuracy and real playback acceptance remain independent.

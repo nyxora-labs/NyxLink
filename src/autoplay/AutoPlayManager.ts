@@ -3,6 +3,7 @@ import type { Node } from '../entities/Node';
 import type { Track } from '../entities/Track';
 import { playbackGuard } from '../players/PlaybackGuard';
 import { preferredRecommendations } from './RecommendationPreference';
+import { acousticRecommendations } from './AcousticRecommendation';
 
 export class AutoPlayManager {
     public static async play(node: Node, player: Player, previous: Track): Promise<boolean> {
@@ -26,7 +27,12 @@ export class AutoPlayManager {
 
         const candidates = preferredRecommendations(player.recommendations.slice(0, player.manager.options.recommendationDiscovery?.maxCandidates ?? 10), previous, player.guildId, player.manager.options.recommendations);
         if (!active() || player.queue.size > 0) return false;
-        const selected = candidates[Math.floor(Math.random() * candidates.length)];
+        const ranked = player.manager.options.acousticRecommendations
+            ? await acousticRecommendations(node, player, previous, candidates, player.manager.options.acousticRecommendations,
+                guard.automaticSignal, () => active() && player.queue.size === 0)
+            : candidates;
+        if (!active() || player.queue.size > 0) return false;
+        const selected = ranked[Math.floor(Math.random() * ranked.length)];
         if (!selected) return false;
 
         let accepted = false;
