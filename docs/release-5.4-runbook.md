@@ -100,3 +100,20 @@ The maintainer created the repository Actions secret `NYXLINK_NPM_TOKEN`. Its va
 ## Optional direct OIDC development publishing — 2026-12-31
 
 The owner requested automated direct publishing through Trusted Publishing. This workflow adds an explicit `publish_direct=true` option, off by default and mutually exclusive with staging. It is permitted only for `authentication=oidc` on the canonical `dev` branch and exact confirmed SemVer prerelease. It needs a successful fresh validation, the exact tested archive, matching SHA-256 and manifest, and a public registry preflight. The separate direct job does not consume the granular token, rejects other channels, has no source checkout and cannot mutate distribution tags separately. Configure npm Trusted Publisher `nyxora-labs/NyxLink`, `npm-publish.yml`, with direct publish allowed, no dist-tag permission; this permission requires maintainer authorization on npm. Direct publishing has not been verified or performed. Do not enable a direct token route: npm announced direct granular-token publishing removal in January 2027. Preserve RC and stable gates, and verify public installation and tags after any approved dev publication.
+
+
+## Qodana dependency triage and exact-version regression guard — 2026-12-31
+
+On source `60e1ef805ae9574813d91668d8a1a6bb00e37870`, [Qodana attempt 2](https://github.com/nyxora-labs/NyxLink/actions/runs/52890672682/attempts/2) completed after license authorization (182 findings: 5 critical, 124 high, 53 moderate). [GitHub check annotations](https://github.com/nyxora-labs/NyxLink/runs/163762673161) identify five malicious dependency reports with generic version scope. The affected versions in OSV and the actual frozen pnpm lockfile are distinct:
+
+| Package | OSV affected version | Locked versions | Advisory |
+| --- | --- | --- | --- |
+| chalk | 5.6.1 | 5.6.2 | [MAL-2025-46969](https://osv.dev/vulnerability/MAL-2025-46969) |
+| slice-ansi | 7.1.1 | 5.0.0, 7.1.0 | [MAL-2025-46979](https://osv.dev/vulnerability/MAL-2025-46979) |
+| strip-ansi | 7.1.1 | 6.0.1, 7.1.2 | [MAL-2025-46980](https://osv.dev/vulnerability/MAL-2025-46980) |
+| supports-hyperlinks | 4.1.1 | 2.3.0 | [MAL-2025-46982](https://osv.dev/vulnerability/MAL-2025-46982) |
+| wrap-ansi | 9.0.1 | 7.0.0, 9.0.0 | [MAL-2025-46983](https://osv.dev/vulnerability/MAL-2025-46983) |
+
+None of the five specified versions is resolved in this lockfile. The five generic annotations do not by themselves establish an installed malicious version; the remaining 177 findings require separate triage. No Qodana rules or findings are suppressed. A zero-dependency regression guard now checks both package and snapshot entries before frozen dependency installation in primary validation, release tag and manual npm workflows. It also runs in the ordinary unit suite and fails on unknown lockfile versions. This is a focused regression test for these five advisories, not a comprehensive vulnerability audit, artifact integrity proof or trust boundary against untrusted source changes. Retain the production audit and Qodana, and review new advisories independently. No lockfile dependency versions were changed.
+
+At the same source revision, [primary validation](https://github.com/nyxora-labs/NyxLink/actions/runs/52890672671) passed on Node 22/24; [Lavalink matrix](https://github.com/nyxora-labs/NyxLink/actions/runs/52890672733) retained 12/12 released 4.3.0 and 9/12 historical 4.2.2 profiles. [Native seek](https://github.com/nyxora-labs/NyxLink/actions/runs/52890672750) passed on the experimental repair candidate but failed on official NodeLink dev. Do not conflate experimental and upstream acceptance. Real Discord/provider playback and continuous 24–72 hour soak remain unverified. No merge or publication is authorized by this evidence, and the maintainer's reported npm Trusted Publisher configuration remains unverified until an eligible dispatch.

@@ -65,6 +65,7 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - run: node scripts/check-known-malicious-dependencies.cjs
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck:strict
       - run: pnpm run test:coverage
