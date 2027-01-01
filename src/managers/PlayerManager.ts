@@ -74,6 +74,7 @@ export class PlayerManager {
         }
 
         if (this.players.has(options.guildId)) {
+            if (this.players.get(options.guildId)!.destroyed) throw new Error('Player destruction is in progress; await destroy() before creating a replacement');
             this.manager.emit("debug", `NyxLink > PlayerManager >> Player already exists for Guild: ${options.guildId}. Returning existing player.`);
             return this.players.get(options.guildId)!;
         }
@@ -101,7 +102,8 @@ export class PlayerManager {
         if (options.volume !== undefined) player.updateData("volume", options.volume);
         if (options.autoPlay !== undefined) player.updateData("autoPlay", options.autoPlay);
         if (options.autoLeave !== undefined) player.updateData("autoLeave", options.autoLeave);
-        if (options.loop !== undefined) player.updateData("loop", options.loop);
+        if (options.loop !== undefined) player.updateData("loop", player.loop);
+        if (options.loopCount !== undefined) player.updateData("loopCount", player.loopCount);
         if (options.nodeSelection !== undefined) player.updateData('nodeSelection', player.nodeSelection);
         const preferences = player.getNativeAudioPreferences();
         for (const feature of ['queuePreload', 'crossfade', 'fading', 'loudnessNormalizer', 'ducking', 'audioTrackId'] as const) {

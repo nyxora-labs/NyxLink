@@ -1311,10 +1311,10 @@ export class Node {
     }
     switch (payload.type) {
         case "TrackStartEvent":
-            this.handleTrackStart(player, payload);
+            void this.handleTrackStart(player, payload).catch(() => this.reportFailureRecovery('trackStart'));
             break;
         case "TrackEndEvent":
-            this.handleTrackEnd(player, payload);
+            void this.handleTrackEnd(player, payload).catch(() => this.reportFailureRecovery('trackEnd'));
             break;
         case "TrackStuckEvent":
             void this.handleTrackStuck(player, payload).catch(() => this.reportFailureRecovery('trackStuck'));
@@ -1438,7 +1438,10 @@ export class Node {
     
     if (player.current && !restoring) {
         player.set("lastState", undefined);
-        player.current.position = 0;
+        // play/replay initializes its own position; TrackStart may arrive
+        // after the PATCH or a seek. Do not reset the acknowledged position.
+        player.lastPosition = player.current.position ?? 0;
+        player.lastPositionTime = Date.now();
     }
     
     const reconnectAttempts = player.get("reconnectAttempts");
@@ -1519,7 +1522,11 @@ export class Node {
     }
     
     if (trackForEvent) {
-        this.manager.emit("trackEnd", player, trackForEvent, reason, payload);
+        try { this.manager.emit("trackEnd", player, trackForEvent, reason, payload); }
+        catch (error) {
+            try { this.manager.emit('nodeError', this, error instanceof Error ? error : new Error(String(error))); }
+            catch { /* a consumer observer must not prevent terminal playback handling */ }
+        }
     } else {
         this.manager.emit("debug", `NyxLink > Node#handleTrackEnd >> Missing track data for player ${player.guildId}.`);
     }
@@ -1545,7 +1552,7 @@ export class Node {
             if (trackToRetry.retries < maxRetries) {
                 trackToRetry.retries++;
                 this.manager.emit("debug", `NyxLink > Node#handleTrackEnd >> Track failed to load. Retrying... (Attempt ${trackToRetry.retries}/${maxRetries}) for player ${player.guildId}.`);
-                player.queue.unshift(trackToRetry);
+                player.queue.unshiftForPlayback(trackToRetry);
                 await player.play();
                 return;
             }
@@ -1562,7 +1569,11 @@ export class Node {
     // Looping is for normally completed songs. A failed load must respect
     // the bounded retry policy above; otherwise track/queue loop can replay a
     // permanently unavailable source forever, even after retries are exhausted.
-    if (reason === "finished" && player.loop === "track" && player.current) {
+    if (reason === "finished" && player.loop === "track" && player.current && player.loopCount !== 0) {
+      if (player.loopCount !== undefined) {
+        player.setLoop('track', player.loopCount - 1);
+        if (player.destroyed || !playbackGuard(player).isCurrent(intent)) return;
+      }
       this.manager.emit("debug", `NyxLink > Node#handleTrackEnd >> Replaying looped track for player ${player.guildId}.`);
       // A raw backend PATCH bypasses replay's acknowledged state transition:
       // after TrackEnd the local player would remain stopped and retain its
@@ -1574,14 +1585,19 @@ export class Node {
       return;
     }
 
-    if (reason === "finished" && player.loop === "queue" && player.current) {
+    if (reason === "finished" && player.loop === "queue" && player.current && player.loopCount !== 0) {
       this.manager.emit("debug", `NyxLink > Node#handleTrackEnd >> Player ${player.guildId} is in queue loop mode. Adding current track to the end of the queue: ${player.current.title}.`);
       // A completed song in queue-loop needs a new playback entry. The
       // original Track may also enter history; sharing the same instance
       // would allow later seeks and retries to mutate that history entry.
       const loopTrack = player.current.clone();
       loopTrack.position = 0;
+      const before = player.queue.size;
       player.queue.add(loopTrack);
+      if (player.queue.size > before && player.loopCount !== undefined) {
+        player.setLoop('queue', player.loopCount - 1);
+        if (player.destroyed || !playbackGuard(player).isCurrent(intent)) return;
+      }
       this.manager.emit("debug", `NyxLink > Node#handleTrackEnd << Queue size is now ${player.queue.size}.`);
     }
     
@@ -1599,7 +1615,9 @@ export class Node {
         const automaticTicket = playbackGuard(player).automaticTicket;
         const autoplayed = await autoplay;
         if (!playbackGuard(player).isCurrent(ticket) && !autoplayed) return;
-        if (!playbackGuard(player).isAutoCurrent(automaticTicket) && !autoplayed) return;
+        // Disabling autoplay cancels only recommendation work, not the
+        // terminal queue transition. A newer playback intent remains fenced.
+        if (!playbackGuard(player).isAutoCurrent(automaticTicket) && !autoplayed && player.autoPlay) return;
         if (!autoplayed && player.playing && player.current?.encoded !== trackForEvent?.encoded) return;
         
         if (autoplayed) {
@@ -2032,6 +2050,9 @@ export class Node {
     player.current = null;
     player.playing = false;
     player.paused = false;
+    void player.updateData("current", null);
+    void player.updateData("playing", false);
+    void player.updateData("paused", false);
     this.manager.emit("debug", `NyxLink > Node#handleQueueEnd >> Player state updated for guild ${player.guildId}.`);
 
     this.manager.emit("queueEnd", player, lastTrack);

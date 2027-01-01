@@ -5916,6 +5916,7 @@ export declare class Queue {
     remove(index?: number): Track | undefined;
     shift(): Track | undefined;
     unshift(track: Track): void;
+    unshiftForPlayback(track: Track): void;
     pop(): Track | undefined;
     clear(): void;
     shuffle(): void;

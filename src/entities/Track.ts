@@ -75,6 +75,8 @@ export class Track {
         if (this.requester) {
             if (!this.userData) this.userData = {};
             this.userData.requester = this.requester;
+        } else if (this.userData) {
+            delete this.userData.requester;
         }
 
         Object.keys(this).forEach(key => {
@@ -172,6 +174,8 @@ export class Track {
         if (this.requester) {
             if(!this.userData) this.userData = {};
             this.userData.requester = this.requester;
+        } else if (this.userData) {
+            delete this.userData.requester;
         }
         return this;
     }

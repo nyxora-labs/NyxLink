@@ -67,8 +67,17 @@ export class Queue {
         return queueDuration + currentTrackRemaining;
     }
 
+    /** Snapshot of the queue order. Use queue methods to change membership. */
     public get all(): Track[] {
-        return this.tracks;
+        return this.tracks.slice();
+    }
+
+    private notify(observer: () => void): void {
+        try { observer(); }
+        catch (error) {
+            try { this.manager.emit('debug', `NyxLink > Queue > Observer failed: ${error instanceof Error ? error.message : String(error)}`); }
+            catch { /* observation must not interrupt queue persistence */ }
+        }
     }
 
     public add(track: Track | Track[]): void {
@@ -101,7 +110,7 @@ export class Queue {
         }
 
         if (addedTracks.length > 0) {
-            this.manager.emit("queueAdd", this.player, addedTracks.length === 1 ? addedTracks[0] : addedTracks);
+            this.notify(() => this.manager.emit("queueAdd", this.player, addedTracks.length === 1 ? addedTracks[0] : addedTracks));
             this._updateQueue();
         }
     }
@@ -128,7 +137,7 @@ export class Queue {
         }
 
         this.tracks.splice(index, 0, ...accepted);
-        this.manager.emit("queueAdd", this.player, accepted.length === 1 ? accepted[0] : accepted);
+        this.notify(() => this.manager.emit("queueAdd", this.player, accepted.length === 1 ? accepted[0] : accepted));
         this._updateQueue();
     }
 
@@ -144,7 +153,7 @@ export class Queue {
         if (!Number.isSafeInteger(index) || index < 0 || index >= this.tracks.length) return undefined;
         const removedTrack = this.tracks.splice(index, 1)[0];
         if (removedTrack) {
-            this.manager.emit("queueRemove", this.player, removedTrack);
+            this.notify(() => this.manager.emit("queueRemove", this.player, removedTrack));
             this._updateQueue();
         }
         return removedTrack;
@@ -153,7 +162,7 @@ export class Queue {
     public shift(): Track | undefined {
         const track = this.tracks.shift();
         if (track) {
-            this.manager.emit("queueRemove", this.player, track);
+            this.notify(() => this.manager.emit("queueRemove", this.player, track));
             this._updateQueue();
         }
         return track;
@@ -161,15 +170,22 @@ export class Queue {
 
     public unshift(track: Track): void {
         if (!Queue.validTrack(track)) throw new TypeError('Queue.unshift requires a playable Track');
+        this.insert(0, track);
+    }
+
+    /** @internal Explicit play and rollback temporarily stage a track at the
+     * front, even if the user queue is full. They must not drop an old entry. */
+    public unshiftForPlayback(track: Track): void {
+        if (!Queue.validTrack(track)) throw new TypeError('Queue.unshiftForPlayback requires a playable Track');
         this.tracks.unshift(track);
-        this.manager.emit("queueAdd", this.player, track);
+        this.notify(() => this.manager.emit("queueAdd", this.player, track));
         this._updateQueue();
     }
 
     public pop(): Track | undefined {
         const track = this.tracks.pop();
         if (track) {
-            this.manager.emit("queueRemove", this.player, track);
+            this.notify(() => this.manager.emit("queueRemove", this.player, track));
             this._updateQueue();
         }
         return track;
@@ -178,7 +194,7 @@ export class Queue {
     public clear(): void {
         const oldQueue = [...this.tracks];
         this.tracks = [];
-        this.manager.emit("queueRemove", this.player, oldQueue);
+        this.notify(() => this.manager.emit("queueRemove", this.player, oldQueue));
         this._updateQueue();
     }
 
@@ -225,7 +241,7 @@ export class Queue {
 
         this.tracks = uniqueTracks;
         if (removedTracks.length > 0) {
-            this.manager.emit("queueRemove", this.player, removedTracks);
+            this.notify(() => this.manager.emit("queueRemove", this.player, removedTracks));
         }
         this._updateQueue();
         return true;
@@ -262,7 +278,7 @@ export class Queue {
         
         const track = this.tracks.splice(from, 1)[0];
         this.tracks.splice(to, 0, track);
-        this.manager.emit("queueMoveRange", this.player, [track], from, to);
+        this.notify(() => this.manager.emit("queueMoveRange", this.player, [track], from, to));
         this._updateQueue();
         return true;
     }
@@ -277,7 +293,7 @@ export class Queue {
 
         const tracksToMove = this.tracks.splice(fromIndex, count);
         this.tracks.splice(toIndex, 0, ...tracksToMove);
-        this.manager.emit("queueMoveRange", this.player, tracksToMove, fromIndex, toIndex);
+        this.notify(() => this.manager.emit("queueMoveRange", this.player, tracksToMove, fromIndex, toIndex));
         this._updateQueue();
         return true;
     }
@@ -289,7 +305,7 @@ export class Queue {
         }
 
         const removed = this.tracks.splice(startIndex, endIndex - startIndex + 1);
-        this.manager.emit("queueRemoveRange", this.player, removed, startIndex, endIndex);
+        this.notify(() => this.manager.emit("queueRemoveRange", this.player, removed, startIndex, endIndex));
         this._updateQueue();
         return true;
     }
@@ -320,7 +336,7 @@ export class Queue {
 
         // Avoid the engine argument limit for large, explicitly unlimited queues.
         this.tracks = this.tracks.slice(0, index + 1).concat(duplicatedTracks, this.tracks.slice(index + 1));
-        this.manager.emit("queueDuplicate", this.player, duplicatedTracks, index);
+        this.notify(() => this.manager.emit("queueDuplicate", this.player, duplicatedTracks, index));
         this._updateQueue();
         return true;
     }
@@ -330,7 +346,7 @@ export class Queue {
         if (index === 0) return true;
 
         const removed = this.tracks.splice(0, index);
-        this.manager.emit("queueRemoveRange", this.player, removed, 0, index - 1);
+        this.notify(() => this.manager.emit("queueRemoveRange", this.player, removed, 0, index - 1));
         this._updateQueue();
         return true;
     }
@@ -392,7 +408,7 @@ export class Queue {
 
         if (removed.length > 0) {
             this.tracks = kept;
-            this.manager.emit("queueRemove", this.player, removed);
+            this.notify(() => this.manager.emit("queueRemove", this.player, removed));
             this._updateQueue();
         }
 
@@ -404,7 +420,7 @@ export class Queue {
         
         const removed = this.tracks.splice(size, this.tracks.length - size);
         if (removed.length > 0) {
-            this.manager.emit("queueRemoveRange", this.player, removed, size, this.tracks.length + removed.length - 1);
+            this.notify(() => this.manager.emit("queueRemoveRange", this.player, removed, size, this.tracks.length + removed.length - 1));
             this._updateQueue();
             return true;
         }
