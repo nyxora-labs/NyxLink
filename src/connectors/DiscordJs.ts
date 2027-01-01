@@ -23,8 +23,9 @@ export class DiscordJs extends Connector {
         this.dispose();
         this.client = client;
         this.manager.emit('debug', 'Moonlink.js > DiscordJsConnector#listen >> Attaching listeners to client...');
-        this.client.once('clientReady', this.readyHandler);
         this.client.on('raw', this.rawHandler);
+        if (this.client.isReady?.() && this.client.user?.id) this.readyHandler();
+        else this.client.once('clientReady', this.readyHandler);
     }
 
     public dispose(): void {

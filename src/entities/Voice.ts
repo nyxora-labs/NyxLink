@@ -20,6 +20,7 @@ export class Voice extends EventEmitter<VoiceEvents> {
 
     private connectionTimeout: NodeJS.Timeout | null = null;
     private connectPromise: Promise<void> | null = null;
+    private cancelConnect?: (error: Error) => void;
     private reconnectionTimer: NodeJS.Timeout | null = null;
     private lastConnectionStatus: boolean = true;
     private lastVoiceUpdate: { sessionId: string; token: string; endpoint: string; channelId?: string | null } | null = null;
@@ -94,10 +95,14 @@ export class Voice extends EventEmitter<VoiceEvents> {
             this.connectionTimeout = null;
             this.off('connect', connected);
             this.off('disconnect', disconnected);
-            if (this.connectPromise === pending) this.connectPromise = null;
+            if (this.connectPromise === pending) {
+                this.connectPromise = null;
+                this.cancelConnect = undefined;
+            }
         };
         const connected = () => { cleanup(); resolveAttempt(); };
         const disconnected = (error?: Error) => { cleanup(); rejectAttempt(error ?? new Error('Voice disconnected during connection attempt')); };
+        this.cancelConnect = disconnected;
         this.once('connect', connected);
         this.once('disconnect', disconnected);
         const timeout = this.manager.options.voiceConnection?.timeout ?? 15000;
@@ -175,6 +180,7 @@ export class Voice extends EventEmitter<VoiceEvents> {
             this.setState(VoiceConnectionState.CONNECTING);
             if (generation !== this.generation || this.isDestroyed()) return;
             if (moved) {
+                void this.player.updateData('voiceChannelId', data.channel_id);
                 this.isMoving = true;
                 this.lastMoveAt = Date.now();
                 this.moveNonce++;
@@ -339,20 +345,30 @@ export class Voice extends EventEmitter<VoiceEvents> {
         })();
     }
 
-    public destroy(): void {
-        if (this.isDestroyed()) return;
-        const active = this.state !== VoiceConnectionState.DISCONNECTED;
+    public destroy(sendGateway = true): void {
+        // Player.destroyed fences new operations immediately, but must not
+        // suppress terminal cleanup of its Voice instance.
+        if (this.state === VoiceConnectionState.DESTROYED) return;
+        const active = this.state !== VoiceConnectionState.DISCONNECTED || this.sessionId !== null;
         this.acceptingPackets = false;
         this.invalidateCredentials();
-        this.setState(VoiceConnectionState.DESTROYED);
-        this.emit('disconnect', new Error('Voice destroyed'));
+        const reason = new Error('Voice destroyed');
+        this.cancelConnect?.(reason);
         this.finishDisconnect?.();
-        if (active) {
-            try {
-                // Do not let an expired worker send a stale gateway disconnect.
-                this.manager.guildOwnership?.assertLocal(this.player.guildId);
-                this.manager.send(this.player.guildId, { op: 4, d: { guild_id: this.player.guildId, channel_id: null, self_deaf: false, self_mute: false } });
-            } catch {}
-        }
+        this.player.connected = false;
+        this.player.set('userInitiatedConnect', false);
+        try { this.setState(VoiceConnectionState.DESTROYED); }
+        catch { /* observer failures must not prevent terminal cleanup */ }
+        try { this.emit('disconnect', reason); }
+        catch { /* observer failures must not prevent the gateway leave */ }
+        if (active && sendGateway) this.sendTerminalLeave();
+    }
+
+    /** @internal Only call after verifying current distributed ownership. */
+    public sendTerminalLeave(): void {
+        try {
+            this.manager.guildOwnership?.assertLocal(this.player.guildId);
+            this.manager.send(this.player.guildId, { op: 4, d: { guild_id: this.player.guildId, channel_id: null, self_deaf: false, self_mute: false } });
+        } catch {}
     }
 }

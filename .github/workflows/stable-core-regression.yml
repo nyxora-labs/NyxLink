@@ -1,0 +1,27 @@
+name: Stable core regression
+on:
+  pull_request:
+    branches: [v5.3]
+  push:
+    branches: [v5.3]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck:strict
+      - run: pnpm test
+      - run: node scripts/generate-api-reference.cjs --check
+      - run: mkdir -p artifacts && pnpm pack --pack-destination ./artifacts

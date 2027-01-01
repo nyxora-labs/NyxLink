@@ -56,7 +56,7 @@ export class PlaybackAttempt {
             accepted: (response: any) => {
                 const echoed = response?.track;
                 const identity = echoed && marker(echoed);
-                return !echoed || echoed.encoded === attempt.encoded && (!identity || identity.id === attempt.id);
+                return echoed === undefined || (echoed !== null && echoed.encoded === attempt.encoded && (!identity || identity.id === attempt.id));
             },
             rollback: () => {
                 if (this.current === attempt && !attempt.started) {
