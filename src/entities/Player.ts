@@ -26,7 +26,7 @@ import { Node } from "./Node";
 import { Queue } from "./Queue";
 import { Manager } from "../core/Manager";
 import { Structure, validate, decodeTrack, delay, nodeLinkOnlyError, type NodeLinkResponse } from "../Util";
-import { PlayerLoop, VoiceState } from "../typings/types";
+import { PlayerLoop, VoiceState, VoiceConnectionState } from "../typings/types";
 import { IPlayerConfig, IFadingOptions, NodeLinkFadingOptions, ILyricsData, IChapter, IMeaningResponse, IFilters } from "../typings/Interfaces";
 import { Filters } from "./Filters";
 import { Voice } from "./Voice";
@@ -168,6 +168,7 @@ export class Player {
 
     public startHealthCheck(): void {
         this.stopHealthCheck();
+        if (this.destroyed) return;
         const interval = this.manager.options.playerHealth?.checkInterval ?? 30000;
 
         this.healthCheckTimer = setInterval(() => {
@@ -199,7 +200,7 @@ export class Player {
                 this.stuckDetectionCount++;
                 this.manager.emit("debug", `NyxLink > Player#healthCheck >> Player ${this.guildId} appears stuck. Position: ${currentPosition}, Delta: ${positionDelta}, Stuck count: ${this.stuckDetectionCount}/${maxStuckCount}`);
 
-                if (this.stuckDetectionCount >= maxStuckCount) {
+                if (this.stuckDetectionCount >= maxStuckCount && this.manager.options.playerHealth?.autoRecover !== false) {
                     this.manager.emit("debug", `NyxLink > Player#healthCheck >> Player ${this.guildId} stuck for too long, attempting recovery.`);
                     await this.recoverFromStuck();
                     this.stuckDetectionCount = 0;
@@ -217,7 +218,7 @@ export class Player {
                 this.silentDetectionCount++;
                 this.manager.emit("debug", `NyxLink > Player#healthCheck >> Player ${this.guildId} silent for ${Math.round(activityDelta / 1000)}s. Silent count: ${this.silentDetectionCount}/${maxSilentCount}`);
 
-                if (this.silentDetectionCount >= maxSilentCount) {
+                if (this.silentDetectionCount >= maxSilentCount && this.manager.options.playerHealth?.autoRecover !== false) {
                     this.manager.emit("debug", `NyxLink > Player#healthCheck >> Player ${this.guildId} silent for too long, attempting soft restart.`);
                     await this.softRestart("Silent player detected");
                     this.silentDetectionCount = 0;
@@ -227,9 +228,13 @@ export class Player {
                 this.silentDetectionCount = 0;
             }
 
-            this.lastPosition = currentPosition;
-            this.lastPositionTime = now;
+            if (positionDelta >= 1000) {
+                this.lastPosition = currentPosition;
+                this.lastPositionTime = now;
+            }
         } else {
+            this.lastPosition = this.current?.position ?? 0;
+            this.lastPositionTime = now;
             this.stuckDetectionCount = 0;
             this.silentDetectionCount = 0;
         }
@@ -339,6 +344,9 @@ export class Player {
     }
 
     public updateData<T>(path?: string, data?: T): Promise<void> {
+        // Old references must not recreate or overwrite a successor's record.
+        const registered = this.manager.players.get(this.guildId);
+        if (this.destroyed || (registered && registered !== this)) return Promise.resolve();
         const dbPath = `players.${this.guildId}${path ? `.${path}` : ''}`;
         const operation = this.manager.database.set(dbPath, data);
         // Background writes report failures; callers that await still receive rejection.
@@ -1431,7 +1439,7 @@ export class Player {
             return this;
         }
 
-        if (now - this.lastResumeAttempt < minResumeInterval) {
+        if (!this.paused && now - this.lastResumeAttempt < minResumeInterval) {
             this.manager.emit("debug", `NyxLink > Player#resume >> Resume debounced for guild ${this.guildId} (last attempt ${now - this.lastResumeAttempt}ms ago).`);
             return this;
         }
@@ -1453,6 +1461,8 @@ export class Player {
 
             const oldPaused = this.paused;
             this.paused = false;
+            if (this.current) this.playing = true;
+            this.updateData("playing", this.playing);
             this.updateData("paused", this.paused);
             this.manager.emit("debug", `NyxLink > Player#resume >> Player state changed: paused: ${oldPaused} -> ${this.paused}`);
 
@@ -1477,6 +1487,21 @@ export class Player {
     }
 
     public async setVoiceState(state: { channelId?: string; selfMute?: boolean; selfDeaf?: boolean }): Promise<this> {
+        if (this.destroyed) throw new Error('Cannot update voice on a destroyed player');
+        if (this.voice.state === VoiceConnectionState.CONNECTED) {
+            await this.manager.guildOwnership?.assertCurrent(this.guildId);
+            if (this.destroyed) throw new Error('Cannot update voice on a destroyed player');
+            const channelId = state.channelId ?? this.voiceChannelId;
+            validate(channelId, value => typeof value === 'string' && value.length > 0, 'Voice channel ID must be a non-empty string');
+            const selfMute = state.selfMute ?? this.get<boolean>('selfMute') ?? false;
+            const selfDeaf = state.selfDeaf ?? this.get<boolean>('selfDeaf') ?? true;
+            this.manager.send(this.guildId, { op: 4, d: { guild_id: this.guildId, channel_id: channelId, self_mute: selfMute, self_deaf: selfDeaf } });
+            this.set('selfMute', selfMute);
+            this.set('selfDeaf', selfDeaf);
+            // The gateway state update confirms a move and supplies its fresh
+            // session. Do not overwrite the previous channel before that event.
+            return this;
+        }
         if (state.channelId) {
             this.setVoiceChannelId(state.channelId);
         }
@@ -1736,6 +1761,7 @@ export class Player {
     }
 
     public setAutoPlay(autoPlay: boolean): this {
+        if (this.destroyed) return this;
         if (!autoPlay) playbackGuard(this).cancelAutoPlay();
         this.autoPlay = autoPlay;
         this.manager.emit("playerAutoPlaySet", this, autoPlay);
@@ -1774,18 +1800,27 @@ export class Player {
         playbackGuard(this).invalidate();
         this.destroyed = true;
         this.node.cancelVoiceReconnect?.(this);
-        const leased = this.manager.guildOwnership?.localLease(this.guildId);
-        this.destructionPromise = this.commands.enqueue(() => this.destroyPlayback(reason))
+        const ownership = this.manager.guildOwnership;
+        const leased = ownership?.localLease(this.guildId);
+        const shouldLeave = this.voice.state !== VoiceConnectionState.DISCONNECTED || this.voice.sessionId !== null;
+        this.destructionPromise = this.commands.enqueue(() => this.destroyPlayback(reason, !!ownership && shouldLeave))
             .finally(async () => {
-                if (leased) await this.manager.guildOwnership?.release(this.guildId, leased);
+                try {
+                    if (leased) await ownership?.release(this.guildId, leased);
+                } finally {
+                    // Reserve the guild until storage cleanup and lease release finish.
+                    if (this.manager.players.get(this.guildId) === this) this.manager.players.players.delete(this.guildId);
+                    this.manager.emit('playerDestroyed', this, reason);
+                }
             });
-        // Leased voice cleanup must be authorized before any gateway send.
-        if (!this.manager.guildOwnership) this.voice.destroy();
+        // Cancel a queued voice connection before waiting for the command queue.
+        // A leased player's gateway leave is deferred until Redis verifies ownership.
+        this.voice.destroy(!ownership);
         this.stopHealthCheck();
         return this.destructionPromise;
     }
 
-    private async destroyPlayback(reason?: string): Promise<void> {
+    private async destroyPlayback(reason?: string, leasedVoiceLeave = false): Promise<void> {
 
         if (this.resumeDebounceTimer) {
             clearTimeout(this.resumeDebounceTimer);
@@ -1803,32 +1838,22 @@ export class Player {
         this.paused = false;
         const owner = !this.manager.guildOwnership ||
             await this.manager.guildOwnership.isCurrent(this.guildId);
+        if (owner && leasedVoiceLeave) this.voice.sendTerminalLeave();
         if (owner) try {
-            await this.disconnect();
-        } catch (e) {
-            this.manager.emit("debug", `NyxLink > Player#destroy >> Voice disconnection failed for guild ${this.guildId}: ${(e as Error).message}`);
-        }
-        if (owner) try {
-            await this.node.rest.destroyPlayer(this.guildId);
+            await this.node.rest.destroyPlayer(this.guildId, { timeoutMs: 10000 });
         } catch (e) {
             this.manager.emit("debug", `NyxLink > Player#destroy >> Failed to destroy player on node: ${(e as Error).message}`);
         }
 
         this.current = null;
-        this.queue.clear();
         this.previous = [];
-        if (owner) this.updateData("previous", []);
-
-        if (this.manager.players.get(this.guildId) === this) {
-            this.manager.players.players.delete(this.guildId);
-        }
+        try { this.queue.clear(); }
+        catch { /* a queue observer cannot prevent removal of the terminal snapshot */ }
         // A stale process must not erase a successor's stored snapshot.
         if (owner && (!this.manager.guildOwnership ||
             await this.manager.guildOwnership.isCurrent(this.guildId))) {
             await this.manager.database.remove(`players.${this.guildId}`);
         }
-        this.manager.emit('playerDestroyed', this, reason);
-
         this.manager.emit("debug", `NyxLink > Player#destroy >> Player destroyed for guild ${this.guildId}.`);
     }
 

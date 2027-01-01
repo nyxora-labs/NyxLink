@@ -1311,10 +1311,10 @@ export class Node {
     }
     switch (payload.type) {
         case "TrackStartEvent":
-            this.handleTrackStart(player, payload);
+            void this.handleTrackStart(player, payload).catch(() => this.reportFailureRecovery('trackStart'));
             break;
         case "TrackEndEvent":
-            this.handleTrackEnd(player, payload);
+            void this.handleTrackEnd(player, payload).catch(() => this.reportFailureRecovery('trackEnd'));
             break;
         case "TrackStuckEvent":
             void this.handleTrackStuck(player, payload).catch(() => this.reportFailureRecovery('trackStuck'));
@@ -1599,7 +1599,9 @@ export class Node {
         const automaticTicket = playbackGuard(player).automaticTicket;
         const autoplayed = await autoplay;
         if (!playbackGuard(player).isCurrent(ticket) && !autoplayed) return;
-        if (!playbackGuard(player).isAutoCurrent(automaticTicket) && !autoplayed) return;
+        // Disabling autoplay cancels only recommendation work, not the
+        // terminal queue transition. A newer playback intent remains fenced.
+        if (!playbackGuard(player).isAutoCurrent(automaticTicket) && !autoplayed && player.autoPlay) return;
         if (!autoplayed && player.playing && player.current?.encoded !== trackForEvent?.encoded) return;
         
         if (autoplayed) {
@@ -2032,6 +2034,9 @@ export class Node {
     player.current = null;
     player.playing = false;
     player.paused = false;
+    void player.updateData("current", null);
+    void player.updateData("playing", false);
+    void player.updateData("paused", false);
     this.manager.emit("debug", `NyxLink > Node#handleQueueEnd >> Player state updated for guild ${player.guildId}.`);
 
     this.manager.emit("queueEnd", player, lastTrack);

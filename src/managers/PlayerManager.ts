@@ -74,6 +74,7 @@ export class PlayerManager {
         }
 
         if (this.players.has(options.guildId)) {
+            if (this.players.get(options.guildId)!.destroyed) throw new Error('Player destruction is in progress; await destroy() before creating a replacement');
             this.manager.emit("debug", `NyxLink > PlayerManager >> Player already exists for Guild: ${options.guildId}. Returning existing player.`);
             return this.players.get(options.guildId)!;
         }
