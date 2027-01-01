@@ -152,7 +152,7 @@ Verify the bot joined the intended voice channel, the audio server is sending vo
 - `player.setLoop('track', 2)` permits two additional plays. In queue mode, the count budgets individual reinsertions rather than full playlist cycles. Zero disables looping; omit count for unlimited repeats.
 - Resume timeouts cancel queued, unsent commands. Once an update has been transmitted, the timeout bounds only the caller's wait. A seek acknowledgement is a backend state observation, not proof of audible seeking.
 
-Install dependencies with `pnpm install`, then run `pnpm typecheck`, `pnpm test` and `pnpm build`. Check the generated API with `node scripts/generate-api-reference.cjs --check` after a build. The [examples](examples/) show integration patterns; the [API reference](docs/api-reference.md) records the public surface. Changes to node routing should state which backend was exercised and whether playback was actually audible. See [NOTICE](NOTICE.md) for upstream attribution.
+Install dependencies with `pnpm install`, then run `pnpm typecheck` and `pnpm build`. The stable regression workflow runs a pinned development test suite against the stable build and verifies the generated API reference without adding test tooling to this source-only branch. The [examples](examples/) show integration patterns; the [API reference](docs/api-reference.md) records the public surface. Changes to node routing should state which backend was exercised and whether playback was actually audible. See [NOTICE](NOTICE.md) for upstream attribution.
 
 ## More guides
 

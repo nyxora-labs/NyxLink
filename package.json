@@ -17,9 +17,7 @@
     "dev": "tsc --watch",
     "build": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
     "typecheck": "tsc --noEmit",
-    "typecheck:strict": "tsc --noEmit --strict",
-    "test": "npm run build && node --test tests/*.test.cjs",
-    "docs:api": "npm run build && node scripts/generate-api-reference.cjs"
+    "typecheck:strict": "tsc --noEmit --strict"
   },
   "homepage": "https://github.com/SebasLoadJs/NyxLink#readme",
   "bugs": {
