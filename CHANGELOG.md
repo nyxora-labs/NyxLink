@@ -4,6 +4,15 @@ This changelog documents published releases and unreleased development changes.
 
 ## [Unreleased]
 
+## [5.4.0-dev.4] — 2027-01-01
+
+> Development-channel candidate; public registry acceptance is verified independently. No stable or next channel change.
+
+- Harden concurrent player destruction, voice disconnect and reconnect cancellation, guild ownership, and persisted player cleanup.
+- Enforce queue admission, preserve queued tracks on rollback, make queue snapshots detached, and correct finite loop, autoplay termination and pause/resume semantics.
+- Preserve acknowledged seek positions and reject contradictory backend acknowledgements; isolate throwing consumer listeners from required cleanup and persistence.
+- Add 28 regression tests covering 30 reproduced audit scenarios; verify strict types, package consumer tests, local backend protocol compatibility and endurance on the audited development revision ([PR #58](https://github.com/nyxora-labs/NyxLink/pull/58)). Real Discord voice and audible playback acceptance remain pending. The independent native NodeLink seek limitation is not claimed fixed.
+
 ## [5.4.0-dev.3] — 2026-12-31
 
 > Development-only build for the npm `dev` channel; registry publication is verified independently. No stable or next channel change.
