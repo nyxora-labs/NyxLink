@@ -4,6 +4,15 @@ This changelog documents published releases and unreleased development changes.
 
 ## [Unreleased]
 
+## [5.4.0-dev.5] — 2027-01-01
+
+> Development candidate; not published until the exact archive passes the release workflow. Stable and next channels are unchanged.
+
+- Preserve previously admitted queue entries after rejected positional skips, validate explicit stop and volume acknowledgements, and isolate diagnostic and completed-state observers from playback and resource cleanup.
+- Reconcile resumed playback state with persisted volume, position and pause; restore direct and named filter preferences, including custom definitions; reject non-finite initial volume.
+- Reject malformed WebSocket frames and invalid UTF-8, acknowledge peer close, consume async observer rejections, and make structure registration and storage deletion consistent.
+- Make extension disposal reentrancy-safe and normalize filtered single-track results to empty. Add regression coverage for all 26 reproduced failure scenarios plus positive-path checks.
+
 ## [5.4.0-dev.4] — 2027-01-01
 
 > Development-channel candidate; public registry acceptance is verified independently. No stable or next channel change.

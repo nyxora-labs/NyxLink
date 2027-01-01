@@ -18,7 +18,7 @@ function responseLimitError(): Error {
   return Object.assign(new Error('HTTP response exceeds the 32 MiB decoded size limit'), { code: 'HTTP_RESPONSE_TOO_LARGE' });
 }
 
-export const structures: Record<string, any> = {};
+export const structures: Record<string, any> = Object.create(null);
 
 export abstract class Structure {
   public static manager: any;
@@ -720,7 +720,7 @@ export class EventEmitter<E extends { [K in keyof E]: (...args: any[]) => void }
         [K in keyof E]?: Set<EmitterListenerEntry<E[K]>>;
     } = Object.create(null);
 
-    constructor(private readonly parent?: EventEmitter<E>) {}
+    constructor(private readonly parent?: EventEmitter<E>, private readonly isolateObservers: boolean | ((event: keyof E) => boolean) = false) {}
 
     public on<K extends keyof E>(
         event: K,
@@ -777,9 +777,15 @@ export class EventEmitter<E extends { [K in keyof E]: (...args: any[]) => void }
                     if (set.size === 0 && this.listenerMap[event] === set) delete this.listenerMap[event];
                 }
                 try {
-                    entry.listener(...args);
+                    const result = (entry.listener as (...values: Parameters<E[K]>) => unknown)(...args);
+                    // TypeScript permits async callbacks for void listeners. Consume
+                    // their rejection even when no error observer has been installed.
+                    if (result != null && typeof (result as { then?: unknown }).then === 'function') void Promise.resolve(result).catch(error => {
+                        this.reportObserverFailure(event, error);
+                    });
                 } catch (err) {
-                    if (event !== 'error' && this.listenerMap['error' as keyof E]) {
+                    if (this.isolateObservers === true || typeof this.isolateObservers === 'function' && this.isolateObservers(event)) this.reportObserverFailure(event, err);
+                    else if (event !== 'error' && this.listenerMap['error' as keyof E]) {
                         (this as any).emit('error', err);
                     } else {
                         throw err;
@@ -788,6 +794,20 @@ export class EventEmitter<E extends { [K in keyof E]: (...args: any[]) => void }
             }
         }
         if (this.parent) this.parent.emit(event, ...args);
+    }
+
+    private reportObserverFailure(event: keyof E, error: unknown): void {
+        if (event !== 'error' && this.listenerMap['error' as keyof E]?.size) {
+            try { (this as any).emit('error', error); return; }
+            catch { /* A diagnostic callback must not create an unhandled rejection. */ }
+        }
+        // Manager's debug channel is diagnostic only; avoid recursion and avoid
+        // leaking arbitrary exception contents into logs.
+        if (this.isolateObservers && event !== 'debug' && this.listenerMap['debug' as keyof E]?.size) {
+            try { (this as any).emit('debug', `NyxLink > Event observer failed: ${String(event)}`); return; }
+            catch { /* fall through */ }
+        }
+        if (!this.isolateObservers) process.emitWarning(`NyxLink event observer failed: ${String(event)}`);
     }
 
     public removeAllListeners<K extends keyof E>(event?: K): void {
@@ -803,7 +823,7 @@ export class EventEmitter<E extends { [K in keyof E]: (...args: any[]) => void }
     }
 
     public createChild(): EventEmitter<E> {
-        return new EventEmitter<E>(this);
+        return new EventEmitter<E>(this, this.isolateObservers);
     }
 
     private sortListeners<T extends (...args: any[]) => void>(set: Set<EmitterListenerEntry<T>>): void {

@@ -72,7 +72,9 @@ export class Manager extends EventEmitter<IManagerEvents> {
     }
 
     constructor(config: IManagerConfig) {
-        super();
+        // Preserve existing cancellation/error semantics for trigger events.
+        // Diagnostics and completed state notifications cannot interrupt cleanup.
+        super(undefined, event => ['debug', 'playerDestroyed', 'playerChangedVolume', 'playerAutoPlaySet', 'playerAutoLeaveSet'].includes(event));
 
         validate(config, (value) => value != null, "Manager constructor requires a config object.");
         validate(config.nodes, (value) => Array.isArray(value) && value.length > 0, "Manager config requires a non-empty nodes array.");

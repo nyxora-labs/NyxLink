@@ -69,8 +69,8 @@ export class PlayerManager {
         if (options.textChannelId) {
             validate(options.textChannelId, (v) => typeof v === "string" && /^\d{17,20}$/.test(v), "IPlayerConfig#textChannelId must be a valid Discord Snowflake string.");
         }
-        if (options.volume) {
-            validate(options.volume, (v) => typeof v === 'number' && v >= 0 && v <= 1000, "IPlayerConfig#volume must be a number between 0 and 1000.");
+        if (options.volume !== undefined) {
+            validate(options.volume, (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1000, "IPlayerConfig#volume must be a number between 0 and 1000.");
         }
 
         if (this.players.has(options.guildId)) {
@@ -105,6 +105,7 @@ export class PlayerManager {
         if (options.loop !== undefined) player.updateData("loop", player.loop);
         if (options.loopCount !== undefined) player.updateData("loopCount", player.loopCount);
         if (options.nodeSelection !== undefined) player.updateData('nodeSelection', player.nodeSelection);
+        if (options.filters !== undefined) player.updateData('filters', player.filters.toJSON());
         const preferences = player.getNativeAudioPreferences();
         for (const feature of ['queuePreload', 'crossfade', 'fading', 'loudnessNormalizer', 'ducking', 'audioTrackId'] as const) {
             if (options[feature] !== undefined) player.updateData(feature, preferences[feature]);

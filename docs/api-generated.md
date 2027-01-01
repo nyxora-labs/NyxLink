@@ -1398,6 +1398,7 @@ export declare class Filters implements IFilters {
     list(): string[];
     set(name: string, value: string | IFilters): this;
     toJSON(): object;
+    restoreSnapshot(snapshot: Record<string, unknown>): void;
     define(name: string, value: string | IFilters): this;
     has(name: string): boolean;
     isActive(name: string): boolean;
@@ -2527,6 +2528,7 @@ export interface IPlayerConfig {
         encoded: string;
         requester: any;
     }>;
+    filters?: Record<string, unknown>;
 }
 ```
 
@@ -5911,6 +5913,7 @@ export declare class Queue {
     get all(): Track[];
     add(track: Track | Track[]): void;
     insert(index: number, track: Track | Track[]): void;
+    restoreRemoved(index: number, track: Track): void;
     get(position: number): Track | undefined;
     has(track: Track): boolean;
     remove(index?: number): Track | undefined;

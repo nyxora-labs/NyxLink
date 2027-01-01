@@ -90,7 +90,8 @@ export class Local extends Memory {
     this.parts(key);
     const entry = JSON.stringify({ op: value === undefined ? 'delete' : 'set', key, value });
     if (log) await fs.appendFile(this.logPath, `${entry}\n`);
-    await super.set(key, JSON.parse(entry).value);
+    if (value === undefined) await super.remove(key);
+    else await super.set(key, JSON.parse(entry).value);
   }
 
   public compareAndSet<T>(key: string, expectedRevision: string | null, value: T | undefined): Promise<boolean> {

@@ -39,7 +39,7 @@ export class Memory implements StorageAdapter {
     return true;
   }
 
-  public async set<T>(key: string, value: T): Promise<void> { this.storeValue(key, value); }
+  public async set<T>(key: string, value: T): Promise<void> { if (value === undefined) this.removeValue(key); else this.storeValue(key, value); }
 
   protected storeValue<T>(key: string, value: T): void {
     if (!key) return;

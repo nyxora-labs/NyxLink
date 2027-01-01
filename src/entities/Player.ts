@@ -121,6 +121,7 @@ export class Player {
         this.voiceChannelId = config.voiceChannelId;
         this.textChannelId = config.textChannelId || config.voiceChannelId;
         this.volume = config.volume ?? this.manager.options.defaultPlayer?.volume ?? 100;
+        validate(this.volume, v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1000, 'Player volume must be between 0 and 1000');
         this.set("selfDeaf", config.selfDeaf ?? this.manager.options.defaultPlayer?.selfDeaf ?? true);
         this.set("selfMute", config.selfMute ?? this.manager.options.defaultPlayer?.selfMute ?? false);
         this.autoPlay = config.autoPlay ?? this.manager.options.defaultPlayer?.autoPlay ?? false;
@@ -143,6 +144,7 @@ export class Player {
 
         this.queue = new (Structure.get("Queue"))(this);
         this.filters = new (Structure.get("Filters"))(this);
+        if (config.filters !== undefined) this.filters.restoreSnapshot(config.filters);
         this.voice = new Voice(this);
 
         if (config.current) {
@@ -1466,8 +1468,8 @@ export class Player {
         this.isResumeInProgress = true;
         this.lastResumeAttempt = now;
 
-        this.manager.emit("debug", `NyxLink > Player#resume -> Sending resume request to node ${this.node.identifier} for guild ${this.guildId}`);
         try {
+            this.manager.emit("debug", `NyxLink > Player#resume -> Sending resume request to node ${this.node.identifier} for guild ${this.guildId}`);
             this.manager.emit("playerTriggeredResume", this);
             const response = await this.sendPlayerUpdate({ paused: false });
             if (response.paused === true) throw new Error('Backend did not acknowledge resume');
@@ -1555,10 +1557,11 @@ export class Player {
         this.manager.emit("debug", `NyxLink > Player#stop -> Sending stop request to node ${this.node.identifier} for guild ${this.guildId}`);
         this.manager.emit("playerTriggeredStop", this);
 
-        await this.sendPlayerUpdate({
+        const response = await this.sendPlayerUpdate({
             track: { encoded: null },
             ...(this.node.isNodeLink && this.nextTrack ? { nextTrack: null } : {})
         });
+        if (typeof response.track?.encoded === 'string') throw new Error('Backend did not acknowledge stop');
 
         const oldPlaying = this.playing;
         const oldPaused = this.paused;
@@ -1626,7 +1629,7 @@ export class Player {
                                 if (injectedIndex >= 0) this.queue.remove(injectedIndex);
                             }
                             if (!this.destroyed && !this.manager.destroyed) {
-                                this.queue.insert(Math.min(position, this.queue.size), selected);
+                                this.queue.restoreRemoved(position, selected);
                             }
                         }
                     }
@@ -1750,8 +1753,10 @@ export class Player {
             const active = () => !this.destroyed && !this.manager.destroyed && !node.destroyed && node.connected &&
                 this.node === node && node.sessionId === session && node.socket === socket && node.backend === backend;
             if (!active()) throw new PlayerOperationCancelledError('volume');
-            try { await this.sendPlayerUpdate({ volume }); }
-            catch (error) {
+            try {
+                const response = await this.sendPlayerUpdate({ volume });
+                if (response.volume !== undefined && response.volume !== volume) throw new Error('Backend did not acknowledge volume');
+            } catch (error) {
                 if (!active()) throw new PlayerOperationCancelledError('volume');
                 throw error;
             }

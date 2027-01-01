@@ -7,9 +7,10 @@ import { NodeState } from '../typings/types';
 import { playbackGuard } from '../players/PlaybackGuard';
 import { playbackAttempt } from '../players/PlaybackAttempt';
 import { recordRevision } from '../database/PlayerSnapshot';
+import { serializeActiveTrack } from '../players/ActiveTrackSnapshot';
 
 type Context = { node: Node; sessionId: string; socket: Node['socket']; backend: Node['backend']; registered: Node | undefined };
-type Snapshot = { player: Player; ticket: number; track: Player['current']; position?: number; paused: boolean; playing: boolean; channel: string };
+type Snapshot = { player: Player; ticket: number; track: Player['current']; position?: number; volume: number; paused: boolean; playing: boolean; channel: string };
 const pending = new WeakMap<Node, Context & { operation: Promise<void> }>();
 
 function current(context: Context): boolean {
@@ -22,14 +23,14 @@ function current(context: Context): boolean {
 
 function snapshot(player: Player): Snapshot {
     return { player, ticket: playbackGuard(player).ticket, track: player.current, position: player.current?.position,
-        paused: player.paused, playing: player.playing, channel: player.voiceChannelId };
+        volume: player.volume, paused: player.paused, playing: player.playing, channel: player.voiceChannelId };
 }
 
 function unchanged(saved: Snapshot, node: Node): boolean {
     const { player } = saved;
     return !player.destroyed && player.node === node && node.manager.players.get(player.guildId) === player &&
         playbackGuard(player).isCurrent(saved.ticket) && player.current === saved.track && player.current?.position === saved.position &&
-        player.paused === saved.paused && player.playing === saved.playing && player.voiceChannelId === saved.channel;
+        player.volume === saved.volume && player.paused === saved.paused && player.playing === saved.playing && player.voiceChannelId === saved.channel;
 }
 
 function valid(row: IRESTGetPlayers): boolean {
@@ -38,10 +39,19 @@ function valid(row: IRESTGetPlayers): boolean {
         typeof row.state?.position === 'number' && Number.isFinite(row.state.position) && row.state.position >= 0;
 }
 
-function apply(player: Player, row: IRESTGetPlayers): void {
+async function apply(player: Player, row: IRESTGetPlayers): Promise<void> {
     player.playing = player.current !== null && row.paused === false;
     player.paused = row.paused;
+    player.volume = row.volume;
     if (player.current) player.current.position = row.state.position;
+    // Queue writes before yielding: a later user command must be persisted after
+    // this snapshot, not overwritten by a late recovery write.
+    await Promise.all([
+        player.updateData('playing', player.playing),
+        player.updateData('paused', player.paused),
+        player.updateData('volume', player.volume),
+        player.updateData('current', serializeActiveTrack(player)),
+    ]);
 }
 
 function matchesTrack(player: Player, node: Node, row: IRESTGetPlayers): boolean {
@@ -86,7 +96,9 @@ async function recover(context: Context, known: Map<string, Snapshot>): Promise<
                         // The released NodeLink read omits nextTrack. Without a current
                         // crossfade acknowledgement the resumed session cannot prove preload ownership.
                         if (existing.getCrossfadeApplicationStatus() !== 'acknowledged') existing.requireQueuePreloadClear();
-                        apply(existing, row); manager.emit('playerResumed', existing);
+                        const applied = apply(existing, row), state = snapshot(existing);
+                        await applied;
+                        if (current(context) && unchanged(state, node) && !touched.has(row.guildId)) manager.emit('playerResumed', existing);
                     }
                     finally { existing.isResuming = false; }
                     continue;
@@ -119,8 +131,9 @@ async function recover(context: Context, known: Map<string, Snapshot>): Promise<
                     await player.connect();
                     if (!current(context)) return;
                     if (!unchanged(initial, node) || touched.has(row.guildId) || !matchesTrack(player, node, row)) continue;
-                    apply(player, row);
-                    manager.emit('playerResumed', player);
+                    const applied = apply(player, row), state = snapshot(player);
+                    await applied;
+                    if (current(context) && unchanged(state, node) && !touched.has(row.guildId)) manager.emit('playerResumed', player);
                 } finally { player.isResuming = false; }
             } catch (error) {
                 if (current(context)) manager.emit('nodeError', node, error instanceof Error ? error : new Error(String(error)));

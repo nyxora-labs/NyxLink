@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { isUtf8 } from "node:buffer";
 import { EventEmitter } from "node:events";
 import http from "node:http";
 import https from "node:https";
@@ -275,6 +276,12 @@ export class WebSocket extends EventEmitter {
             const fin = (firstByte & 0x80) !== 0;
             const opcode = firstByte & 0x0f;
             const masked = (secondByte & 0x80) !== 0;
+            const control = (opcode & 0x08) !== 0;
+            // No extensions are negotiated; server frames must be unmasked.
+            if ((firstByte & 0x70) !== 0 || masked || (control && (!fin || (secondByte & 0x7f) > 125))) {
+                this.close(1002, "Invalid frame header");
+                return;
+            }
 
             let payloadLength = secondByte & 0x7f;
             let offset = 2;
@@ -338,6 +345,10 @@ export class WebSocket extends EventEmitter {
 
                 if (fin) {
                     const message = Buffer.concat(this.fragmentedPayload);
+                    if (this.fragmentedOpCode === 0x1 && !isUtf8(message)) {
+                        this.close(1007, "Invalid UTF-8");
+                        return;
+                    }
                     const messageData = this.fragmentedOpCode === 0x1 ? message.toString() : message;
 
                     this.fragmentedPayload = [];
@@ -347,11 +358,20 @@ export class WebSocket extends EventEmitter {
                 }
                 break;
 
-            case 0x8:
+            case 0x8: {
+                if (payload.length === 1) { this.close(1002, "Invalid close payload"); return; }
                 const code = payload.length >= 2 ? payload.readUInt16BE(0) : 1000;
-                const reason = payload.length > 2 ? payload.slice(2).toString() : "";
-                this.handleClose(code, reason);
+                if (!(code >= 1000 && code <= 1014 && ![1004, 1005, 1006].includes(code) || code >= 3000 && code <= 4999)) {
+                    this.close(1002, "Invalid close code"); return;
+                }
+                const reasonBytes = payload.subarray(2);
+                if (!isUtf8(reasonBytes)) { this.close(1007, "Invalid UTF-8"); return; }
+                // A peer-initiated close is acknowledged before transport cleanup.
+                try { this.sendFrame(0x8, payload); }
+                catch { /* transport already failed */ }
+                finally { this.handleClose(code, reasonBytes.toString()); }
                 break;
+            }
 
             case 0x9:
                 this.sendFrame(0xa, payload);

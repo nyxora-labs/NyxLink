@@ -145,7 +145,7 @@ export class Filters implements IFilters {
         validate(name, n => typeof n === "string" && n.length > 0, "Filter name must be a non-empty string.");
         const filter = typeof value === "string" ? this.parseString(value) : value;
         this.customDefinitions.set(name, structuredClone(filter));
-        if (this.activeFilters.has(name)) markFilterIntent(this);
+        this._updateFilters();
         this.player.manager.emit("debug", `NyxLink > Filters >> Custom filter "${name}" defined.`);
         return this;
     }
@@ -174,7 +174,39 @@ export class Filters implements IFilters {
             tesseract: this.tesseract,
             pluginFilters: this.pluginFilters,
             activeFilters: [...this.activeFilters],
+            ...(this.customDefinitions.size ? { customDefinitions: [...this.customDefinitions].map(([name, filter]) => [name, structuredClone(filter)]) } : {}),
         };
+    }
+
+    /** @internal Restore saved intent without issuing PATCHes or rewriting storage. */
+    public restoreSnapshot(snapshot: Record<string, unknown>): void {
+        if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) throw new TypeError('Invalid filter snapshot');
+        const fields = ['volume', 'equalizer', 'karaoke', 'timescale', 'tremolo', 'vibrato', 'rotation',
+            'distortion', 'channelMix', 'lowPass', 'echo', 'chorus', 'compressor', 'highpass', 'phaser',
+            'spatial', 'reverb', 'flanger', 'phonograph', 'tesseract', 'pluginFilters'] as const;
+        for (const field of fields) {
+            if (!Object.hasOwn(snapshot, field)) continue;
+            const value = structuredClone(snapshot[field]);
+            if (value === undefined) continue;
+            if (field === 'volume' ? typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 5 :
+                !value || typeof value !== 'object' || (field === 'equalizer' ? !Array.isArray(value) : Array.isArray(value))) {
+                throw new TypeError('Invalid saved filter: ' + field);
+            }
+            (this as unknown as Record<string, unknown>)[field] = value;
+        }
+        if (snapshot.customDefinitions !== undefined) {
+            if (!Array.isArray(snapshot.customDefinitions)) throw new TypeError('Invalid saved filter definitions');
+            for (const entry of snapshot.customDefinitions) {
+                if (!Array.isArray(entry) || typeof entry[0] !== 'string' || !entry[0] || !entry[1] ||
+                    typeof entry[1] !== 'object' || Array.isArray(entry[1])) throw new TypeError('Invalid saved filter definition');
+                this.customDefinitions.set(entry[0], structuredClone(entry[1]));
+            }
+        }
+        if (snapshot.activeFilters !== undefined) {
+            if (!Array.isArray(snapshot.activeFilters) || !snapshot.activeFilters.every(name => typeof name === 'string')) throw new TypeError('Invalid saved active filters');
+            for (const name of snapshot.activeFilters) if (this.exists(name)) this.activeFilters.add(name);
+        }
+        markFilterIntent(this);
     }
 
     private _updateFilters(): void {

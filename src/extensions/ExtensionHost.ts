@@ -124,9 +124,7 @@ export class ExtensionHost {
     private dispose(entry: Entry): Promise<void> {
         if (entry.disposing) return entry.disposing;
         entry.ready = false;
-        entry.controller.abort(new Error('Extension removed'));
-        for (const detach of entry.listeners) detach();
-        entry.listeners.clear();
+        // Install the shared promise before abort notifies user callbacks.
         entry.disposing = Promise.resolve().then(async () => {
             let timer: ReturnType<typeof setTimeout> | undefined;
             try {
@@ -142,6 +140,9 @@ export class ExtensionHost {
                 if (this.entries.get(entry.extension.name) === entry) this.entries.delete(entry.extension.name);
             }
         });
+        entry.controller.abort(new Error('Extension removed'));
+        for (const detach of entry.listeners) detach();
+        entry.listeners.clear();
         return entry.disposing;
     }
 

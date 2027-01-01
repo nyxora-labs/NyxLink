@@ -498,6 +498,8 @@ export interface IPlayerConfig {
     current?: TrackSnapshot | { encoded: string; requester: any; position?: number };
     queue?: Array<TrackSnapshot | { encoded: string; requester: any }>;
     previous?: Array<TrackSnapshot | { encoded: string; requester: any }>;
+    /** Remembered direct filters and named preset preferences. */
+    filters?: Record<string, unknown>;
 }
 
 export interface IRESTOptions {

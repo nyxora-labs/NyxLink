@@ -3,6 +3,7 @@ import type { Manager } from '../core/Manager';
 import { validateLoadResponse } from '../backends/ProtocolValidation';
 import type { Node } from '../entities/Node';
 import type { SearchResult } from '../structures/SearchResult';
+import { LoadType } from '../typings/types';
 import type { IRESTLoadTracks, ISearchQuery } from '../typings/Interfaces';
 import { Structure, nodeLinkSources } from '../Util';
 import { SharedSearchRequests } from './SharedSearchRequests';
@@ -53,6 +54,7 @@ export class SearchService {
         if (result.loadType === 'search') result.tracks = result.tracks.slice(0, this.manager.options.search?.resultLimit ?? 10);
         const disabled = this.manager.options.sources?.disabledSources ?? [];
         result.tracks = result.tracks.filter(track => !disabledSource(track.getInfo().sourceName, disabled));
+        if (result.loadType === 'track' && result.tracks.length === 0) result.loadType = LoadType.EMPTY;
         for (const track of result.tracks) track.backend = node?.backend?.kind;
         return result;
     }

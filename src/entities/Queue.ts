@@ -141,6 +141,14 @@ export class Queue {
         this._updateQueue();
     }
 
+    /** @internal Restore a previously admitted entry after a rejected command.
+     * Do not re-run admission rules: concurrent additions cannot revoke it. */
+    public restoreRemoved(index: number, track: Track): void {
+        this.tracks.splice(Math.min(index, this.tracks.length), 0, track);
+        this._updateQueue();
+        this.notify(() => this.manager.emit("queueAdd", this.player, track));
+    }
+
     public get(position: number): Track | undefined {
         return this.tracks[position];
     }
