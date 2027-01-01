@@ -31,19 +31,21 @@ jobs:
           git fetch --no-tags --depth=1 origin "$REGRESSION_REF"
           suite=$(mktemp -d "$RUNNER_TEMP/nyx-stable.XXXXXX")
           trap 'rm -rf "$suite"' EXIT
-          git archive "$REGRESSION_REF" \\
-            tests/audit-lifecycle-regression.test.cjs \\
-            tests/audit-playback-regression.test.cjs \\
-            tests/event-emitter-lifecycle.test.cjs \\
-            tests/memory.test.cjs \\
-            tests/player-retention.test.cjs \\
-            tests/queue-validation.test.cjs \\
-            tests/rest.test.cjs \\
-            tests/voice-gateway.test.cjs \\
-            tests/voice-receiver-lifecycle.test.cjs \\
-            tests/voice-reconnect-timers.test.cjs \\
-            tests/helpers/player.cjs \\
-            scripts/generate-api-reference.cjs | tar -x -C "$suite"
+          fixtures=(
+            tests/audit-lifecycle-regression.test.cjs
+            tests/audit-playback-regression.test.cjs
+            tests/event-emitter-lifecycle.test.cjs
+            tests/memory.test.cjs
+            tests/player-retention.test.cjs
+            tests/queue-validation.test.cjs
+            tests/rest.test.cjs
+            tests/voice-gateway.test.cjs
+            tests/voice-receiver-lifecycle.test.cjs
+            tests/voice-reconnect-timers.test.cjs
+            tests/helpers/player.cjs
+            scripts/generate-api-reference.cjs
+          )
+          git archive "$REGRESSION_REF" "${fixtures[@]}" | tar -x -C "$suite"
           cp -a dist docs package.json "$suite/"
           ln -s "$PWD/node_modules" "$suite/node_modules"
           cd "$suite"
