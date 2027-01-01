@@ -126,7 +126,11 @@ export class Player {
         this.autoPlay = config.autoPlay ?? this.manager.options.defaultPlayer?.autoPlay ?? false;
         this.autoLeave = config.autoLeave ?? this.manager.options.defaultPlayer?.autoLeave ?? false;
         this.loop = config.loop ?? this.manager.options.defaultPlayer?.loop ?? "off";
-        this.loopCount = config.loopCount;
+        if (config.loopCount !== undefined && (!Number.isSafeInteger(config.loopCount) || config.loopCount < 0)) {
+            throw new TypeError('Loop count must be a non-negative safe integer');
+        }
+        if (config.loopCount === 0) this.loop = 'off';
+        this.loopCount = this.loop === 'off' ? undefined : config.loopCount;
         // A stored preference is allowed on either backend; native operations remain gated.
         this.preloadOptions = config.queuePreload === undefined ? undefined : normalizeQueuePreload(config.queuePreload);
         this.crossfade = config.crossfade === undefined ? undefined : normalizeCrossfade(config.crossfade);
@@ -613,7 +617,7 @@ export class Player {
         }
 
         if (track) {
-            this.queue.unshift(track);
+            this.queue.unshiftForPlayback(track);
             onInjectedQueueChange?.(true);
             this.manager.emit("debug", `NyxLink > Player#play >> Added track "${track.title}" to front of queue for guild ${this.guildId}`);
         }
@@ -679,10 +683,10 @@ export class Player {
             nextTrack: this.queuePreload ? null : this.getNextTrack()
         });
 
-        this.manager.emit("playerTriggeredPlay", this, this.current);
-        this.manager.emit("debug", `NyxLink > Player#play -> Sending play request to node ${this.node.identifier} for guild ${this.guildId}.`);
-
         try {
+            this.manager.emit("playerTriggeredPlay", this, this.current);
+            if (!guard.isCurrent(ticket) || this.destroyed || !allowed()) throw new PlayerOperationCancelledError('play');
+            this.manager.emit("debug", `NyxLink > Player#play -> Sending play request to node ${this.node.identifier} for guild ${this.guildId}.`);
             // Ordinary track changes keep the existing backend effects. Queued
             // and deferred idle recovery restore compatible remembered intent in
             // the track PATCH rather than issuing a separate idle filter PATCH.
@@ -709,7 +713,7 @@ export class Player {
             this.updateData("current", previousSnapshot);
             this.updateData("playing", oldPlaying);
             this.updateData("paused", oldPaused);
-            this.queue.unshift(queuedTrack);
+            this.queue.unshiftForPlayback(queuedTrack);
             onInjectedQueueChange?.(true);
             return false;
         }
@@ -1401,7 +1405,8 @@ export class Player {
 
         this.manager.emit("debug", `NyxLink > Player#pause -> Sending pause request to node ${this.node.identifier} for guild ${this.guildId}`);
         this.manager.emit("playerTriggeredPause", this);
-        await this.sendPlayerUpdate({ paused: true });
+        const response = await this.sendPlayerUpdate({ paused: true });
+        if (response.paused === false) throw new Error('Backend did not acknowledge pause');
 
         const oldPaused = this.paused;
         this.paused = true;
@@ -1414,14 +1419,22 @@ export class Player {
 
     public async resume(options?: { timeout?: number }): Promise<this> {
         clearActiveRebalanceProgress(this);
-        const pending = this.commands.enqueue(() => this.resumePlayback());
-        if (!options?.timeout) return pending;
+        const timeout = options?.timeout;
+        if (timeout !== undefined && (!Number.isFinite(timeout) || timeout < 0)) throw new TypeError('Resume timeout must be finite and non-negative');
+        let expired = false;
+        const pending = this.commands.enqueue(() => {
+            // A timed-out queued command must not send a later PATCH. Once a
+            // PATCH is in flight, its result still determines backend state.
+            if (expired) return Promise.reject(new Error('Resume timed out before execution'));
+            return this.resumePlayback();
+        });
+        if (!timeout) return pending;
         let timer: NodeJS.Timeout;
         try {
             return await Promise.race([
                 pending,
                 new Promise<never>((_, reject) => {
-                    timer = setTimeout(() => reject(new Error("Resume timed out")), options.timeout);
+                    timer = setTimeout(() => { expired = true; reject(new Error("Resume timed out")); }, timeout);
                 })
             ]);
         } finally {
@@ -1454,10 +1467,10 @@ export class Player {
         this.lastResumeAttempt = now;
 
         this.manager.emit("debug", `NyxLink > Player#resume -> Sending resume request to node ${this.node.identifier} for guild ${this.guildId}`);
-        this.manager.emit("playerTriggeredResume", this);
-
         try {
-            await this.sendPlayerUpdate({ paused: false });
+            this.manager.emit("playerTriggeredResume", this);
+            const response = await this.sendPlayerUpdate({ paused: false });
+            if (response.paused === true) throw new Error('Backend did not acknowledge resume');
 
             const oldPaused = this.paused;
             this.paused = false;
@@ -1671,8 +1684,9 @@ export class Player {
         this.manager.emit("debug", `NyxLink > Player#seek -> Seeking to position ${position}ms for guild ${this.guildId}`);
         this.manager.emit("playerTriggeredSeek", this, position);
         if (!active()) return this;
+        let response: any;
         try {
-            await this.sendPlayerUpdate({ position });
+            response = await this.sendPlayerUpdate({ position });
         } catch (error) {
             if (error instanceof PlayerOperationCancelledError && !active()) return this;
             throw error;
@@ -1680,15 +1694,19 @@ export class Player {
         // An HTTP acknowledgement is not proof of audible seeking. Preserve the
         // acknowledged intent only for the same playback and node session.
         if (active() && activeTrack) {
-            activeTrack.position = position;
+            // An explicit backend position is a stronger observation than
+            // the requested target. Partial legacy ACKs retain the intent.
+            const observed = response.state?.position;
+            const acknowledgedPosition = typeof observed === 'number' && Number.isFinite(observed) && observed >= 0 ? observed : position;
+            activeTrack.position = acknowledgedPosition;
             this.set("lastKnownPosition", null);
             this.set("lastState", undefined);
-            this.lastPosition = position;
+            this.lastPosition = acknowledgedPosition;
             this.lastPositionTime = Date.now();
             this.stuckDetectionCount = 0;
             this.updateActivity();
             // The same background persistence path as WebSocket position updates.
-            void this.updateData("current.position", position);
+            void this.updateData("current.position", acknowledgedPosition);
         }
         this.manager.emit("debug", `NyxLink > Player#seek >> Sent seek request to node ${this.node.identifier}`);
 
@@ -1748,13 +1766,20 @@ export class Player {
     }
 
     public setLoop(loop: PlayerLoop, count?: number): this {
+        if (this.destroyed) return this;
+        if (!['off', 'track', 'queue'].includes(loop)) throw new TypeError('Invalid loop mode');
+        if (count !== undefined && (!Number.isSafeInteger(count) || count < 0)) throw new TypeError('Loop count must be a non-negative safe integer');
         const oldLoop = this.loop;
         const oldLoopCount = this.loopCount;
-        this.loop = loop;
-        this.loopCount = count;
-        this.manager.emit("playerChangedLoop", this, oldLoop, this.loop, oldLoopCount, this.loopCount);
+        this.loop = count === 0 ? 'off' : loop;
+        this.loopCount = this.loop === 'off' ? undefined : count;
         this.updateData("loop", this.loop);
         this.updateData("loopCount", this.loopCount);
+        try { this.manager.emit("playerChangedLoop", this, oldLoop, this.loop, oldLoopCount, this.loopCount); }
+        catch (error) {
+            try { this.manager.emit('debug', `NyxLink > Player#setLoop > Observer failed: ${error instanceof Error ? error.message : String(error)}`); }
+            catch { /* observation must not interrupt a repeat transition */ }
+        }
 
         this.manager.emit("debug", `NyxLink > Player#setLoop >> Loop mode changed from "${oldLoop}" to "${loop}"${count ? ` (count: ${count})` : ""} for guild ${this.guildId}`);
         return this;
@@ -2122,7 +2147,7 @@ export class Player {
                     this.previous.splice(index, 1);
                     this.updateData("previous", this.previous.map(track => TrackCodec.serialize(track)));
                 }
-                if (outgoing) this.queue.unshift(outgoing);
+                if (outgoing) this.queue.unshiftForPlayback(outgoing);
                 committed = true;
                 this.manager.emit("playerTriggeredBack", this, lastTrack);
                 return true;

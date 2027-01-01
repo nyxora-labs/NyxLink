@@ -52,8 +52,20 @@ export class NodeManager {
     public remove(identifier: string): boolean {
         const node = this.nodes.get(identifier);
         if (!node) return false;
-        node.destroy();
-        return this.nodes.delete(identifier);
+        // Synchronous removal is for unused nodes. Use eject() to perform
+        // migration/cleanup or explicitly preserve orphaned sessions.
+        if (this.manager.players.all.some(player => player.node === node)) return false;
+        return this.removeNode(identifier, node);
+    }
+
+    private removeNode(identifier: string, node: Node): boolean {
+        if (this.nodes.get(identifier) !== node) return false;
+        this.nodes.delete(identifier);
+        void node.destroy().catch(error => {
+            try { this.manager.emit('nodeError', node, error instanceof Error ? error : new Error(String(error))); }
+            catch { /* an observer cannot create an unhandled rejection */ }
+        });
+        return true;
     }
 
     public get onlineNodes(): Node[] {
@@ -242,8 +254,8 @@ export class NodeManager {
         if (!active()) return false;
         // Do not remove a node that gained a new owner during asynchronous evacuation.
         const preserved = new Set(failed);
-        if (this.manager.players.filter(player => attached(player) && !preserved.has(player)).length) return false;
-        return this.remove(identifier);
+        if (this.manager.players.all.some(player => player.node === node && !preserved.has(player))) return false;
+        return this.removeNode(identifier, node);
     }
 
     private _validateConfig(config: IManagerNodeConfig): void {

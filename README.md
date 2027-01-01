@@ -311,6 +311,13 @@ The source must be supported by the selected node. International source prefixes
 
 For playlists, enqueue `result.tracks` rather than only the first track. Check operation return values and errors before announcing success to your users.
 
+- `player.setLoop('track', 2)` permits two additional repeats before turning the loop off. In queue mode the optional count budgets reinsertions of completed tracks (not whole playlist cycles). Omit the count for an unlimited loop; zero disables it.
+- `player.queue.all` returns a shallow snapshot of queue membership. Use queue methods to mutate order and membership; direct mutation of the legacy `tracks` array bypasses validation and persistence. Public `unshift` follows the queue size and duplicate policy.
+- `await player.resume({ timeout: 1000 })` cancels a resume still waiting in the command queue when the budget expires. If the request was already sent, the timeout limits the caller's wait, not remote execution; subsequent commands remain serialized.
+- `manager.nodes.remove(identifier)` returns false for a node that still owns registered players. Use `await manager.nodes.eject(identifier)` for evacuation, including the configured preserve-on-failure policy.
+- A returned seek position is a backend state acknowledgement, not proof that the audio stream audibly sought to that position. A missing position field retains the requested intent.
+
+
 ### Adaptive autoplay (5.4 development)
 
 The upcoming adaptive strategy uses acoustic similarity between provider recommendations when autoplay is enabled with `player.setAutoPlay(true)`. It attempts bounded, independent raw PCM reads on NodeLink when the load-stream endpoint and the source support decoding, and keeps metadata-only recommendations as the default fallback. Autoplay itself is not enabled automatically.
