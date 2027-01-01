@@ -334,14 +334,14 @@ export class Rest {
         await this.node.manager.guildOwnership?.assertCurrent(guildId);
         if (this.node.sessionId !== session || this.node.backend !== backend || this.node.socket !== socket) throw new Error('Player cleanup session changed');
         const timeout = options?.timeoutMs ?? 10000;
-        if (options && (!Number.isFinite(timeout) || timeout <= 0 || timeout > 60000)) throw new TypeError('Cleanup timeout must be within 1..60000 ms');
+        if (!Number.isFinite(timeout) || timeout <= 0 || timeout > 60000) throw new TypeError('Cleanup timeout must be within 1..60000 ms');
         try {
             await this.request(`${this.url}${path}`, {
                 method: "DELETE",
                 headers: this.authHeaders,
                 signal: options?.signal,
-                throwOnError: options !== undefined
-            }, options ? timeout : undefined, options ? 0 : undefined);
+                throwOnError: true
+            }, timeout, 0);
         } catch (error) {
             if (!(error instanceof HttpError) || error.statusCode !== 404) throw error;
         }

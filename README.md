@@ -145,7 +145,14 @@ Verify the bot joined the intended voice channel, the audio server is sending vo
 
 ## Develop and contribute
 
-Install dependencies with `pnpm install`, then run `pnpm typecheck` and `pnpm build`. The [examples](examples/) show integration patterns; the [API reference](docs/api-reference.md) records the public surface. Changes to node routing should state which backend was exercised and whether playback was actually audible. See [NOTICE](NOTICE.md) for upstream attribution.
+### Playback contract notes
+
+- Await `player.destroy()` before recreating a player for the same guild. `manager.nodes.remove(identifier)` returns false while registered players remain attached; use `await manager.nodes.eject(identifier)` for evacuation.
+- Public `queue.unshift()` respects queue admission policy; `queue.all` returns a shallow snapshot. The legacy `queue.tracks` array remains mutable for compatibility, but direct changes bypass validation and persistence.
+- `player.setLoop('track', 2)` permits two additional plays. In queue mode, the count budgets individual reinsertions rather than full playlist cycles. Zero disables looping; omit count for unlimited repeats.
+- Resume timeouts cancel queued, unsent commands. Once an update has been transmitted, the timeout bounds only the caller's wait. A seek acknowledgement is a backend state observation, not proof of audible seeking.
+
+Install dependencies with `pnpm install`, then run `pnpm typecheck` and `pnpm build`. The stable regression workflow runs a pinned development test suite against the stable build and verifies the generated API reference without adding test tooling to this source-only branch. The [examples](examples/) show integration patterns; the [API reference](docs/api-reference.md) records the public surface. Changes to node routing should state which backend was exercised and whether playback was actually audible. See [NOTICE](NOTICE.md) for upstream attribution.
 
 ## More guides
 

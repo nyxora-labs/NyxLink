@@ -11,7 +11,7 @@ import { Node } from "./Node";
 import { Queue } from "./Queue";
 import { Manager } from "../core/Manager";
 import { Structure, validate, decodeTrack, delay, nodeLinkOnlyError, type NodeLinkResponse } from "../Util";
-import { PlayerLoop, VoiceState } from "../typings/types";
+import { PlayerLoop, VoiceState, VoiceConnectionState } from "../typings/types";
 import { IPlayerConfig, IFadingOptions, ILyricsData, IChapter, IMeaningResponse, IFilters } from "../typings/Interfaces";
 import { Filters } from "./Filters";
 import { Voice } from "./Voice";
@@ -103,7 +103,11 @@ export class Player {
         this.autoPlay = config.autoPlay ?? this.manager.options.defaultPlayer?.autoPlay ?? false;
         this.autoLeave = config.autoLeave ?? this.manager.options.defaultPlayer?.autoLeave ?? false;
         this.loop = config.loop ?? this.manager.options.defaultPlayer?.loop ?? "off";
-        this.loopCount = config.loopCount;
+        if (config.loopCount !== undefined && (!Number.isSafeInteger(config.loopCount) || config.loopCount < 0)) {
+            throw new TypeError('Loop count must be a non-negative safe integer');
+        }
+        if (config.loopCount === 0) this.loop = 'off';
+        this.loopCount = this.loop === 'off' ? undefined : config.loopCount;
         this.historySize = this.manager.options.defaultPlayer?.historySize ?? 10;
 
         this.queue = new (Structure.get("Queue"))(this);
@@ -135,6 +139,7 @@ export class Player {
 
     public startHealthCheck(): void {
         this.stopHealthCheck();
+        if (this.destroyed) return;
         const interval = this.manager.options.playerHealth?.checkInterval ?? 30000;
 
         this.healthCheckTimer = setInterval(() => {
@@ -166,7 +171,7 @@ export class Player {
                 this.stuckDetectionCount++;
                 this.manager.emit("debug", `NyxLink > Player#healthCheck >> Player ${this.guildId} appears stuck. Position: ${currentPosition}, Delta: ${positionDelta}, Stuck count: ${this.stuckDetectionCount}/${maxStuckCount}`);
 
-                if (this.stuckDetectionCount >= maxStuckCount) {
+                if (this.stuckDetectionCount >= maxStuckCount && this.manager.options.playerHealth?.autoRecover !== false) {
                     this.manager.emit("debug", `NyxLink > Player#healthCheck >> Player ${this.guildId} stuck for too long, attempting recovery.`);
                     await this.recoverFromStuck();
                     this.stuckDetectionCount = 0;
@@ -184,7 +189,7 @@ export class Player {
                 this.silentDetectionCount++;
                 this.manager.emit("debug", `NyxLink > Player#healthCheck >> Player ${this.guildId} silent for ${Math.round(activityDelta / 1000)}s. Silent count: ${this.silentDetectionCount}/${maxSilentCount}`);
 
-                if (this.silentDetectionCount >= maxSilentCount) {
+                if (this.silentDetectionCount >= maxSilentCount && this.manager.options.playerHealth?.autoRecover !== false) {
                     this.manager.emit("debug", `NyxLink > Player#healthCheck >> Player ${this.guildId} silent for too long, attempting soft restart.`);
                     await this.softRestart("Silent player detected");
                     this.silentDetectionCount = 0;
@@ -194,9 +199,13 @@ export class Player {
                 this.silentDetectionCount = 0;
             }
 
-            this.lastPosition = currentPosition;
-            this.lastPositionTime = now;
+            if (positionDelta >= 1000) {
+                this.lastPosition = currentPosition;
+                this.lastPositionTime = now;
+            }
         } else {
+            this.lastPosition = this.current?.position ?? 0;
+            this.lastPositionTime = now;
             this.stuckDetectionCount = 0;
             this.silentDetectionCount = 0;
         }
@@ -305,6 +314,9 @@ export class Player {
     }
 
     public updateData<T>(path?: string, data?: T): Promise<void> {
+        // Old references must not recreate or overwrite a successor's record.
+        const registered = this.manager.players.get(this.guildId);
+        if (this.destroyed || (registered && registered !== this)) return Promise.resolve();
         const dbPath = `players.${this.guildId}${path ? `.${path}` : ''}`;
         const operation = this.manager.database.set(dbPath, data);
         // Background writes report failures; callers that await still receive rejection.
@@ -500,7 +512,7 @@ export class Player {
         }
 
         if (track) {
-            this.queue.unshift(track);
+            this.queue.unshiftForPlayback(track);
             onInjectedQueueChange?.(true);
             this.manager.emit("debug", `NyxLink > Player#play >> Added track "${track.title}" to front of queue for guild ${this.guildId}`);
         }
@@ -565,10 +577,10 @@ export class Player {
             nextTrack: this.queuePreload ? null : this.nextTrack
         });
 
-        this.manager.emit("playerTriggeredPlay", this, this.current);
-        this.manager.emit("debug", `NyxLink > Player#play -> Sending play request to node ${this.node.identifier} for guild ${this.guildId}.`);
-
         try {
+            this.manager.emit("playerTriggeredPlay", this, this.current);
+            if (!guard.isCurrent(ticket) || this.destroyed || !allowed()) throw new PlayerOperationCancelledError('play');
+            this.manager.emit("debug", `NyxLink > Player#play -> Sending play request to node ${this.node.identifier} for guild ${this.guildId}.`);
             const response = await this.sendPlayerUpdate(payload, finalOptions.noReplace ?? this.manager.options.noReplace);
             if (response == null) throw new Error("Backend did not acknowledge playback");
             if (!guard.isCurrent(ticket) || this.destroyed) return false;
@@ -584,7 +596,7 @@ export class Player {
             this.updateData("current", previousTrack ? TrackCodec.serialize(previousTrack) : null);
             this.updateData("playing", oldPlaying);
             this.updateData("paused", oldPaused);
-            this.queue.unshift(queuedTrack);
+            this.queue.unshiftForPlayback(queuedTrack);
             onInjectedQueueChange?.(true);
             return false;
         }
@@ -890,7 +902,8 @@ export class Player {
 
         this.manager.emit("debug", `NyxLink > Player#pause -> Sending pause request to node ${this.node.identifier} for guild ${this.guildId}`);
         this.manager.emit("playerTriggeredPause", this);
-        await this.sendPlayerUpdate({ paused: true });
+        const response = await this.sendPlayerUpdate({ paused: true });
+        if (response.paused === false) throw new Error('Backend did not acknowledge pause');
 
         const oldPaused = this.paused;
         this.paused = true;
@@ -902,14 +915,22 @@ export class Player {
     }
 
     public async resume(options?: { timeout?: number }): Promise<this> {
-        const pending = this.commands.enqueue(() => this.resumePlayback());
-        if (!options?.timeout) return pending;
+        const timeout = options?.timeout;
+        if (timeout !== undefined && (!Number.isFinite(timeout) || timeout < 0)) throw new TypeError('Resume timeout must be finite and non-negative');
+        let expired = false;
+        const pending = this.commands.enqueue(() => {
+            // A timed-out queued command must not send a later PATCH. Once a
+            // PATCH is in flight, its result still determines backend state.
+            if (expired) return Promise.reject(new Error('Resume timed out before execution'));
+            return this.resumePlayback();
+        });
+        if (!timeout) return pending;
         let timer: NodeJS.Timeout;
         try {
             return await Promise.race([
                 pending,
                 new Promise<never>((_, reject) => {
-                    timer = setTimeout(() => reject(new Error("Resume timed out")), options.timeout);
+                    timer = setTimeout(() => { expired = true; reject(new Error("Resume timed out")); }, timeout);
                 })
             ]);
         } finally {
@@ -927,7 +948,7 @@ export class Player {
             return this;
         }
 
-        if (now - this.lastResumeAttempt < minResumeInterval) {
+        if (!this.paused && now - this.lastResumeAttempt < minResumeInterval) {
             this.manager.emit("debug", `NyxLink > Player#resume >> Resume debounced for guild ${this.guildId} (last attempt ${now - this.lastResumeAttempt}ms ago).`);
             return this;
         }
@@ -942,13 +963,15 @@ export class Player {
         this.lastResumeAttempt = now;
 
         this.manager.emit("debug", `NyxLink > Player#resume -> Sending resume request to node ${this.node.identifier} for guild ${this.guildId}`);
-        this.manager.emit("playerTriggeredResume", this);
-
         try {
-            await this.sendPlayerUpdate({ paused: false });
+            this.manager.emit("playerTriggeredResume", this);
+            const response = await this.sendPlayerUpdate({ paused: false });
+            if (response.paused === true) throw new Error('Backend did not acknowledge resume');
 
             const oldPaused = this.paused;
             this.paused = false;
+            if (this.current) this.playing = true;
+            this.updateData("playing", this.playing);
             this.updateData("paused", this.paused);
             this.manager.emit("debug", `NyxLink > Player#resume >> Player state changed: paused: ${oldPaused} -> ${this.paused}`);
 
@@ -973,6 +996,21 @@ export class Player {
     }
 
     public async setVoiceState(state: { channelId?: string; selfMute?: boolean; selfDeaf?: boolean }): Promise<this> {
+        if (this.destroyed) throw new Error('Cannot update voice on a destroyed player');
+        if (this.voice.state === VoiceConnectionState.CONNECTED) {
+            await this.manager.guildOwnership?.assertCurrent(this.guildId);
+            if (this.destroyed) throw new Error('Cannot update voice on a destroyed player');
+            const channelId = state.channelId ?? this.voiceChannelId;
+            validate(channelId, value => typeof value === 'string' && value.length > 0, 'Voice channel ID must be a non-empty string');
+            const selfMute = state.selfMute ?? this.get<boolean>('selfMute') ?? false;
+            const selfDeaf = state.selfDeaf ?? this.get<boolean>('selfDeaf') ?? true;
+            this.manager.send(this.guildId, { op: 4, d: { guild_id: this.guildId, channel_id: channelId, self_mute: selfMute, self_deaf: selfDeaf } });
+            this.set('selfMute', selfMute);
+            this.set('selfDeaf', selfDeaf);
+            // The gateway state update confirms a move and supplies its fresh
+            // session. Do not overwrite the previous channel before that event.
+            return this;
+        }
         if (state.channelId) {
             this.setVoiceChannelId(state.channelId);
         }
@@ -1136,12 +1174,26 @@ export class Player {
             (!afterPendingPlay && track !== null && this.current !== track)) return this;
 
         const activeTrack = this.current;
+        const node = this.node, session = node.sessionId, socket = node.socket, backend = node.backend;
+        const active = () => guard.isCurrent(ticket) && !this.destroyed && !node.destroyed &&
+            this.node === node && node.sessionId === session && node.socket === socket && node.backend === backend &&
+            this.current === activeTrack;
         this.manager.emit("debug", `NyxLink > Player#seek -> Seeking to position ${position}ms for guild ${this.guildId}`);
         this.manager.emit("playerTriggeredSeek", this, position);
-        await this.sendPlayerUpdate({ position });
-        // A subsequent playback intent may have superseded this seek while HTTP was in flight.
-        if (guard.isCurrent(ticket) && !this.destroyed && this.current === activeTrack && activeTrack) {
-            activeTrack.position = position;
+        if (!active()) return this;
+        const response = await this.sendPlayerUpdate({ position });
+        // Explicit positions are backend observations, not evidence of audible seeking.
+        if (active() && activeTrack) {
+            const observed = response.state?.position;
+            const acknowledgedPosition = typeof observed === 'number' && Number.isFinite(observed) && observed >= 0 ? observed : position;
+            activeTrack.position = acknowledgedPosition;
+            this.set("lastKnownPosition", null);
+            this.set("lastState", undefined);
+            this.lastPosition = acknowledgedPosition;
+            this.lastPositionTime = Date.now();
+            this.stuckDetectionCount = 0;
+            this.updateActivity();
+            void this.updateData("current.position", acknowledgedPosition);
         }
         this.manager.emit("debug", `NyxLink > Player#seek >> Sent seek request to node ${this.node.identifier}`);
 
@@ -1201,19 +1253,27 @@ export class Player {
     }
 
     public setLoop(loop: PlayerLoop, count?: number): this {
+        if (this.destroyed) return this;
+        if (!['off', 'track', 'queue'].includes(loop)) throw new TypeError('Invalid loop mode');
+        if (count !== undefined && (!Number.isSafeInteger(count) || count < 0)) throw new TypeError('Loop count must be a non-negative safe integer');
         const oldLoop = this.loop;
         const oldLoopCount = this.loopCount;
-        this.loop = loop;
-        this.loopCount = count;
-        this.manager.emit("playerChangedLoop", this, oldLoop, this.loop, oldLoopCount, this.loopCount);
+        this.loop = count === 0 ? 'off' : loop;
+        this.loopCount = this.loop === 'off' ? undefined : count;
         this.updateData("loop", this.loop);
         this.updateData("loopCount", this.loopCount);
+        try { this.manager.emit("playerChangedLoop", this, oldLoop, this.loop, oldLoopCount, this.loopCount); }
+        catch (error) {
+            try { this.manager.emit('debug', `NyxLink > Player#setLoop > Observer failed: ${error instanceof Error ? error.message : String(error)}`); }
+            catch { /* observation must not interrupt a repeat transition */ }
+        }
 
         this.manager.emit("debug", `NyxLink > Player#setLoop >> Loop mode changed from "${oldLoop}" to "${loop}"${count ? ` (count: ${count})` : ""} for guild ${this.guildId}`);
         return this;
     }
 
     public setAutoPlay(autoPlay: boolean): this {
+        if (this.destroyed) return this;
         if (!autoPlay) playbackGuard(this).cancelAutoPlay();
         this.autoPlay = autoPlay;
         this.manager.emit("playerAutoPlaySet", this, autoPlay);
@@ -1252,18 +1312,27 @@ export class Player {
         playbackGuard(this).invalidate();
         this.destroyed = true;
         this.node.cancelVoiceReconnect?.(this);
-        const leased = this.manager.guildOwnership?.localLease(this.guildId);
-        this.destructionPromise = this.commands.enqueue(() => this.destroyPlayback(reason))
+        const ownership = this.manager.guildOwnership;
+        const leased = ownership?.localLease(this.guildId);
+        const shouldLeave = this.voice.state !== VoiceConnectionState.DISCONNECTED || this.voice.sessionId !== null;
+        this.destructionPromise = this.commands.enqueue(() => this.destroyPlayback(reason, !!ownership && shouldLeave))
             .finally(async () => {
-                if (leased) await this.manager.guildOwnership?.release(this.guildId, leased);
+                try {
+                    if (leased) await ownership?.release(this.guildId, leased);
+                } finally {
+                    // Reserve the guild until storage cleanup and lease release finish.
+                    if (this.manager.players.get(this.guildId) === this) this.manager.players.players.delete(this.guildId);
+                    this.manager.emit('playerDestroyed', this, reason);
+                }
             });
-        // Leased voice cleanup must be authorized before any gateway send.
-        if (!this.manager.guildOwnership) this.voice.destroy();
+        // Cancel a queued voice connection before waiting for the command queue.
+        // A leased player's gateway leave is deferred until Redis verifies ownership.
+        this.voice.destroy(!ownership);
         this.stopHealthCheck();
         return this.destructionPromise;
     }
 
-    private async destroyPlayback(reason?: string): Promise<void> {
+    private async destroyPlayback(reason?: string, leasedVoiceLeave = false): Promise<void> {
 
         if (this.resumeDebounceTimer) {
             clearTimeout(this.resumeDebounceTimer);
@@ -1281,32 +1350,22 @@ export class Player {
         this.paused = false;
         const owner = !this.manager.guildOwnership ||
             await this.manager.guildOwnership.isCurrent(this.guildId);
+        if (owner && leasedVoiceLeave) this.voice.sendTerminalLeave();
         if (owner) try {
-            await this.disconnect();
-        } catch (e) {
-            this.manager.emit("debug", `NyxLink > Player#destroy >> Voice disconnection failed for guild ${this.guildId}: ${(e as Error).message}`);
-        }
-        if (owner) try {
-            await this.node.rest.destroyPlayer(this.guildId);
+            await this.node.rest.destroyPlayer(this.guildId, { timeoutMs: 10000 });
         } catch (e) {
             this.manager.emit("debug", `NyxLink > Player#destroy >> Failed to destroy player on node: ${(e as Error).message}`);
         }
 
         this.current = null;
-        this.queue.clear();
         this.previous = [];
-        if (owner) this.updateData("previous", []);
-
-        if (this.manager.players.get(this.guildId) === this) {
-            this.manager.players.players.delete(this.guildId);
-        }
+        try { this.queue.clear(); }
+        catch { /* a queue observer cannot prevent removal of the terminal snapshot */ }
         // A stale process must not erase a successor's stored snapshot.
         if (owner && (!this.manager.guildOwnership ||
             await this.manager.guildOwnership.isCurrent(this.guildId))) {
             await this.manager.database.remove(`players.${this.guildId}`);
         }
-        this.manager.emit('playerDestroyed', this, reason);
-
         this.manager.emit("debug", `NyxLink > Player#destroy >> Player destroyed for guild ${this.guildId}.`);
     }
 
@@ -1537,7 +1596,7 @@ export class Player {
                     this.previous.splice(index, 1);
                     this.updateData("previous", this.previous.map(track => TrackCodec.serialize(track)));
                 }
-                if (outgoing) this.queue.unshift(outgoing);
+                if (outgoing) this.queue.unshiftForPlayback(outgoing);
                 committed = true;
                 this.manager.emit("playerTriggeredBack", this, lastTrack);
                 return true;

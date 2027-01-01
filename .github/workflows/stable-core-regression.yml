@@ -1,0 +1,55 @@
+name: Stable core regression
+on:
+  pull_request:
+    branches: [v5.3]
+  push:
+    branches: [v5.3]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    env:
+      REGRESSION_REF: b9b430d93cefd0a6b77e803a428617021c76ccc7
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck:strict
+      - run: pnpm run build
+      - name: Run pinned development regression fixtures against stable build
+        shell: bash
+        run: |
+          git fetch --no-tags --depth=1 origin "$REGRESSION_REF"
+          suite=$(mktemp -d "$RUNNER_TEMP/nyx-stable.XXXXXX")
+          trap 'rm -rf "$suite"' EXIT
+          fixtures=(
+            tests/audit-lifecycle-regression.test.cjs
+            tests/audit-playback-regression.test.cjs
+            tests/event-emitter-lifecycle.test.cjs
+            tests/memory.test.cjs
+            tests/player-retention.test.cjs
+            tests/queue-validation.test.cjs
+            tests/rest.test.cjs
+            tests/voice-gateway.test.cjs
+            tests/voice-receiver-lifecycle.test.cjs
+            tests/voice-reconnect-timers.test.cjs
+            tests/helpers/player.cjs
+            scripts/generate-api-reference.cjs
+          )
+          git archive "$REGRESSION_REF" "${fixtures[@]}" | tar -x -C "$suite"
+          cp -a dist docs package.json "$suite/"
+          ln -s "$PWD/node_modules" "$suite/node_modules"
+          cd "$suite"
+          # Native metrics API is development-only; stable does not export it.
+          node --test --test-skip-pattern='^Lavalink metrics uses native endpoint and repeated metric filters$' tests/*.test.cjs
+          node scripts/generate-api-reference.cjs --check
+      - run: mkdir -p artifacts && pnpm pack --pack-destination ./artifacts
